@@ -16,9 +16,9 @@
 [%- sections.title = '.title' | ml -%]
 
 [%- IF state == 'bounced' %]
-[% dw.ml( '.bounced.success', { addresslist => addresslist } )
-     .replace( '<[?]h1\s+(.*?)\s+h1[?]>', '<h2>$1</h2>' )
-     .replace( '<[?]p\s+(.*?)\s+p[?]>', '<p>$1</p>' ) %]
+<h2>[% '.bounced.title' | ml %]</h2>
+[%- safe_addresslist = addresslist | html %]
+<p>[% dw.ml( '.bounced.text', { addresslist => "<strong>$safe_addresslist</strong>" } ) %]</p>
 [%- ELSE %]
 <h2>[% '.logged.title' | ml %]</h2>
 <p>[% '.logged.text' | ml %]</p>

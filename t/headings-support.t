@@ -43,7 +43,7 @@ my @cases = (
     [
         'append_request', 'bounced',
         { state => 'bounced', addresslist => 'help@example.test' }, 1,
-        qr{<p>[^<]*bounced to help\@example\.test}
+        qr{<p>[^<]*bounced to <strong>help\@example\.test</strong>}
     ],
     [ 'faqbrowse', 'category answers', { faqcatarg => 1, faqs => \@faqs }, 2, qr/How do I edit/ ],
     [
