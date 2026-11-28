@@ -3786,6 +3786,7 @@ general widget.support.submit.text_submit
 general widget.support.submit.yourmail
 general widget.support.submit.yourname
 general /support/submit.tt.help.text
+general /support/append_request.tt.bounced.success
 
 general /admin/supportcat/category.tt.field.allow_screened.label
 general /admin/supportcat/category.tt.field.basepoints.label
