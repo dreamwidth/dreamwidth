@@ -28,6 +28,7 @@ the same terms as Perl itself. For a copy of the license, please reference
 'perldoc perlartistic' or 'perldoc perlgpl'.
 """
 
+import hashlib
 import http.client
 import json
 import os
@@ -109,12 +110,13 @@ auto_merged = None
 dry_merged = 0
 
 
-def api(method, path, data=None):
+def api(method, path, data=None, read=False):
+    """A REST call. GETs, and other calls marked `read` (GraphQL queries), are retried."""
     for delay in (*RETRY_DELAYS, None):
         try:
             return request(method, path, data)
         except Exception as e:
-            if method != "GET" or delay is None or not transient(e):
+            if (method != "GET" and not read) or delay is None or not transient(e):
                 raise
             print(f"  GitHub API {method} {path.split('?')[0]} failed ({e}); retrying in {delay}s")
             time.sleep(delay)
@@ -141,6 +143,13 @@ def paged(path, key=None):
         if len(items) < 100:
             return out
         page += 1
+
+
+def graphql(query, **variables):
+    got = api("POST", "/graphql", {"query": query, "variables": variables}, read=True)
+    if got.get("errors"):
+        raise RuntimeError(f"GraphQL: {got['errors'][0].get('message')}")
+    return got["data"]
 
 
 def now():
@@ -230,6 +239,56 @@ def commands(pr, since, fixes_done=(), go_since=None):
               and parse_time(r["submitted_at"]) > go_since):
             go.append(who)
     return list(dict.fromkeys(go)), hold, changes, list(dict.fromkeys(fixing))
+
+
+# The same windows triage reads, so the key below is built from the same comments.
+REQUESTERS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author { login }
+      reviews(last: 50) { nodes { author { login } state body submittedAt lastEditedAt } }
+      comments(last: 100) { nodes { author { login } body createdAt lastEditedAt databaseId } }
+    }
+  }
+}"""
+
+
+def requester_key(pr, requesters):
+    """A hash of the comments and review bodies `requesters` (people who asked for the change and
+    aren't maintainers) have written on the PR, from a GraphQL `pr` node; None if there are none.
+
+    Triage judges whether these ask to hold the merge and records the key of the comments it judged
+    in the state line. This must build exactly the same key as triage's `requester_comments` and
+    `requester_key`; both are tested against the same fixture and hash."""
+    def login(node):
+        return ((node or {}).get("author") or {}).get("login")
+    who = set(requesters) - {login(pr)}
+    found = [{"id": f"comment-{c.get('databaseId')}", "by": login(c),
+              "at": max(c["createdAt"], c.get("lastEditedAt") or ""),
+              "body": (c.get("body") or "").strip()} for c in pr["comments"]["nodes"]]
+    found += [{"id": f"review-{r.get('submittedAt')}", "by": login(r),
+               "at": max(r.get("submittedAt") or "", r.get("lastEditedAt") or ""),
+               "state": r.get("state"), "body": (r.get("body") or "").strip()}
+              for r in pr["reviews"]["nodes"]]
+    comments = sorted((c for c in found if c["by"] in who
+                       and (c["body"] or c.get("state") == "CHANGES_REQUESTED")),
+                      key=lambda c: c["at"])
+    if not comments:
+        return None
+    raw = json.dumps([[c["id"], c["by"], c["at"], c.get("state"), c["body"]] for c in comments])
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def unread_requesters(number, state):
+    """Whether people who asked for the change have commented since triage judged their comments.
+    A state line without `requesters` comes from before triage recorded them: nothing to check."""
+    if not state.get("requesters"):
+        return False
+    owner, name = REPO.split("/")
+    got = graphql(REQUESTERS_QUERY, owner=owner, name=name, number=number)
+    pr = got["repository"]["pullRequest"]
+    return requester_key(pr, state["requesters"]) != state.get("requester_key")
 
 
 def ci_state(sha, ignore, required):
@@ -457,6 +516,10 @@ def decide(number, final_check=False):
 
     # Everything triage checked has passed. Re-check what can have changed since.
     problems = []
+    # First: text starting with the CI wait is kept by triage, and this part would then go stale.
+    if unread_requesters(number, state):
+        problems.append(f"{', '.join(state['requesters'])} (who asked for this) commented since "
+                        "my last check, and I read their comments before merging")
     if pr["draft"]:
         problems.append("it's a draft")
     ci = ci_state(state["head"], set(state.get("ignore_checks") or []),
