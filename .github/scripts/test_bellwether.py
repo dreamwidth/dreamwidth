@@ -29,7 +29,7 @@ KEY_FIXTURE = {
          "lastEditedAt": None, "databaseId": 101},
         {"author": {"login": "maint"}, "body": "/merge", "createdAt": "2026-01-02T01:00:00Z",
          "lastEditedAt": None, "databaseId": 102},
-        {"author": {"login": "filer"}, "body": "  wait — let me try it first\n",
+        {"author": {"login": "filer"}, "body": "  wait \u2014 let me try it first\n",
          "createdAt": "2026-01-03T00:00:00Z", "lastEditedAt": "2026-01-05T00:00:00Z", "databaseId": 103},
         {"author": {"login": "author"}, "body": "sure", "createdAt": "2026-01-03T01:00:00Z",
          "lastEditedAt": None, "databaseId": 104},
@@ -45,8 +45,24 @@ KEY_FIXTURE = {
         {"author": {"login": "filer"}, "state": "COMMENTED", "body": "",
          "submittedAt": "2026-01-03T13:00:00Z", "lastEditedAt": None},
         {"author": {"login": "other"}, "state": "APPROVED", "body": "looks right",
-         "submittedAt": "2026-01-04T06:00:00Z", "lastEditedAt": "2026-01-06T00:00:00Z"}]}}
-KEY_FIXTURE_HASH = "fffb4f0c9b7a1116"
+         "submittedAt": "2026-01-04T06:00:00Z", "lastEditedAt": "2026-01-06T00:00:00Z"}]},
+    # Inline comments on the diff. filer's first one was drafted before and published with the
+    # empty COMMENTED review above, and edited later; the second thread is outdated, so has only
+    # its original line, and its comment counts from when it was published, not drafted.
+    "reviewThreads": {"nodes": [
+        {"path": "htdocs/stc/site.css", "line": 12, "originalLine": 10, "comments": {"nodes": [
+            {"author": {"login": "filer"}, "body": "this colour is too pale\n",
+             "createdAt": "2026-01-03T11:00:00Z", "publishedAt": "2026-01-03T13:00:00Z",
+             "lastEditedAt": "2026-01-08T00:00:00Z", "databaseId": 201},
+            {"author": {"login": "maint"}, "body": "it's the palette's", "createdAt": "2026-01-03T14:00:00Z",
+             "lastEditedAt": None, "databaseId": 202},
+            {"author": {"login": "author"}, "body": "can change it", "createdAt": "2026-01-03T15:00:00Z",
+             "lastEditedAt": None, "databaseId": 203}]}},
+        {"path": "views/page.tt", "line": None, "originalLine": 4, "comments": {"nodes": [
+            {"author": {"login": "other"}, "body": "hold on, this moves the link",
+             "createdAt": "2026-01-03T23:00:00Z", "publishedAt": "2026-01-04T03:00:00Z",
+             "lastEditedAt": None, "databaseId": 204}]}}]}}
+KEY_FIXTURE_HASH = "3340c4d5899ed3d4"
 
 
 def graphql_answer(pr):

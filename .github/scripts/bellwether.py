@@ -249,14 +249,19 @@ query($owner: String!, $name: String!, $number: Int!) {
       author { login }
       reviews(last: 50) { nodes { author { login } state body submittedAt lastEditedAt } }
       comments(last: 100) { nodes { author { login } body createdAt lastEditedAt databaseId } }
+      reviewThreads(last: 50) { nodes { path line originalLine
+        comments(last: 100) { nodes { author { login } body createdAt publishedAt lastEditedAt
+          databaseId } } } }
     }
   }
 }"""
 
 
 def requester_key(pr, requesters):
-    """A hash of the comments and review bodies `requesters` (people who asked for the change and
-    aren't maintainers) have written on the PR, from a GraphQL `pr` node; None if there are none.
+    """A hash of the comments, review bodies and inline comments on the diff `requesters` (people
+    who asked for the change and aren't maintainers) have written on the PR, from a GraphQL `pr`
+    node; None if there are none. An inline comment's `where` isn't in the key: it moves as
+    commits land.
 
     Triage judges whether these ask to hold the merge and records the key of the comments it judged
     in the state line. This must build exactly the same key as triage's `requester_comments` and
@@ -271,6 +276,12 @@ def requester_key(pr, requesters):
                "at": max(r.get("submittedAt") or "", r.get("lastEditedAt") or ""),
                "state": r.get("state"), "body": (r.get("body") or "").strip()}
               for r in pr["reviews"]["nodes"]]
+    # An inline comment's createdAt is when it was drafted; a review can publish it much later.
+    found += [{"id": f"inline-{c.get('databaseId')}", "by": login(c),
+               "at": max(c.get("publishedAt") or c["createdAt"], c.get("lastEditedAt") or ""),
+               "where": f"{t.get('path')}:{t.get('line') or t.get('originalLine')}",
+               "body": (c.get("body") or "").strip()}
+              for t in pr["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]]
     comments = sorted((c for c in found if c["by"] in who
                        and (c["body"] or c.get("state") == "CHANGES_REQUESTED")),
                       key=lambda c: c["at"])
