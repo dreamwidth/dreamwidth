@@ -249,7 +249,8 @@ $dbh->do( sprintf 'DELETE FROM dw1 WHERE journalid = %d AND jitemid = %d AND jta
 LJ::delete_entry( $journal, $untouched->jitemid, undef, $untouched->anum );
 
 with_fake_memcache {
-    my $task         = DW::Task::SearchCopier->new( { userid => $journal->id } );
+    my $task   = DW::Task::SearchCopier->new( { userid => $journal->id } );
+    my $forced = DW::Task::SearchCopier->new( { userid => $journal->id, force => 1 } );
     my $throttle_key = [ $journal->id, 'search-copy-full:' . $journal->id ];
     {
         my $orig_uncompress = \&LJ::text_uncompress;
@@ -257,6 +258,10 @@ with_fake_memcache {
         no warnings 'redefine';
         local *LJ::text_uncompress = sub {
             unless ( $suspended++ ) {
+                is( $task->work('second-worker'),
+                    DW::Task::FAILED, 'overlapping full copy stays eligible for a retry' );
+                eval { $forced->work };
+                like( $@, qr/lock taken/, 'forced full copy cannot bypass the journal lock' );
                 ok( $journal->set_suspended( $viewer, 'suspend before full-copy insert' ),
                     'suspend during unforced full copy' );
             }
@@ -281,6 +286,33 @@ with_fake_memcache {
     ok( $journal->set_unsuspended( $viewer, 'cleanup after full-copy retry' ),
         'unsuspend after full-copy retry' );
 };
+
+{
+    my $new_comment = $entry->t_enter_comment( u => $viewer );
+    my $removed     = $entry->t_enter_comment( u => $viewer );
+    DW::Task::SearchCopier::copy_comment( $journal, $removed->jtalkid );
+    is( $indexed_deleted_flag->( $journal->id, $entry->jitemid, $removed->jtalkid ),
+        0, 'comment is indexed before deletion' );
+    ok( $removed->delete, 'delete an indexed comment before refreshing its entry' );
+
+    my $read_status  = \&DW::Task::SearchCopier::_journal_is_deleted;
+    my $status_reads = 0;
+    {
+        no warnings 'redefine';
+        local *DW::Task::SearchCopier::_journal_is_deleted = sub {
+            $status_reads++;
+            return $read_status->(@_);
+        };
+        DW::Task::SearchCopier::copy_entry( $journal, $entry->jitemid, 0 );
+    }
+    is( $status_reads, 4, 'entry and comment batch each read status before and after insertion' );
+    is( $indexed_deleted_flag->( $journal->id, $entry->jitemid, $comment->jtalkid ),
+        0, 'previously indexed comment remains visible after the refresh' );
+    is( $indexed_deleted_flag->( $journal->id, $entry->jitemid, $new_comment->jtalkid ),
+        0, 'new comment is indexed by the refresh' );
+    is( $indexed_deleted_flag->( $journal->id, $entry->jitemid, $removed->jtalkid ),
+        undef, 'deleted comment is removed by the refresh' );
+}
 
 # Status split: deleted is inactive (hidden), undeleted and memorial remain visible
 ok( $journal->set_deleted, 'delete journal' );

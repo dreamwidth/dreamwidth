@@ -41,6 +41,7 @@ package DW::Task::SearchCopier;
 use strict;
 use v5.10;
 
+use DW::Locker;
 use DW::Task;    # must come before `use base` so COMPLETED/FAILED
                  # constants are defined before this file's body
                  # compiles under strict
@@ -175,16 +176,31 @@ sub work {
         $log->info("Requested copy of entries @{$args->{jitemids}}.");
         copy_entry( $u, $args->{jitemids}, !$copy_comments );
     }
-    elsif ( exists $args->{jtalkids} ) {
-        $log->info("Requested copy of comments @{$args->{jtalkids}}.");
-        copy_comment( $u, $args->{jtalkids} ) if $copy_comments;
-    }
     else {
+        my $comment_chunk = exists $args->{jtalkids};
+        return DW::Task::COMPLETED if $comment_chunk && !$copy_comments;
+
+        my $lock_name = 'search-copy-full:' . $u->id;
+        my $lock      = DW::Locker->new->trylock( $lock_name, class => 'search_copy_full' );
+        unless ($lock) {
+            my $message =
+                "Unable to lock full search copy for userid " . $u->id . ': ' . $DW::Locker::Error;
+            $log->logcroak($message) unless defined $handle;
+            $log->warn($message);
+            return DW::Task::FAILED;
+        }
+
+        if ($comment_chunk) {
+            $log->info("Requested copy of comments @{$args->{jtalkids}}.");
+            copy_comment( $u, $args->{jtalkids} );
+            return DW::Task::COMPLETED;
+        }
+
         $log->info("Requested complete recopy of user.");
 
         # Throttle only after a successful full copy, so failed work can retry.
         # Explicit operator invocations can bypass the throttle with force.
-        my $throttle_key = [ $u->id, "search-copy-full:" . $u->id ];
+        my $throttle_key = [ $u->id, $lock_name ];
         unless ( $args->{force} ) {
             my $time = LJ::MemCache::get($throttle_key);
             if ( $time && $time > time() - 86400 ) {
@@ -569,7 +585,10 @@ sub copy_entry {
                 $commentids{$_} = 1 foreach @$jtalkids2;
             }
         }
-        copy_comment( $u, $_ ) foreach keys %commentids;
+        my @commentids = keys %commentids;
+        while ( my @chunk = splice( @commentids, 0, _CHUNK_SIZE ) ) {
+            copy_comment( $u, \@chunk );
+        }
     }
 }
 
