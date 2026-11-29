@@ -314,6 +314,15 @@ function Page::print_default_stylesheet {
     var string medium_media_query = generate_medium_media_query();
     var string large_media_query = generate_large_media_query();
 
+    var string mobile_comment_indent_css = "";
+    if ($*comment_indent_style == "static") {
+        $mobile_comment_indent_css = """
+    .comment-thread > .dwexpcomment {
+        margin-left: clamp(0px, calc((var(--comment-depth) - 1) * 25px), 75px) !important;
+    }
+""";
+    }
+
     var string page_background = generate_background_css ($*image_background_page_url, $*image_background_page_repeat, $*image_background_page_position, $*color_page_background);
     var string entry_background = generate_background_css ($*image_background_entry_url, $*image_background_entry_repeat, $*image_background_entry_position, $*color_entry_background);
     var string page_colors = generate_color_css($*color_page_text, $*color_page_background, $*color_page_border);
@@ -874,6 +883,8 @@ $userpic_css
     .comment-wrapper {
         min-width: 0;
     }
+
+    $mobile_comment_indent_css
 
     .entry-content,
     .comment-content {

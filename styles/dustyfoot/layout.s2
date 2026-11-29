@@ -232,6 +232,30 @@ function print_stylesheet () {
     var string small_media_query = generate_small_media_query();
     var string medium_media_query = generate_medium_media_query();
 
+    var string mobile_comment_indent_css = "";
+    if ($*comment_indent_style == "static") {
+        $mobile_comment_indent_css = """
+    .comment-thread > .dwexpcomment {
+        margin-left: clamp(0px, calc((var(--comment-depth) - 1) * 25px), 75px) !important;
+    }
+""";
+    }
+    elseif ($*comment_indent_style == "responsive") {
+        $mobile_comment_indent_css = """
+    .comment-thread.comment-depth-indent-desktop:not(.comment-depth-indent-mobile) {
+        margin-left: 0;
+    }
+
+    .comment-thread.comment-depth-indent-mobile:not(.comment-depth-1) {
+        margin-left: min(10px, 80px / max(1, var(--comment-indent-limit-mobile) - 1));
+    }
+
+    .thread-depth.indent-desktop:not(.indent-mobile) {
+        all: revert;
+    }
+""";
+    }
+
     var string entry_header_margin = "";
     if ( $*entry_userpic_style == "" ) { $entry_header_margin = "130px"; }
     elseif ( $*entry_userpic_style == "small" ) { $entry_header_margin = "105px"; }
@@ -979,6 +1003,8 @@ $userpic_css
     .comment-wrapper {
         min-width: 0;
     }
+
+    $mobile_comment_indent_css
 
     .entry-content,
     .comment-content {
