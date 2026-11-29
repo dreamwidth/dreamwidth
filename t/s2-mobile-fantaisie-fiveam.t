@@ -129,8 +129,8 @@ S2
         for my $selector ( $desktop_indent, $mobile_indent ) {
             my @rules = $responsive_css =~ /\Q$selector\E\s*\{/g;
             is( scalar @rules, 1, "$selector is only overridden on narrow screens" );
-            is( declarations_for( $mobile, $selector ), '',
-                "$selector adds no nested margins in static mode" );
+            is( declarations_for( $mobile, $selector ),
+                '', "$selector adds no nested margins in static mode" );
         }
 
         my $canvas = declarations_for( $mobile, '#canvas' );
