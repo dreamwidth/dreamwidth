@@ -103,21 +103,34 @@ for my $layout (qw(fantaisie fiveam)) {
             $static_cap, 'caps the static inline indent while preserving shallow replies' );
         like( declarations_for( $custom, $static_reply ),
             $static_cap, 'the static indent cap follows a custom column breakpoint' );
+        my @static_rules = $css =~ /\Q$static_reply\E\s*\{/g;
+        is( scalar @static_rules, 1, 'caps the static indent only on narrow screens' );
+
+        my $responsive_id = ++$layer_id;
+        load_style( $responsive_id, 'user', <<'S2' );
+layerinfo type = "user";
+set comment_indent_style = "responsive";
+set comment_indent_limit_mobile = 30;
+S2
+        my $responsive_css = layout_css( S2::make_context( 1, $layout_id, $responsive_id ) );
+        my $responsive     = mobile_css( $responsive_css, $breakpoint );
 
         my $desktop_indent = '.comment-thread.comment-depth-indent-desktop';
-        like( declarations_for( $mobile, $desktop_indent ),
+        like( declarations_for( $responsive, $desktop_indent ),
             qr/\bmargin-left:\s*0;/, 'prevents desktop indents at the shared breakpoint' );
 
         my $mobile_indent = '.comment-thread.comment-depth-indent-mobile:not(.comment-depth-1)';
         like(
-            declarations_for( $mobile, $mobile_indent ),
+            declarations_for( $responsive, $mobile_indent ),
             qr/\bmargin-left:\s*min\(10px,\s*70px\s*\/\s*max\(1,
                 \s*var\(--comment-indent-limit-mobile\)\s*-\s*1\)\)\s*;/x,
             'bounds the total responsive indent even with a high mobile depth limit'
         );
-        for my $selector ( $static_reply, $desktop_indent, $mobile_indent ) {
-            my @rules = $css =~ /\Q$selector\E\s*\{/g;
+        for my $selector ( $desktop_indent, $mobile_indent ) {
+            my @rules = $responsive_css =~ /\Q$selector\E\s*\{/g;
             is( scalar @rules, 1, "$selector is only overridden on narrow screens" );
+            is( declarations_for( $mobile, $selector ), '',
+                "$selector adds no nested margins in static mode" );
         }
 
         my $canvas = declarations_for( $mobile, '#canvas' );
