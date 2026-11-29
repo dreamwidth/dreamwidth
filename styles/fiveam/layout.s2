@@ -1156,6 +1156,18 @@ $userpic_css
         min-width: 0;
     }
 
+    .comment-thread > .dwexpcomment[style*="margin-left:"] {
+        margin-left: min(calc((var(--comment-depth) - 1) * 25px), 50px, 20%) !important;
+    }
+
+    .comment-thread.comment-depth-indent-desktop {
+        margin-left: 0;
+    }
+
+    .comment-thread.comment-depth-indent-mobile:not(.comment-depth-1) {
+        margin-left: min(10px, 70px / max(1, var(--comment-indent-limit-mobile) - 1));
+    }
+
     .entry .header,
     .comment .header,
     .entry .metadata,

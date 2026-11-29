@@ -57,13 +57,18 @@ sub declarations_for {
     return $declarations;
 }
 
-sub mobile_css {
-    my ( $context, $breakpoint ) = @_;
+sub layout_css {
+    my ($context) = @_;
     my $css = '';
     local $S2::pout   = sub { $css .= join '', @_ };
     local $S2::pout_s = $S2::pout;
     S2::run_code( $context, 'print_stylesheet()' );
     $css =~ s{/\*.*?\*/}{}gs;
+    return $css;
+}
+
+sub mobile_css {
+    my ( $css, $breakpoint ) = @_;
     my ($mobile) = $css =~
         /\@media only screen and \(max-width: \Q$breakpoint\E\)\s*\{((?:[^{}]*\{[^{}]*\})*\s*)\}/;
     return $mobile // '';
@@ -78,15 +83,41 @@ for my $layout (qw(fantaisie fiveam)) {
         load_style( $layout_id, 'layout',
             read_style('core2base/layout.s2') . read_style("$layout/layout.s2") );
         my $breakpoint = $default_breakpoint{$layout};
-        my $mobile     = mobile_css( S2::make_context( 1, $layout_id ), $breakpoint );
+        my $css        = layout_css( S2::make_context( 1, $layout_id ) );
+        my $mobile     = mobile_css( $css, $breakpoint );
         ok( length $mobile, "emits a narrow-screen stylesheet at $breakpoint" );
 
         my $user_id = ++$layer_id;
         load_style( $user_id, 'user',
             'layerinfo type = "user"; set medium_breakpoint_width = "37em";' );
-        my $custom = mobile_css( S2::make_context( 1, $layout_id, $user_id ), '37em' );
+        my $custom = mobile_css( layout_css( S2::make_context( 1, $layout_id, $user_id ) ), '37em' );
         like( declarations_for( $custom, '#canvas' ),
             qr/\bmargin-inline:\s*0;/, 'narrow-screen gutters follow a custom column breakpoint' );
+
+        my $static_reply = '.comment-thread > .dwexpcomment[style*="margin-left:"]';
+        my $static_cap   =
+            qr/\bmargin-left:\s*min\(calc\(\(var\(--comment-depth\)\s*-\s*1\)\s*\*\s*25px\),
+                \s*50px,\s*20%\)\s*!important\s*;/x;
+        like( declarations_for( $mobile, $static_reply ),
+            $static_cap, 'caps the static inline indent while preserving shallow replies' );
+        like( declarations_for( $custom, $static_reply ),
+            $static_cap, 'the static indent cap follows a custom column breakpoint' );
+
+        my $desktop_indent = '.comment-thread.comment-depth-indent-desktop';
+        like( declarations_for( $mobile, $desktop_indent ),
+            qr/\bmargin-left:\s*0;/, 'prevents desktop indents at the shared breakpoint' );
+
+        my $mobile_indent = '.comment-thread.comment-depth-indent-mobile:not(.comment-depth-1)';
+        like(
+            declarations_for( $mobile, $mobile_indent ),
+            qr/\bmargin-left:\s*min\(10px,\s*70px\s*\/\s*max\(1,
+                \s*var\(--comment-indent-limit-mobile\)\s*-\s*1\)\)\s*;/x,
+            'bounds the total responsive indent even with a high mobile depth limit'
+        );
+        for my $selector ( $static_reply, $desktop_indent, $mobile_indent ) {
+            my @rules = $css =~ /\Q$selector\E\s*\{/g;
+            is( scalar @rules, 1, "$selector is only overridden on narrow screens" );
+        }
 
         my $canvas = declarations_for( $mobile, '#canvas' );
         like( $canvas, qr/\bmargin-inline:\s*0;/, 'disables full-page side margins' );
