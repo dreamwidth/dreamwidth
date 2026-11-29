@@ -97,9 +97,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
 </div>
 
 <div class="columns medium-4">
-    [%- IF password_check -%]
-        [%- INCLUDE tooltip text='widget.createaccount.password.requirements' id='password' -%]
-    [%- END -%]
+    [%- INCLUDE tooltip text='.tip.password' id='password' -%]
 </div>
 </div>
 

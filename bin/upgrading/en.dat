@@ -4832,9 +4832,15 @@ widget.createaccount.error.password.minlength=Your password must be at least [[m
 
 widget.createaccount.error.password.needsmoreuniquechars=Your password must contain at least 4 unique characters.
 
+widget.createaccount.error.password.needsnonletter=Your password must contain at least one non-letter character (a digit or symbol).
+
 widget.createaccount.error.password.nomatch=Your passwords don't match.
 
 widget.createaccount.error.password.nonletterrequired=Your password must contain at least one non-letter character, such as a digit, symbol, or internal space.
+
+widget.createaccount.error.password.toolong=Password must not be longer than 30 characters.
+
+widget.createaccount.error.password.tooshort=Your password must be at least 6 characters for security reasons.
 
 widget.createaccount.error.suspended=Your account has been automatically suspended because our detection systems have determined it is likely to be spam. Please contact us by emailing [[accounts_email]] if you feel this suspension is in error.
 
@@ -4847,8 +4853,6 @@ widget.createaccount.error.username.invalid=Sorry, you can't use that username. 
 widget.createaccount.error.username.mustenter=You must enter an account name.
 
 widget.createaccount.error.username.purged=That account name has been deleted and purged. At the moment, you can't register it. (We'll be changing that soon.)
-
-widget.createaccount.password.requirements=Choose a password between [[password_minlength]] and [[password_maxlength]] characters long. Use only ASCII characters. Spaces are allowed inside the password. Include at least 4 different characters and at least one character other than a letter. For security, do not base it on your account name, real name, or email address.
 
 widget.createaccountentercode.btn.proceed=Proceed.
 

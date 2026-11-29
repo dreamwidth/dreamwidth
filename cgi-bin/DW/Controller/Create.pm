@@ -351,7 +351,6 @@ sub create_handler {
         username_maxlength => $LJ::USERNAME_MAXLENGTH,
         password_minlength => $LJ::PASSWORD_MINLENGTH,
         password_maxlength => $LJ::PASSWORD_MAXLENGTH,
-        password_check     => LJ::is_enabled('password_check'),
     };
 
     if ( $code_valid && $rate_ok ) {

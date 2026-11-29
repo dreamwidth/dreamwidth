@@ -100,26 +100,24 @@ die 'app.psgi did not return a code reference' unless ref $app eq 'CODE';
 
 local $LJ::PASSWORD_MINLENGTH = 12;
 local $LJ::PASSWORD_MAXLENGTH = 24;
-local $LJ::USE_ACCT_CODES     = 0;
 
-for my $path ( '/changepassword', '/create' ) {
-    test_psgi $app, sub {
-        my $request      = shift;
-        my $requirements = qr/\bbetween 12 and 24 characters\b/i;
-        my $enabled      = $request->( GET "http://localhost$path" );
-        is( $enabled->code, 200, "$path renders with password checking enabled" );
-        like( $enabled->content, $requirements, "$path shows the configured length range" );
-        like(
-            $enabled->content,
-            qr/\bspaces are allowed inside\b/i,
-            "$path explains that an internal space is allowed"
-        );
+test_psgi $app, sub {
+    my $request      = shift;
+    my $url          = 'http://localhost/changepassword';
+    my $requirements = qr/\bbetween 12 and 24 characters\b/i;
+    my $enabled      = $request->( GET $url );
+    is( $enabled->code, 200, 'Change Password renders with password checking enabled' );
+    like( $enabled->content, $requirements, 'Change Password shows the configured length range' );
+    like(
+        $enabled->content,
+        qr/\bspaces are allowed inside\b/i,
+        'Change Password explains that an internal space is allowed'
+    );
 
-        local $LJ::DISABLED{password_check} = 1;
-        my $disabled = $request->( GET "http://localhost$path" );
-        is( $disabled->code, 200, "$path renders with password checking disabled" );
-        unlike( $disabled->content, $requirements, "$path hides inactive requirements" );
-    };
-}
+    local $LJ::DISABLED{password_check} = 1;
+    my $disabled = $request->( GET $url );
+    is( $disabled->code, 200, 'Change Password renders with password checking disabled' );
+    unlike( $disabled->content, $requirements, 'Change Password hides inactive requirements' );
+};
 
 done_testing;
