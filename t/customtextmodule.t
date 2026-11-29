@@ -111,6 +111,8 @@ with_fake_memcache {
         DW::Cache->request->clear;
         $u = LJ::load_userid( $u->id, 'force' );
         heading( '', 'blank heading persists after a database reload' );
+        $u->set_prop( 'customtext_title', 'Restored style default' );
+        heading( '', 'blank heading overrides a concurrently restored title' );
     };
     save_heading('A custom heading');
     heading( 'A custom heading', 'named heading still works' );
