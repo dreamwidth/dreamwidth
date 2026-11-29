@@ -592,6 +592,7 @@ sub changepassword_handler {
 
         password_minlength => $LJ::PASSWORD_MINLENGTH,
         password_maxlength => $LJ::PASSWORD_MAXLENGTH,
+        password_check     => LJ::is_enabled('password_check'),
         needs_2fa          => $needs_2fa,
         authu              => $authu,
         remote             => $remote,
