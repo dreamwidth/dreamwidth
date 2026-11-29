@@ -16,6 +16,7 @@ use strict;
 
 use LJ::Global::Constants;
 use LJ::Lang;
+use LJ::TextUtil;
 use DW::Cache;
 
 # <LJFUNC>
@@ -527,6 +528,15 @@ sub can_control_tags {
     # get permission hashref and check it
     my $perms = LJ::Tags::get_permission_levels($u);
     return LJ::Tags::_remote_satisfies_permission( $u, $remote, $perms->{control} );
+}
+
+sub entry_form_tag_permission {
+    my ( $journal, $remote, $entry ) = @_;
+    return '' unless $journal && $journal->is_community && $remote && LJ::is_enabled('tags');
+    return 'create' if can_control_tags( $journal, $remote );
+    my $can_add =
+        $entry ? can_add_entry_tags( $remote, $entry ) : can_add_tags( $journal, $remote );
+    return $can_add ? 'existing' : 'none';
 }
 
 # helper sub internal used by can_*_tags functions

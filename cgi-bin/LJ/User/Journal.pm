@@ -464,6 +464,31 @@ sub entryform_width {
     }
 }
 
+# The entry form layout that old posting and editing links open: "simple" (the
+# default, laid out like the retired update page) or "advanced". Pass a value
+# to store it; that returns the stored value, or undef if it was not stored.
+# An explicit "simple" is stored too, so it survives the updatepage beta
+# migration.
+sub entryform_layout {
+    my ( $u, $layout ) = @_;
+
+    my $stored = $u->raw_prop('entryform_layout') // '';
+    if ( defined $layout ) {
+        return undef unless $layout =~ /\A(?:simple|advanced)\z/;
+        return $layout if $layout eq $stored;
+        return $u->set_prop( entryform_layout => $layout ) ? $layout : undef;
+    }
+
+    return $stored if $stored =~ /\A(?:simple|advanced)\z/;
+
+    # People who opted into the native editor through the updatepage beta get
+    # its advanced layout until bin/upgrading/migrate-updatepage-beta.pl
+    # stores that for them. Read their beta list directly: is_in_beta rewrites
+    # the list when any beta has expired, and this runs on every old link.
+    my @betas = split /\s*,\s*/, $u->raw_prop('betafeatures_list') // '';
+    return ( grep { $_ eq 'updatepage' } @betas ) ? 'advanced' : 'simple';
+}
+
 # don't call this directly, only use the wrapper functions below.
 sub _editor_props {
     my ( $u, $propname, $new_editor ) = @_;
@@ -480,12 +505,26 @@ sub _editor_props {
         return $DW::Formats::default_format;
     }
 
-    if (  !DW::Formats::is_active($editor_default)
-        && DW::Formats::is_active( DW::Formats::upgrade($editor_default) ) )
+    my $comment = $propname eq 'comment_editor' ? 1 : 0;
+
+    if (  !DW::Formats::is_active( $editor_default, comment => $comment )
+        && DW::Formats::is_active( DW::Formats::upgrade($editor_default), comment => $comment ) )
     {
         # Silently upgrade to new version.
         $editor_default = DW::Formats::upgrade($editor_default);
         $u->set_prop( $propname => $editor_default );
+    }
+
+    # Preferences for a retired or unavailable format are interpreted, not
+    # rewritten: the stored value stays as it is. An entry preference for rte0
+    # means the rich text editor; comments have no rich text editor at all, so
+    # a rich preference there means the default format.
+    if ($comment) {
+        return $DW::Formats::default_format
+            unless DW::Formats::is_active( $editor_default, comment => 1 );
+    }
+    else {
+        $editor_default = DW::Formats::edit_format($editor_default);
     }
 
     return $editor_default;

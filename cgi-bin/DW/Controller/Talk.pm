@@ -1,6 +1,7 @@
 package DW::Controller::Talk;
 
 use strict;
+use LJ::Comment;
 use LJ::JSON;
 use DW::Controller;
 use DW::Auth::Login;
@@ -11,8 +12,12 @@ use DW::Formats;
 
 DW::Routing->register_string( '/talkpost_do', \&talkpost_do_handler, app => 1 );
 DW::Routing->register_string( '/talkmulti',   \&talkmulti_handler,   app => 1 );
-DW::Routing->register_string( '/talkscreen',  \&talkscreen_handler,  app => 1 );
-DW::Routing->register_string( '/delcomment',  \&delcomment_handler,  app => 1 );
+
+# no_cache: these pages carry a per-user form_auth token in their confirmation
+# forms, so shared caches must not store them (the pre-TT BML pages also set
+# nocache=>1).
+DW::Routing->register_string( '/talkscreen', \&talkscreen_handler, app => 1, no_cache => 1 );
+DW::Routing->register_string( '/delcomment', \&delcomment_handler, app => 1, no_cache => 1 );
 DW::Routing->register_rpc(
     "delcomment", \&delcomment_handler,
     format  => 'json',
@@ -510,7 +515,7 @@ sub talkpost_do_handler {
     # Figure out whether we should offer to update their default formatting.
     my $editor_new;
     if (   $real_remote
-        && DW::Formats::is_active( $comment->{editor} )
+        && DW::Formats::is_active( $comment->{editor}, comment => 1 )
         && $comment->{editor} ne $real_remote->comment_editor )
     {
         $editor_new = $comment->{editor};
@@ -1301,6 +1306,8 @@ sub talkscreen_handler {
     else {
         return error_ml('error.unknownmode');
     }
+
+    $vars->{threadlink} = LJ::Comment->new( $u, jtalkid => $qtalkid )->url if $vars->{done};
 
     return DW::Template->render_template( 'talkscreen.tt', $vars );
 }
