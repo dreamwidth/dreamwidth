@@ -112,7 +112,7 @@ for my $layout (qw(dustyfoot easyread)) {
         qr/\bmin-width:\s*0;/, "$layout lets threaded comments fit the available width" );
     like(
         $rules{'.comment-thread > .dwexpcomment'} // '',
-        qr/margin-left:\s*clamp\(0px,\s*calc\(\(var\(--comment-depth\) - 1\) \* 25px\),\s*75px\)\s*!important;/,
+qr/margin-left:\s*clamp\(0px,\s*calc\(\(var\(--comment-depth\) - 1\) \* 25px\),\s*75px\)\s*!important;/,
         "$layout caps the inline 25px-per-level static indent after three levels on mobile"
     );
 
@@ -156,26 +156,27 @@ for my $layout (qw(dustyfoot easyread)) {
     my $responsive_id = $layer_id;
     load_style_layer( ++$layer_id, 'theme',
         'layerinfo type = "theme"; set comment_indent_style = "responsive";' );
-    my $responsive_css = stylesheets( $responsive_id, $layer_id );
+    my $responsive_css    = stylesheets( $responsive_id, $layer_id );
     my %mobile_responsive = media_rules( $responsive_css, 'max', $breakpoint );
     unlike( $mobile_responsive{'.comment-thread > .dwexpcomment'} // '',
         qr/\bmargin-left:/, "$layout does not apply static indentation in responsive mode" );
 
     if ( $layout eq 'dustyfoot' ) {
         my %desktop_responsive = media_rules( $responsive_css, 'min', $breakpoint );
-        like(
-            $desktop_responsive{'.comment-depth-indent-desktop'} // '',
+        like( $desktop_responsive{'.comment-depth-indent-desktop'} // '',
             qr/margin-left:\s*20px;/,
-            'Dusty Foot retains the desktop indent above the breakpoint'
-        );
+            'Dusty Foot retains the desktop indent above the breakpoint' );
         like(
-            $mobile_responsive{'.comment-thread.comment-depth-indent-desktop:not(.comment-depth-indent-mobile)'} // '',
+            $mobile_responsive{
+                '.comment-thread.comment-depth-indent-desktop:not(.comment-depth-indent-mobile)'}
+                // '',
             qr/margin-left:\s*0;/,
             'Dusty Foot stops indenting deep replies even when the desktop rule also matches'
         );
         like(
-            $mobile_responsive{'.comment-thread.comment-depth-indent-mobile:not(.comment-depth-1)'} // '',
-            qr/margin-left:\s*min\(10px,\s*80px \/ max\(1,\s*var\(--comment-indent-limit-mobile\) - 1\)\);/,
+            $mobile_responsive{'.comment-thread.comment-depth-indent-mobile:not(.comment-depth-1)'}
+                // '',
+qr/margin-left:\s*min\(10px,\s*80px \/ max\(1,\s*var\(--comment-indent-limit-mobile\) - 1\)\);/,
             'Dusty Foot bounds cumulative mobile indent even with higher configured limits'
         );
         like(
