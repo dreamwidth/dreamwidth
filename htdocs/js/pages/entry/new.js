@@ -383,11 +383,13 @@ var postForm = (function($) {
         });
     };
 
-    var initSlug = function($form, $dateElement) {
+    var initSlug = function($form, $dateElement, journalBases) {
         var $slug = $("#js-entry-slug");
-        var $slugBase = $("#js-slug-base");
+        if (!$slug.length) return;
 
-        var slug = $slug.val(), base_url = '';
+        var $preview = $("#js-slug-base");
+
+        var baseUrl = "";
 
         // Takes an input string and sluggifies it. If you update this, please
         // also update LJ::canonicalize_slug in cgi-bin/LJ/Web.pm.
@@ -401,33 +403,44 @@ var postForm = (function($) {
                     .toLowerCase();
         }
 
-        function updateSlugBase() {
-            var dval = $dateElement.val().replace(/-/g, '/');
+        function updateSlugPreview() {
+            var datePath = $dateElement.val().replace(/-/g, "/");
+            var slug = toSlug($slug.val());
 
-            $slugBase.text(base_url + "/" + dval + "/");
+            $preview.text(baseUrl + "/" + datePath + "/" + (slug ? slug + ".html" : ""));
         }
 
-        $slug.change(function(e) {
-            slug = toSlug($slug.val());
-            $slug.val(slug);
+        $slug.on("input", updateSlugPreview).on("change", function() {
+            $slug.val(toSlug($slug.val()));
 
-            updateSlugBase();
-            e.preventDefault();
+            updateSlugPreview();
         });
 
-        $dateElement.change(function(e) {
-            updateSlugBase();
+        $dateElement.on("change", updateSlugPreview);
+
+        $form.on("journalselect", function(evt, journal) {
+            var journalName = journal.name || "[journal]";
+            baseUrl = journalBases[journal.name] || (Site.user_domain
+                ? window.location.protocol + "//" + journalName.replace(/_/g, "-") + "." + Site.user_domain
+                : window.location.origin + "/~" + journalName);
+            updateSlugPreview();
         });
 
-        $form.bind('journalselect', function(evt, journal) {
-            base_url = 'http://' + (journal.name || "[journal]") + '.' + Site.user_domain;
-            updateSlugBase();
-        });
-
-        updateSlugBase();
+        updateSlugPreview();
     };
 
     var initTags = function($form) {
+        var $notice = $("#entry-tag-permission");
+        var $journal = $("#js-usejournal").filter("select");
+        if ( $notice.length && $journal.length ) {
+            $form.on("journalselect", function() {
+                var permission = $journal.find("option:selected").attr("data-tag-permission") || "";
+                $notice.attr("data-tag-permission", permission)
+                    .text(permission ? $notice.attr("data-" + permission) : "")
+                    .prop("hidden", !permission);
+            });
+        }
+
         $form.one("journalselect", function(e, journal) {
             var $taglist = $("#js-taglist");
             var canGetTags = hasRemote() && journal.name;
@@ -458,12 +471,21 @@ var postForm = (function($) {
         });
     };
 
-    var initDate = function($form) {
+    var initDate = function($form, opts) {
         function zeropad(num) { return num < 10 ? "0" + num : num }
         function padAll(text, sep) {
             return $.map( text.split(sep), function(value, index) {
                 return zeropad(parseInt(value, 10));
             } ).join(sep);
+        }
+
+        // Keep the personal selection, but exclude it from new community submissions.
+        if ( ! opts.edit ) {
+            $form.on("journalselect", function(e, journal) {
+                var isCommunity = !! journal.iscomm;
+                $("#js-entrytime-outoforder-row").toggleClass("display_none", isCommunity);
+                $("#js-entrytime-outoforder").prop("disabled", isCommunity);
+            });
         }
 
         // Hack: the 3rd-party date/time picker expects a trigger button with no
@@ -624,9 +646,9 @@ var postForm = (function($) {
         initCurrents(entryForm, formData.moodpics);
         initSecurity(entryForm, formData.security, { edit: formData.edit } );
         initJournal(entryForm);
-        initSlug(entryForm, $("#js-entrytime-date"));
+        initSlug(entryForm, $("#js-entrytime-date"), formData.journalBases);
         initTags(entryForm);
-        initDate(entryForm);
+        initDate(entryForm, { edit: formData.edit });
         initCrosspost(entryForm);
         initSticky(entryForm);
 

@@ -120,6 +120,15 @@ $domaintosite{"bsky.social"} =
 $domaintosite{"squidgeworld.org"} =
     DW::External::Site->new( "37", "www.squidgeworld.org", "squidgeworld.org",
     "Squidgeworld", "otwarchive" );
+$domaintosite{"pillowfort.social"} =
+    DW::External::Site->new( "38", "www.pillowfort.social", "pillowfort.social",
+    "Pillowfort", "pillowfort" );
+$domaintosite{"patreon.com"} =
+    DW::External::Site->new( "39", "www.patreon.com", "patreon.com", "Patreon", "patreon" );
+$domaintosite{"reddit.com"} =
+    DW::External::Site->new( "40", "www.reddit.com", "reddit.com", "Reddit", "reddit" );
+$domaintosite{"wattpad.com"} =
+    DW::External::Site->new( "41", "www.wattpad.com", "wattpad.com", "Wattpad", "wattpad" );
 @all_sites_without_alias = values %domaintosite;
 
 # without tld
@@ -176,6 +185,11 @@ $domaintosite{"twitter"}         = $domaintosite{"x.com"};
 $domaintosite{"squidgeworld"}    = $domaintosite{"squidgeworld.org"};
 $domaintosite{"squidge"}         = $domaintosite{"squidgeworld.org"};
 $domaintosite{"sqwa"}            = $domaintosite{"squidgeworld.org"};
+$domaintosite{"pillowfort"}      = $domaintosite{"pillowfort.social"};
+$domaintosite{"pf"}              = $domaintosite{"pillowfort.social"};
+$domaintosite{"patreon"}         = $domaintosite{"patreon.com"};
+$domaintosite{"reddit"}          = $domaintosite{"reddit.com"};
+$domaintosite{"wattpad"}         = $domaintosite{"wattpad.com"};
 
 foreach my $value (@all_sites_without_alias) {
     $idtosite{ $value->{siteid} } = $value;
@@ -247,6 +261,11 @@ sub get_deadsites {
 
 # returns a list of all supported sites for linking
 sub get_sites { return @all_sites_without_alias; }
+
+# returns every domain/alias we recognize (e.g. both "x.com" and "twitter"),
+# each of which get_site() will resolve. Used to drive the rich text editor's
+# @user.site autocomplete so it accepts exactly what the markdown parser does.
+sub get_domains { return keys %domaintosite; }
 
 # returns a list of all supported sites for crossposting
 sub get_xpost_sites {

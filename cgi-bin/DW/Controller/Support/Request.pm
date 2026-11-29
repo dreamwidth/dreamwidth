@@ -105,6 +105,11 @@ sub see_request_handler {
     my $user_url;
     my $auth = $GET->{'auth'};
 
+    # the reply form (support/request/form.tt) passes this on to
+    # /support/append_request, which needs it to accept a logged-out poster's reply;
+    # only pass on the request's real code
+    $vars->{auth} = $auth if $auth && $auth eq LJ::Support::mini_auth($sp);
+
     my $email = $sp->{'reqemail'};
 
     # Get remote username and journal URL, or example user's username and journal URL
@@ -500,7 +505,7 @@ sub see_request_handler {
         my %faqq;
 
         # FIXME: must refactor that somewhere
-        my $deflang = BML::get_language_default();
+        my $deflang = $LJ::DEFAULT_LANG;
         my $mll     = LJ::Lang::get_lang($curlang);
         my $mld     = LJ::Lang::get_dom("faq");
         my $altlang = $deflang ne $curlang;

@@ -7,7 +7,9 @@
 
 .bounce.toomany=You can only send to up to 5 email addresses.  You've specified more than 5.
 
-.bounced.success=<?h1 Bounced h1?><?p The selected support request has been bounced to [[addresslist]] and closed. p?>
+.bounced.text=The selected support request has been bounced to [[addresslist]] and closed.
+
+.bounced.title=Bounced
 
 .closed.text=This support request has been closed.
 

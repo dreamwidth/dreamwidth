@@ -1,6 +1,7 @@
 package DW::Controller::Talk;
 
 use strict;
+use LJ::Comment;
 use LJ::JSON;
 use DW::Controller;
 use DW::Auth::Login;
@@ -11,8 +12,12 @@ use DW::Formats;
 
 DW::Routing->register_string( '/talkpost_do', \&talkpost_do_handler, app => 1 );
 DW::Routing->register_string( '/talkmulti',   \&talkmulti_handler,   app => 1 );
-DW::Routing->register_string( '/talkscreen',  \&talkscreen_handler,  app => 1 );
-DW::Routing->register_string( '/delcomment',  \&delcomment_handler,  app => 1 );
+
+# no_cache: these pages carry a per-user form_auth token in their confirmation
+# forms, so shared caches must not store them (the pre-TT BML pages also set
+# nocache=>1).
+DW::Routing->register_string( '/talkscreen', \&talkscreen_handler, app => 1, no_cache => 1 );
+DW::Routing->register_string( '/delcomment', \&delcomment_handler, app => 1, no_cache => 1 );
 DW::Routing->register_rpc(
     "delcomment", \&delcomment_handler,
     format  => 'json',
@@ -346,6 +351,13 @@ sub talkpost_do_handler {
             \$need_captcha, \@errors );
     }
 
+    # Explain any visible challenge when the journal setting independently
+    # requires one, whatever reason (or the generic redisplay '1') came first.
+    # Use the authenticated commenter, not posted form fields or the session
+    # viewer.
+    my $captcha_journal_setting = $need_captcha
+        && LJ::Talk::Post::journal_captcha_policy( $commenter, $journalu ) eq 'required';
+
     # If there's anything in @errors at the end of prepare_and_validate_comment,
     # it returns undef instead of a $comment, even if it wasn't the one to
     # add those errors. So all the "non-fatal" errors we've been logging above
@@ -404,13 +416,14 @@ sub talkpost_do_handler {
 
         my $talkform = LJ::Talk::talkform(
             {
-                journalu   => $journalu,
-                parpost    => $comment->{parent},
-                replyto    => $comment->{parent}->{talkid},
-                ditemid    => $comment->{entry}->ditemid,
-                do_captcha => $need_captcha,
-                errors     => @errors ? \@errors : undef,
-                form       => $POST,
+                journalu                => $journalu,
+                parpost                 => $comment->{parent},
+                replyto                 => $comment->{parent}->{talkid},
+                ditemid                 => $comment->{entry}->ditemid,
+                do_captcha              => $need_captcha,
+                captcha_journal_setting => $captcha_journal_setting,
+                errors                  => @errors ? \@errors : undef,
+                form                    => $POST,
             }
         );
 
@@ -446,13 +459,14 @@ sub talkpost_do_handler {
 
         my $talkform = LJ::Talk::talkform(
             {
-                journalu   => $journalu,
-                parpost    => $parpost,
-                replyto    => $POST->{replyto} || $POST->{parenttalkid},
-                ditemid    => $POST->{itemid},
-                do_captcha => $need_captcha,
-                errors     => \@errors,
-                form       => $POST,
+                journalu                => $journalu,
+                parpost                 => $parpost,
+                replyto                 => $POST->{replyto} || $POST->{parenttalkid},
+                ditemid                 => $POST->{itemid},
+                do_captcha              => $need_captcha,
+                captcha_journal_setting => $captcha_journal_setting,
+                errors                  => \@errors,
+                form                    => $POST,
             }
         );
         $vars->{title} = '.title.error';
@@ -501,7 +515,7 @@ sub talkpost_do_handler {
     # Figure out whether we should offer to update their default formatting.
     my $editor_new;
     if (   $real_remote
-        && DW::Formats::is_active( $comment->{editor} )
+        && DW::Formats::is_active( $comment->{editor}, comment => 1 )
         && $comment->{editor} ne $real_remote->comment_editor )
     {
         $editor_new = $comment->{editor};
@@ -1292,6 +1306,8 @@ sub talkscreen_handler {
     else {
         return error_ml('error.unknownmode');
     }
+
+    $vars->{threadlink} = LJ::Comment->new( $u, jtalkid => $qtalkid )->url if $vars->{done};
 
     return DW::Template->render_template( 'talkscreen.tt', $vars );
 }

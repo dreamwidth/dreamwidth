@@ -212,11 +212,9 @@ sub new_from_item_hash {
 sub new_from_url {
     my ( $class, $url ) = @_;
 
-    if ( $url =~ m!^(.+)/(\d+)\.html$! ) {
-        my $u = LJ::User->new_from_url($1) or return undef;
-        return LJ::Entry->new( $u, ditemid => $2 );
-    }
-    elsif ( $url =~ m!^(.+)/(\d\d\d\d/\d\d/\d\d)/([a-z0-9_-]+)\.html$! ) {
+    # Match the dated slug form first: journal routing treats any dated path as
+    # a slug, including an all-digit slug that the entry-ID form would also match.
+    if ( $url =~ m!^(.+)/(\d\d\d\d/\d\d/\d\d)/([a-z0-9_-]+)\.html$! ) {
         my $u = LJ::User->new_from_url($1) or return undef;
 
         # This hack validates that the YYYY/MM/DD given to us is correct.
@@ -227,6 +225,10 @@ sub new_from_url {
             return undef unless $dt eq $date;
             return $ljentry;
         }
+    }
+    elsif ( $url =~ m!^(.+)/(\d+)\.html$! ) {
+        my $u = LJ::User->new_from_url($1) or return undef;
+        return LJ::Entry->new( $u, ditemid => $2 );
     }
 
     return undef;
@@ -304,7 +306,8 @@ sub url {
 
     my $base_url = $self->ditemid;
 
-    if ( my $slug = $self->slug ) {
+    my $slug = $self->slug;
+    if ( defined $slug && length $slug > 0 ) {
         my $ymd = join( '/', split( '-', substr( $self->eventtime_mysql, 0, 10 ) ) );
         $base_url = $ymd . "/" . $slug;
     }
@@ -550,8 +553,7 @@ sub slug {
 
         my $db =
             $u->selectrow_array( q{SELECT slug FROM logslugs WHERE journalid = ? AND jitemid = ?},
-            undef, $jid, $self->{jitemid} )
-            || '';
+            undef, $jid, $self->{jitemid} ) // '';
         croak $u->errstr if $u->err;
 
         LJ::MemCache::set( [ $jid, "logslug:$jid:$self->{jitemid}" ], $db );
@@ -1066,10 +1068,11 @@ sub visible_to {
 
     if ( $self->security eq "usemask" ) {
 
-        # check if it's a community and they're a member
+        # community members can see members-only entries, and so can
+        # community administrators, as they can see private entries
         return 1
             if $self->journal->is_community
-            && $remote->member_of( $self->journal );
+            && ( $remote->member_of( $self->journal ) || $remote->can_manage( $self->journal ) );
 
         my $gmask   = $self->journal->trustmask($remote);
         my $allowed = ( int($gmask) & int( $self->{'allowmask'} ) );
@@ -1969,8 +1972,9 @@ sub get_log2_recent_user {
                     my $ju = LJ::load_userid( $item->{journalid} );
                     if ( $ju->is_community ) {
 
-                        # communities don't have masks towards users, so fake it
-                        $mask = $remote->member_of($ju) ? 1 : 0;
+                        # communities don't have masks towards users, so fake it;
+                        # administrators see members-only entries as members do
+                        $mask = ( $remote->member_of($ju) || $remote->can_manage($ju) ) ? 1 : 0;
                     }
                     else {
                         $mask = $ju->trustmask($remote);

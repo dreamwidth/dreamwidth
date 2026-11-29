@@ -13,11 +13,11 @@
 # part of this distribution.
 
 #
-# Disable directory listing by creating in it empty index.bml file.
+# Disable directory listing by creating in it empty index.html file.
 #
 
 PREFIX=${LJHOME}/htdocs
-DIRSLIST="inc preview rte temp"
+DIRSLIST="inc preview temp"
 
 for d in $DIRSLIST; do
     p=$PREFIX/$d
