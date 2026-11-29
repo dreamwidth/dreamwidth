@@ -15,7 +15,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 134;
+use Test::More tests => 145;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
@@ -112,10 +112,35 @@ note("misc");
     test_good_url("https://embed.documentcloud.org/documents/282753/pages/2/");
     test_good_url("https://embed.documentcloud.org/documents/282753/annotations/557/");
     test_good_url("https://embed.documentcloud.org/projects/215178-example-project/?embed=1");
+    test_good_url("https://embed.documentcloud.org/documents/282753");
+    test_good_url("https://embed.documentcloud.org/documents/282753-lefler-thesis/pages/2");
+    test_good_url(
+        "https://embed.documentcloud.org/documents/282753-lefler-thesis/annotations/557/");
+    test_good_url("https://embed.documentcloud.org/projects/215178");
     test_bad_url( "https://www.documentcloud.org/documents/282753-lefler-thesis/",
         "documentcloud viewer page, not embed host" );
     test_bad_url( "https://embed.documentcloud.org/home/",
         "documentcloud page that isn't a document" );
+    test_bad_url(
+        "https://embed.documentcloud.org/projects/215178/other/",
+        "documentcloud project with an unrelated subpath"
+    );
+    test_bad_url( "https://embed.documentcloud.org/projects/215178-example-project/pages/2/",
+        "documentcloud projects do not have page embeds" );
+    test_bad_url(
+        "https://embed.documentcloud.org/projects/215178/annotations/557/",
+        "documentcloud projects do not have annotation embeds"
+    );
+    test_bad_url( "https://embed.documentcloud.org/documents/282753-lefler-thesis/other/",
+        "documentcloud document with an unrelated subpath" );
+    test_bad_url(
+        "https://embed.documentcloud.org/documents/282753lefler/",
+        "documentcloud document slug without a hyphen separator"
+    );
+    test_bad_url( "https://embed.documentcloud.org/documents/282753/pages/other/",
+        "documentcloud page with a nonnumeric ID" );
+    test_bad_url( "https://embed.documentcloud.org/documents/282753/annotations/557/other/",
+        "documentcloud annotation with an unrelated subpath" );
     test_good_url("https://drive.google.com/file/d/0B65w91gNVFP0OFVsMGxpVmlvRzA/preview");
 
     # E
