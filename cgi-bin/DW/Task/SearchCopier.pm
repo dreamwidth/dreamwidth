@@ -180,11 +180,19 @@ sub work {
         my $comment_chunk = exists $args->{jtalkids};
         return DW::Task::COMPLETED if $comment_chunk && !$copy_comments;
 
-        my $lock_name = 'search-copy-full:' . $u->id;
-        my $lock      = DW::Locker->new->trylock( $lock_name, class => 'search_copy_full' );
+        my $lock_name  = 'search-copy-full:' . $u->id;
+        my $lock_class = 'search_copy_full';
+        my $copy_kind  = 'full search copy';
+        if ($comment_chunk) {
+            my ($chunk_start) = @{ $args->{jtalkids} };
+            $lock_name  = 'search-copy-comments:' . $u->id . ':' . $chunk_start;
+            $lock_class = 'search_copy_comments';
+            $copy_kind  = "search comment chunk starting at $chunk_start";
+        }
+        my $lock = DW::Locker->new->trylock( $lock_name, class => $lock_class );
         unless ($lock) {
             my $message =
-                "Unable to lock full search copy for userid " . $u->id . ': ' . $DW::Locker::Error;
+                "Unable to lock $copy_kind for userid " . $u->id . ': ' . $DW::Locker::Error;
             $log->logcroak($message) unless defined $handle;
             $log->warn($message);
             return DW::Task::FAILED;

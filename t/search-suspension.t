@@ -20,6 +20,8 @@ use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
+use DW::Locker;
+use DW::Pay;
 use DW::Search;
 use DW::Task::SearchCopier;
 use LJ::Test qw(temp_user with_fake_memcache);
@@ -324,5 +326,45 @@ $check_search->( 'after undelete without recopy', 1 );
 ok( $journal->set_memorial, 'mark journal memorial' );
 $recopy->();
 $check_search->( 'after recopy while memorial', 1 );
+
+{
+    my $paid = temp_user();
+    push @indexed_journals, $paid->id;
+    DW::Pay::add_paid_time( $paid, 'paid', 1, 0 ) or BAIL_OUT( DW::Pay::error_text() );
+    my $paid_entry = $paid->t_post_fake_entry();
+    my $first      = $paid_entry->t_enter_comment( u => $viewer );
+    my $dbw        = LJ::get_db_writer();
+    $dbw->do( q{UPDATE usercounter SET max = 1000 WHERE journalid = ? AND area = 'T'},
+        undef, $paid->id )
+        or BAIL_OUT( $dbw->errstr );
+    my $second = $paid_entry->t_enter_comment( u => $viewer );
+    is( $second->jtalkid, 1001, 'paid journal fixture spans two comment chunks' );
+
+    my $full_lock =
+        DW::Locker->new->trylock( 'search-copy-full:' . $paid->id, class => 'search_copy_full' )
+        or BAIL_OUT($DW::Locker::Error);
+    my $first_chunk =
+        DW::Task::SearchCopier->new( { userid => $paid->id, jtalkids => [ 1 .. 1000 ] } );
+    my $second_chunk =
+        DW::Task::SearchCopier->new( { userid => $paid->id, jtalkids => [1001] } );
+    is( $first_chunk->work('first-chunk'),
+        DW::Task::COMPLETED, 'first comment chunk completes while full copy holds its lock' );
+    is( $second_chunk->work('second-chunk'),
+        DW::Task::COMPLETED, 'second comment chunk completes while full copy holds its lock' );
+    is( $indexed_deleted_flag->( $paid->id, $paid_entry->jitemid, $first->jtalkid ),
+        0, 'first chunk indexes its comment' );
+    is( $indexed_deleted_flag->( $paid->id, $paid_entry->jitemid, $second->jtalkid ),
+        0, 'second chunk indexes its comment' );
+
+    my $second_lock = DW::Locker->new->trylock( 'search-copy-comments:' . $paid->id . ':1001',
+        class => 'search_copy_comments' )
+        or BAIL_OUT($DW::Locker::Error);
+    my $extended_chunk =
+        DW::Task::SearchCopier->new( { userid => $paid->id, jtalkids => [ 1001 .. 1002 ] } );
+    is( $extended_chunk->work('extended-chunk'),
+        DW::Task::FAILED, 'a chunk with the same start contends even when its end has grown' );
+    is( $first_chunk->work('disjoint-chunk'),
+        DW::Task::COMPLETED, 'a disjoint chunk completes while the second chunk holds its lock' );
+}
 
 done_testing();
