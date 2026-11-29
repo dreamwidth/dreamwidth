@@ -84,6 +84,16 @@ for my $layout (qw(hibiscus marginless)) {
         is( $excluded_limit, $desktop_limit, 'mobile rules stop before the desktop breakpoint' );
         $mobile //= '';
 
+        my $static_reply = '.comment-thread > .dwexpcomment[style*="margin-left:"]';
+        like(
+            declarations_for( $mobile, $static_reply ),
+            qr/\bmargin-left:\s*min\(calc\(\(var\(--comment-depth\)\s*-\s*1\)\s*\*\s*25px\),
+                \s*50px,\s*20%\)\s*!important\s*;/x,
+            'caps the static inline indent without flattening shallow replies'
+        );
+        my @static_reply_rules = $css =~ /\Q$static_reply\E\s*\{/g;
+        is( scalar @static_reply_rules, 1, 'caps static indentation only in the mobile query' );
+
         my $module = '#content .module';
         if ( $layout eq 'marginless' ) {
             my $tablet_width = 600 / 16;

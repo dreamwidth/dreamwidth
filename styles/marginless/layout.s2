@@ -551,6 +551,10 @@ $navlinks_css
 
     .comment-wrapper { min-width: 0; }
 
+    .comment-thread > .dwexpcomment[style*="margin-left:"] {
+        margin-left: min(calc((var(--comment-depth) - 1) * 25px), 50px, 20%) !important;
+    }
+
     .entry-content,
     .comment-content { clear: both; }
 
