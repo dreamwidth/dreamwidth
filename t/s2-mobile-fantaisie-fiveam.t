@@ -90,12 +90,13 @@ for my $layout (qw(fantaisie fiveam)) {
         my $user_id = ++$layer_id;
         load_style( $user_id, 'user',
             'layerinfo type = "user"; set medium_breakpoint_width = "37em";' );
-        my $custom = mobile_css( layout_css( S2::make_context( 1, $layout_id, $user_id ) ), '37em' );
+        my $custom =
+            mobile_css( layout_css( S2::make_context( 1, $layout_id, $user_id ) ), '37em' );
         like( declarations_for( $custom, '#canvas' ),
             qr/\bmargin-inline:\s*0;/, 'narrow-screen gutters follow a custom column breakpoint' );
 
         my $static_reply = '.comment-thread > .dwexpcomment[style*="margin-left:"]';
-        my $static_cap   =
+        my $static_cap =
             qr/\bmargin-left:\s*min\(calc\(\(var\(--comment-depth\)\s*-\s*1\)\s*\*\s*25px\),
                 \s*50px,\s*20%\)\s*!important\s*;/x;
         like( declarations_for( $mobile, $static_reply ),
