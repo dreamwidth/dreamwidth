@@ -197,10 +197,11 @@ subtest 'paid expiration keeps earliest uploads when icon use counts tie' => sub
     my $first_mapid  = $user->get_mapid_from_keyword('first')  or die 'Missing first icon mapping';
     my $second_mapid = $user->get_mapid_from_keyword('second') or die 'Missing second icon mapping';
 
-    my $first_entry = $user->t_post_fake_entry;
+    my $first_entry = $user->t_post_fake_entry( subject => 'First icon use' );
     $first_entry->set_prop( 'picture_mapid', $first_mapid );
-    my $second_entry = $user->t_post_fake_entry;
+    my $second_entry = $user->t_post_fake_entry( subject => 'Second icon use' );
     $second_entry->set_prop( 'picture_mapid', $second_mapid );
+    isnt( $first_entry->jitemid, $second_entry->jitemid, 'each icon is used on a separate entry' );
 
     ok( DW::Pay::expire_user( $user, force => 1 ), 'expire paid time with tied icon usage' );
     is_deeply(
