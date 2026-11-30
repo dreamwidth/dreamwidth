@@ -61,6 +61,7 @@ my $prefix = 'sysbanpriv-' . temp_user()->user . '-';
 my $value  = '192.0.2.254';
 my %bans;
 my $fixture_prlid;
+my @spam_srids;
 
 unless (
     $dbh->selectrow_array( 'SELECT prlid FROM priv_list WHERE privcode = ?', undef, 'sysbanview' ) )
@@ -97,6 +98,12 @@ END {
             "DELETE FROM statushistory WHERE shtype IN ('sysban_add', 'sysban_modify') "
                 . 'AND notes LIKE ?',
             undef, "%$prefix%"
+        );
+    }
+    if ( $dbh && @spam_srids ) {
+        $dbh->do(
+            'DELETE FROM spamreports WHERE srid IN (' . join( ',', map { '?' } @spam_srids ) . ')',
+            undef, @spam_srids
         );
     }
     if ($fixture_prlid) {
@@ -378,6 +385,52 @@ with_fake_memcache {
             );
             unlike( $query->content, qr/<img\b[^>]*onerror=/i,
                 'unknown query type cannot create an image element' );
+        };
+
+        subtest 'spam report IP notes follow talk_ip_test read grants' => sub {
+            my $journal = temp_user();
+            my $clear   = '192.0.2.252';
+            for my $ip ( $value, $clear ) {
+                $dbh->do(
+                    'INSERT INTO spamreports (reporttime, posttime, ip, journalid, posterid, '
+                        . 'report_type, subject, body) '
+                        . "VALUES (UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), ?, ?, 0, 'comment', ?, ?)",
+                    undef, $ip, $journal->id, $prefix . 'spam', 'spam body'
+                );
+                die $dbh->errstr if $dbh->err;
+                push @spam_srids, $dbh->{'mysql_insertid'};
+            }
+            my $note  = qr/<textarea[^>]*readonly[^>]*>\s*\Q${prefix}talk_ip_test\E/;
+            my $box   = qr/name=['"]sysban_ip['"]/;
+            my @cases = (
+                [ 'type reader',       [ 'sysbanview', 'talk_ip_test' ], 1, 0 ],
+                [ 'type writer',       [ 'sysban',     'talk_ip_test' ], 1, 1 ],
+                [ 'other-type writer', [ 'sysban',     'email_domain' ], 0, 0 ],
+                [ 'other-type reader', [ 'sysbanview', 'email_domain' ], 0, 0 ],
+            );
+            for my $case (@cases) {
+                my ( $name, $grant, $sees_note, $can_ban ) = @$case;
+                my $u = temp_user();
+                ok( $u->grant_priv( 'siteadmin', 'spamreports' ), "grant spam reports to $name" );
+                ok( $u->grant_priv(@$grant), "grant $name" );
+                my $banned = $request->( $u, "/admin/spamreports?mode=view&by=ip&what=$value" );
+                is( $banned->code, 200, "$name views the banned IP's reports" );
+                if ($sees_note) {
+                    like( $banned->content, $note, "$name sees the talk_ip_test ban note" );
+                }
+                else {
+                    unlike( $banned->content, qr/\Q${prefix}talk_ip_test\E/,
+                        "$name does not see the talk_ip_test ban note" );
+                }
+                my $open = $request->( $u, "/admin/spamreports?mode=view&by=ip&what=$clear" );
+                is( $open->code, 200, "$name views the unbanned IP's reports" );
+                if ($can_ban) {
+                    like( $open->content, $box, "$name can ban the IP" );
+                }
+                else {
+                    unlike( $open->content, $box, "$name cannot ban the IP" );
+                }
+            }
         };
 
         subtest 'anonymous and invalid form-auth requests cannot mutate' => sub {
