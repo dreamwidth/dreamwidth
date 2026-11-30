@@ -245,6 +245,9 @@ sub render_items {
     @display_items = sort { $b->when_unixtime <=> $a->when_unixtime } @display_items;
     @display_items = @display_items[ $starting_index .. $ending_index ];
 
+    # coalesce comment/message loads for the items on this page only
+    $inbox->instantiate_singletons( grep { defined } @display_items );
+
     my @cleaned_items;
     foreach my $item (@display_items) {
         last unless $item;
