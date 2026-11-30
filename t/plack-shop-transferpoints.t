@@ -39,6 +39,12 @@ sub form_inputs {
     return {};
 }
 
+# Gradation scopes its readable link and button colors for this page to the wrapper.
+sub has_page_class {
+    my ($body) = @_;
+    return $body =~ /<div class="row shop-transferpoints">/ ? 1 : 0;
+}
+
 my $app = do "$ENV{LJHOME}/app.psgi";
 die $@ unless ref $app eq 'CODE';
 my $test = Plack::Test->create($app);
@@ -61,6 +67,12 @@ my $recipient_url = 'http://localhost/shop/transferpoints?as=' . $recipient->use
 my $empty = $test->request( GET $recipient_url );
 is( $empty->code, 200, 'an account with no points can view the page' );
 ok( !form_inputs( $empty->content )->{points}, 'no transfer form without a balance' );
+ok( has_page_class( $empty->content ), 'the Store link callout is inside the page wrapper' );
+like(
+    $empty->content,
+    qr{<div class="panel callout radius">\s*<p>.*?<a href='[^']*/points'>}s,
+    'an account with no points is pointed to the Store from a callout'
+);
 
 my $initial = $test->request( GET $url );
 is( $initial->code, 200, 'the transfer form is available to the sender' )
@@ -70,11 +82,20 @@ my $inputs = form_inputs( $initial->content );
 is( $inputs->{foruser}->{type}, 'text',     'recipient is editable' );
 is( $inputs->{points}->{type},  'number',   'points use a numeric control' );
 is( $inputs->{anon}->{type},    'checkbox', 'sender can choose an anonymous transfer' );
-ok( !$inputs->{anon}->{checked}, 'anonymity is opt-in' );
+like( $inputs->{submit}->{class} // '', qr/\bbutton primary\b/, 'the transfer button is primary' );
+ok( has_page_class( $initial->content ), 'the transfer form is inside the page wrapper' );
+ok( !$inputs->{anon}->{checked},         'anonymity is opt-in' );
 my $token = $inputs->{lj_form_auth}->{value};
 ok( $token, 'the initial form has a form-auth token' );
 
-my $prefilled = form_inputs( $test->request( GET "$url&for=" . $recipient->user )->content );
+my $prefilled_page = $test->request( GET "$url&for=" . $recipient->user )->content;
+ok( has_page_class($prefilled_page), 'the fixed recipient panel is inside the page wrapper' );
+like(
+    $prefilled_page,
+    qr{<form method="post" class="panel radius">.*?<span[^>]*class=['"]ljuser\b}s,
+    'the fixed recipient handle is shown inside the form panel'
+);
+my $prefilled = form_inputs($prefilled_page);
 is( $prefilled->{foruser}->{type}, 'hidden', 'a recipient chosen via the shop stays fixed' );
 is( $prefilled->{foruser}->{value}, $recipient->user, 'the prefilled recipient is submitted' );
 
@@ -122,8 +143,12 @@ for my $anonymous ( 0, 1 ) {
         );
         is( $preview->code, 200, 'the transfer can be reviewed' );
         my $confirmation = form_inputs( $preview->content );
-        like( $confirmation->{submit}->{class} // '',
-            qr/\bbutton\b/, 'confirmation uses a Foundation submit button' );
+        like(
+            $confirmation->{submit}->{class} // '',
+            qr/\bbutton primary\b/,
+            'confirmation uses a Foundation submit button'
+        );
+        ok( has_page_class( $preview->content ), 'the confirmation is inside the page wrapper' );
         is( $preview->content =~ /They will not know the points came from you/ ? 1 : 0,
             $anonymous, 'the review describes anonymity only when selected' );
         is( $confirmation->{foruser}->{value}, $recipient->user, 'recipient carries forward' );
@@ -164,6 +189,7 @@ for my $anonymous ( 0, 1 ) {
             $complete->content =~ /class="alert-box success\b/,
             'completion is displayed as a Foundation success alert'
         );
+        ok( has_page_class( $complete->content ), 'the success alert is inside the page wrapper' );
         ok( $complete->content =~ /successfully transferred 10 points/,
             'the result reports a completed transfer' );
         is( $complete->content =~ /An anonymous notification/ ? 1 : 0,
