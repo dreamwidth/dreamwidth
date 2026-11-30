@@ -15,9 +15,6 @@ package LJ::CleanHTML;
 use strict;
 
 use URI;
-use URI::Escape qw(uri_escape uri_unescape);
-use Unicode::Normalize qw(NFC NFKC);
-use Socket qw(AF_INET6 inet_pton);
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
 use HTML::TokeParser;
@@ -66,6 +63,12 @@ sub helper_preload {
     eval { $p->DESTROY(); };
 }
 
+# HTML::Parser decodes character references in text and attribute values.
+# Byte input needs utf8_mode, so a reference like &#x1F600; or &eacute; decodes
+# to UTF-8 bytes that match the literal UTF-8 around it; without it the parser
+# emits Latin-1 bytes or wide characters, and an attribute that mixes literal
+# text with references ends up in two encodings. Perl character input already
+# decodes consistently, so it stays in character mode.
 sub _new_html_parser {
     my ( $class, $data, @args ) = @_;
     my $parser = $class->new( $data, @args );
@@ -956,14 +959,7 @@ TOKEN:
                     }
 
                     unless ( $hash->{href} =~ s/^(?:lj|site):(?:\/\/)?(.*)$/ExpandLJURL($1)/ei ) {
-                        my $canonical = canonical_url( $hash->{href}, 1 );
-                        my $url       = _escape_non_ascii_web_url($canonical);
-                        if ( length $url || !length $canonical ) {
-                            $hash->{href} = $url;
-                        }
-                        else {
-                            delete $hash->{href};
-                        }
+                        $hash->{href} = canonical_url( $hash->{href}, 1 );
                     }
                 }
 
@@ -989,39 +985,25 @@ TOKEN:
 
                     my $sanitize_url = sub {
                         my $url = canonical_url( $_[0], 1 );
-                        return _escape_non_ascii_web_url($url) if $to_external_site;
+                        return $url if $to_external_site;
                         return https_url( $url, journal => $journal, ditemid => $ditemid );
                     };
 
-                    my $src = $sanitize_url->( $hash->{src} );
-                    if ( length $src ) {
-                        $hash->{src} = $src;
-                    }
-                    else {
-                        delete $hash->{src};
-                    }
+                    $hash->{src} = $sanitize_url->( $hash->{src} );
 
                     # some responsive images use srcset as well as src;
                     # both attributes should be proxied for https if requested
                     if ( defined $hash->{srcset} ) {
-                        my $valid_srcset = 1;
-                        $hash->{srcset} =~ s{(?<![^,\s])((?:https?:)?//\S*[^,\s])}{do {
-                            my $url = $sanitize_url->($1);
-                            $valid_srcset &&= length $url;
-                            $url;
-                        }}egi;
-                        delete $hash->{srcset} unless $valid_srcset;
+                        $hash->{srcset} =~ s!\b(http://\S+)!$sanitize_url->( $1 )!egi;
                     }
 
                     if ($img_bad) {
-                        if ( length $src ) {
-                            $newdata .=
-                                  "<a class=\"ljimgplaceholder\" href=\""
-                                . LJ::ehtml($src) . "\">"
-                                . LJ::img('placeholder') . '</a>';
-                            $opencount{"img"}++;
-                        }
+                        $newdata .=
+                              "<a class=\"ljimgplaceholder\" href=\""
+                            . LJ::ehtml( $hash->{'src'} ) . "\">"
+                            . LJ::img('placeholder') . '</a>';
                         $alt_output = 1;
+                        $opencount{"img"}++;
                     }
                 }
 
@@ -1522,14 +1504,6 @@ TOKEN:
                     my $rel_url = $hash->{$k};
                     $global_did_mod = $did_mod = 1;
 
-                    if ( $rel_url =~ m!\A//! ) {
-                        $rel_url = _escape_non_ascii_web_url($rel_url);
-                        unless ( length $rel_url ) {
-                            delete $hash->{$k};
-                            next;
-                        }
-                    }
-
                     $base_uri ||= URI->new($base);
                     $hash->{$k} = URI->new_abs( $rel_url, $base_uri )->as_string;
                 }
@@ -1979,81 +1953,11 @@ sub canonical_url {
     return $url;
 }
 
-sub _valid_idn_label {
-    my ($label) = @_;
-    return 0 unless $label =~ /\A(?!-)[a-z0-9\x80-\x{10FFFF}-]+(?<!-)\z/iaa;
-    return 0 if $label =~ /(?![\x{200C}\x{200D}])[\p{Space}\p{C}]/;
-
-    my ( $before, @parts ) = split /([\x{200C}\x{200D}])/, $label, -1;
-    while (@parts) {
-        my $joiner = shift @parts;
-        my $after  = shift @parts;
-        return 0
-            unless $before =~ /\p{Canonical_Combining_Class=Virama}\z/
-            || ( $joiner eq "\x{200C}"
-            && $before =~ /[\p{Joining_Type=L}\p{Joining_Type=D}]\p{Joining_Type=T}*\z/
-            && $after =~ /\A\p{Joining_Type=T}*[\p{Joining_Type=R}\p{Joining_Type=D}]/ );
-        $before = $after;
-    }
-    return 1;
-}
-
-sub _escape_non_ascii_web_url {
-    my ($url) = @_;
-    return $url if !defined $url || ( LJ::is_ascii($url) && index( $url, '%' ) < 0 );
-
-    my ( $prefix, $authority, $rest ) = $url =~ m{\A((?:https?:)?//)([^/?#]*)(.*)\z}is;
-    return $url unless defined $prefix;
-
-    my $host_offset = rindex( $authority, '@' ) + 1;
-    if ( $authority =~ /[^\x00-\x7F]/ || substr( $authority, $host_offset ) =~ /%[89a-f][0-9a-f]/i )
-    {
-        my ( $userinfo, $host, $port ) =
-            $authority =~ /\A((?:[^@]*@)?)(\[[0-9A-Fa-f:.]+\]|[^:@\[\]]+)(:[0-9]*)?\z/;
-        return '' unless defined $host && $userinfo !~ /[\x00-\x20\x7F\\]/;
-
-        if ( $host =~ /\A\[(.+)\]\z/ ) {
-            return '' unless inet_pton( AF_INET6, $1 );
-        }
-        else {
-            my $decoded_host = uri_unescape( LJ::no_utf8_flag($host) );
-            if ( LJ::is_ascii($decoded_host) ) {
-                return '' if $decoded_host =~ m{[\x00-\x20\x7F#%/:<>?@\[\]\\^|]};
-            }
-            else {
-                return '' unless utf8::decode($decoded_host);
-                $decoded_host =~ tr/\x{3002}\x{FF0E}\x{FF61}/./;
-                my $trailing_dot = $decoded_host =~ s/\.\z// ? '.' : '';
-                my $idna_ignored = qr/(?:[\x{00AD}\x{034F}\x{1806}\x{180B}-\x{180D}\x{180F}\x{200B}]
-                    |[\x{2060}\x{2064}\x{FE00}-\x{FE0F}\x{FEFF}\x{E0100}-\x{E01EF}])/x;
-                my @labels = map {
-                    my $part = $_;
-                    $part =~ s/$idna_ignored+//g;
-                    NFC( lc NFKC($part) );
-                } split /\./, $decoded_host, -1;
-                return '' if !@labels || grep { !_valid_idn_label($_) } @labels;
-                $decoded_host = join( '.', @labels ) . $trailing_dot;
-                $host         = URI->new("http://$decoded_host/")->host;
-
-                my $label = qr/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/iaa;
-                return '' unless defined $host && $host =~ /\A$label(?:\.$label)*\.?\z/;
-                return '' if length($host) > ( $host =~ /\.\z/ ? 254 : 253 );
-            }
-        }
-
-        $authority =
-            uri_escape( LJ::no_utf8_flag($userinfo), '^\x00-\x7F' ) . $host . ( $port // '' );
-    }
-
-    return $prefix . $authority . uri_escape( LJ::no_utf8_flag($rest), '^\x00-\x7F' );
-}
-
 sub https_url {
     my ( $url, %opts ) = @_;
-    $url = _escape_non_ascii_web_url($url);
 
     # https:// and the relative // protocol don't need proxying
-    return $url if !$url || $url =~ m!^(?:https://|//)!;
+    return $url if $url =~ m!^(?:https://|//)!;
 
     # if this link is on a site that supports HTTPS, upgrade the protocol
     my $https_ok = %LJ::KNOWN_HTTPS_SITES ? \%LJ::KNOWN_HTTPS_SITES : {};
