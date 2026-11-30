@@ -100,6 +100,11 @@ test_psgi $app, sub {
                 );
                 if ( $skin eq 'blueshift' ) {
                     like( $styles, $smoothness, 'Smoothness styles Blueshift autocomplete' );
+                    like(
+                        $styles,
+                        qr/$smoothness.*base-colors-light\.css/s,
+                        'Blueshift colors apply after Smoothness'
+                    );
                 }
                 else {
                     unlike( $styles, $smoothness, 'Foundation skin styles autocomplete' );
@@ -261,16 +266,7 @@ S2
 
         my $style = $request->( GET "$journal$stylesheet" );
         is( $style->code, 200, 'Venture stylesheet is available' );
-        my $css = $style->content;
-        $css =~ s{/\*.*?\*/}{}gs;
-        my %rules;
-        while ( $css =~ /([^{}]+)\{([^{}]*)\}/g ) {
-            my ( $selectors, $declarations ) = ( $1, $2 );
-            for my $selector ( split /,/, $selectors ) {
-                $selector =~ s/^\s+|\s+$//g;
-                $rules{$selector} .= ";$declarations";
-            }
-        }
+        my %rules = css_rules( $style->content );
         for my $scope ( '.ContextualPopup', '.ui-widget-content' ) {
             for my $expected (
                 [ '',           background => '#e9e9e9' ],
@@ -293,6 +289,73 @@ sub stylesheets {
     my ($response) = @_;
     return join "\n", $response->content =~ /(<link\b[^>]*rel="stylesheet"[^>]*>)/g;
 }
+
+# Maps each selector to its declarations, in source order.
+sub css_rules {
+    my ($css) = @_;
+    $css =~ s{/\*.*?\*/}{}gs;
+    my %rules;
+    while ( $css =~ /([^{}]+)\{([^{}]*)\}/g ) {
+        my ( $selectors, $declarations ) = ( $1, $2 );
+        for my $selector ( split /,/, $selectors ) {
+            $selector =~ s/^\s+|\s+$//g;
+            $rules{$selector} .= ";$declarations";
+        }
+    }
+    return %rules;
+}
+
+sub slurp {
+    my ($path) = @_;
+    open my $fh, '<', $path or die "Can't open $path: $!";
+    local $/;
+    return <$fh>;
+}
+
+SKIP: {
+    my $path = LJ::resolve_file('htdocs/stc/tropo/tropo-base.css');
+    skip 'Tropospherical is not installed', 1 unless $path;
+    my %rules = css_rules( slurp($path) );
+    like(
+        $rules{'.ContextualPopup'} // '',
+        qr/font-size:\s*0\.75em/,
+        'Tropospherical sizes the contextual menu like its other widgets'
+    );
+}
+
+subtest 'quick reply warning without a jQuery UI theme' => sub {
+    my $closed = temp_user();
+    $closed->update_self( { status => 'A', statusvis => 'V', opt_whocanreply => 'friends' } );
+    my $entry  = $closed->t_post_fake_entry;
+    my $viewer = temp_user();
+
+    DW::Request->reset;
+    DW::Request::Standard->new( HTTP::Request->new( GET => 'http://localhost/' ) );
+    LJ::set_remote($viewer);
+    my $qr = LJ::create_qr_div( $closed, $entry->ditemid );
+    LJ::unset_remote();
+    DW::Request->reset;
+    LJ::delete_entry( $closed, $entry->jitemid, 0, $entry->anum );
+
+    like( $qr, qr/class='ui-state-error'/, 'warns a reader who cannot comment' );
+
+    {
+        local @LJ::NEEDED_RES;
+        local %LJ::NEEDED_RES;
+        local $LJ::ACTIVE_RES_GROUP = 'jquery';
+
+        LJ::Talk::init_s2journal_js( iconbrowser => 1, lastn => 1 );
+        my $head = LJ::res_includes( nojs => 1, no_scripttags => 1 );
+        like( $head, qr{css/components/quick-reply\.css}, 'Day pages load the quick reply styles' );
+        unlike( $head, $smoothness, 'Day pages do not always load Smoothness' );
+    }
+
+    my $scss = slurp("$ENV{LJHOME}/htdocs/scss/components/quick-reply.scss");
+    my ($warning) = $scss =~ /\.qr-footer\s*\{.*?\.ui-state-error\s*\{([^}]*)\}/s;
+    like( $warning // '', qr/border:\s*1px solid #cd0a0a/, 'the warning has a red border' );
+    like( $warning // '', qr/background:\s*#fef1ec/,       'the warning has a red background' );
+    like( $warning // '', qr/color:\s*#cd0a0a/,            'the warning has red text' );
+};
 
 {
     local @LJ::NEEDED_RES;
