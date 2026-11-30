@@ -72,6 +72,15 @@ my %host_path_match = (
     "dotsub.com"          => [ qr!^/media/!,                         1 ],
     "discordapp.com"      => [ qr!^/widget$!,                        1 ],
 
+    # documents (including single pages and notes) and projects
+    "embed.documentcloud.org" => [
+        qr!\A/(?:
+            documents/[0-9]+(?:-[A-Za-z0-9_-]+)?(?:/(?:pages|annotations)/[0-9]+)?
+            | projects/[0-9]+(?:-[A-Za-z0-9_-]+)?
+        )/?\z!x,
+        1
+    ],
+
     "episodecalendar.com" => [ qr!^/icalendar/!, 0 ],
 
     "www.flickr.com"     => [ qr!/player/$!, 1 ],
