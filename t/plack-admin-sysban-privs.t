@@ -198,18 +198,13 @@ with_fake_memcache {
                     my $before = $snapshot->();
                     my $addnew =
                         $request->( $u, '/admin/sysban', { addnew => 1, bantype => $type } );
-                    if (@$writes) {
+                    if ( $can_write{$type} ) {
                         like( $addnew->content, qr/name=['"]add['"]/, 'writer can open add form' );
-                        if ( $can_write{$type} ) {
-                            like( $addnew->content, $option, 'writable type appears in add menu' );
-                        }
-                        else {
-                            unlike( $addnew->content, $option,
-                                'read-only type absent from add menu' );
-                        }
+                        like( $addnew->content, $option, 'writable type appears in add menu' );
                     }
                     else {
-                        unlike( $addnew->content, qr/name=['"]add['"]/, 'direct add form denied' );
+                        unlike( $addnew->content, qr/name=['"]add['"]/,
+                            'add form denied for a type without the write grant' );
                     }
                     next if $can_write{$type};
                     my @attempts = (
@@ -387,8 +382,24 @@ with_fake_memcache {
 
         subtest 'anonymous and invalid form-auth requests cannot mutate' => sub {
             my $before    = $snapshot->();
+            my $login     = qr{/login\?returnto=(?:%2F|/)admin(?:%2F|/)sysban$};
             my $anonymous = $cb->( GET 'http://localhost/admin/sysban' );
-            unlike( $anonymous->content, qr/\Q$prefix\E/, 'anonymous user cannot view fixture' );
+            is( $anonymous->code, 302, 'anonymous view is redirected' );
+            like( $anonymous->header('Location'), $login, 'anonymous view is sent to login' );
+            my $anon_post = $cb->(
+                POST 'http://localhost/admin/sysban',
+                Content => [
+                    modify  => 1,
+                    bantype => 'talk_ip_test',
+                    banid   => $bans{talk_ip_test},
+                    expire  => 0,
+                    bandays => 'X',
+                    note    => $prefix . 'anonymous'
+                ]
+            );
+            is( $anon_post->code, 302, 'anonymous mutation is redirected' );
+            like( $anon_post->header('Location'), $login, 'anonymous mutation is sent to login' );
+            is_deeply( $snapshot->(), $before, 'anonymous mutation leaves all bans unchanged' );
             my $u = temp_user();
             ok( $u->grant_priv( 'sysban', '*' ), 'grant writer for invalid form-auth check' );
             $cb->(

@@ -75,10 +75,6 @@ sub sysban_controller {
             || $remote->has_priv( 'sysbanview', $bantype ) );
         $vars->{can_modify} = $remote->has_priv( 'sysban', $bantype );
     }
-    elsif ( $vars->{action} eq 'addnew' ) {
-        return error_ml( "$scope.error.nopriv", { bantype => LJ::ehtml($bantype) } )
-            unless @write_privs;
-    }
     elsif ( $vars->{action} ne 'queryone' ) {
         return error_ml( "$scope.error.nopriv", { bantype => LJ::ehtml($bantype) } )
             unless length( $bantype || '' ) && $remote->has_priv( 'sysban', $bantype );
