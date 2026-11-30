@@ -248,11 +248,8 @@ test_psgi $app, sub {
         unlike( $styles, $menu_size, 'Foundation keeps its own menu size' );
 
         my %rules = css_rules( slurp($path) );
-        like(
-            $rules{'.ContextualPopup'} // '',
-            qr/font-size:\s*0\.75em/,
-            'the menu matches the skin widget size'
-        );
+        like( $rules{'.ContextualPopup'} // '',
+            qr/font-size:\s*0\.75em/, 'the menu matches the skin widget size' );
     };
 
     subtest 'Venture colors contextual menus and jQuery UI widgets' => sub {
