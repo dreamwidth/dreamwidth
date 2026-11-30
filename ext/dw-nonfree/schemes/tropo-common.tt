@@ -25,6 +25,7 @@ or redistribute it, with or without modifications.
             'stc/base-colors-light.css',
             'stc/reset.css',
             'stc/tropo/tropo-base.css',
+            'stc/tropo/tropo-contextualhover.css',
             "stc/tropo/tropo-${tropo_color}.css"
             ];
         dw_scheme.need_res({ group => 'default' }, old_css_files.merge( [ 'js/nav.js' ] ));

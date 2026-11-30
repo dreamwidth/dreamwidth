@@ -226,6 +226,35 @@ test_psgi $app, sub {
         }
     };
 
+    subtest 'Tropospherical contextual menu size' => sub {
+        my $path = LJ::resolve_file('htdocs/stc/tropo/tropo-contextualhover.css');
+        plan skip_all => 'Tropospherical is not installed' unless $path;
+        my $entry_url = "$journal/" . $untagged->ditemid . '.html?style=site&skin=tropo-red';
+        my $menu_size = qr{tropo/tropo-contextualhover\.css};
+
+        {
+            local $LJ::BETA_FEATURES{nos2foundation} = { sitewide => 1 };
+            my $response = $request->( GET $entry_url );
+            is( $response->code, 200, 'legacy entry is available' );
+            my $styles = stylesheets($response);
+            like( $styles, qr{tropo/tropo-base\.css}, 'uses legacy Tropospherical' );
+            like( $styles, $menu_size, 'sizes the contextual menu with the skin' );
+        }
+
+        my $response = $request->( GET $entry_url );
+        is( $response->code, 200, 'Foundation entry is available' );
+        my $styles = stylesheets($response);
+        like( $styles, qr{css/skins/tropo/tropo-red\.css}, 'uses Foundation Tropospherical' );
+        unlike( $styles, $menu_size, 'Foundation keeps its own menu size' );
+
+        my %rules = css_rules( slurp($path) );
+        like(
+            $rules{'.ContextualPopup'} // '',
+            qr/font-size:\s*0\.75em/,
+            'the menu matches the skin widget size'
+        );
+    };
+
     subtest 'Venture colors contextual menus and jQuery UI widgets' => sub {
         my $theme = LJ::S2Theme->load_by_uniq('venture/radiantaqua') or die 'Missing Radiant Aqua';
         my $styleid = LJ::S2::create_style( $owner, 'Venture contextual menu' )
@@ -310,15 +339,6 @@ sub slurp {
     open my $fh, '<', $path or die "Can't open $path: $!";
     local $/;
     return <$fh>;
-}
-
-SKIP: {
-    my $path = LJ::resolve_file('htdocs/stc/tropo/tropo-base.css');
-    skip 'Tropospherical is not installed', 1 unless $path;
-    my %rules = css_rules( slurp($path) );
-    like( $rules{'.ContextualPopup'} // '',
-        qr/font-size:\s*0\.75em/,
-        'Tropospherical sizes the contextual menu like its other widgets' );
 }
 
 subtest 'quick reply warning without a jQuery UI theme' => sub {

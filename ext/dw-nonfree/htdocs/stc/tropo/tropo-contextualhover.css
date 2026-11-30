@@ -1,0 +1,19 @@
+/* tropo-contextualhover.css - Contextual menu sizing for legacy Tropospherical pages.
+ *
+ * The menu is added to the end of the page, outside #canvas, and does not
+ * use the .ui-widget class, so size it like the skin's other widgets.
+ *
+ * Authors:
+ *     SAPHID <saphid@users.noreply.github.com>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is NOT free software or open-source; you can use it as an
+ * example of how to implement your own site-specific extensions to the
+ * Dreamwidth Studios open-source code, but you cannot use it on your site
+ * or redistribute it, with or without modifications.
+ */
+
+.ContextualPopup {
+    font-size: 0.75em;
+}

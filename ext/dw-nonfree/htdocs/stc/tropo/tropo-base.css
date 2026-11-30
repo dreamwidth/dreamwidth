@@ -50,8 +50,7 @@ body {
     border-style: solid;
     border-width: 2em 0;
 }
-.ui-widget,
-.ContextualPopup {
+.ui-widget {
     font-size: 0.75em;
 }
 
