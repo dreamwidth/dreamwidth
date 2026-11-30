@@ -316,11 +316,9 @@ SKIP: {
     my $path = LJ::resolve_file('htdocs/stc/tropo/tropo-base.css');
     skip 'Tropospherical is not installed', 1 unless $path;
     my %rules = css_rules( slurp($path) );
-    like(
-        $rules{'.ContextualPopup'} // '',
+    like( $rules{'.ContextualPopup'} // '',
         qr/font-size:\s*0\.75em/,
-        'Tropospherical sizes the contextual menu like its other widgets'
-    );
+        'Tropospherical sizes the contextual menu like its other widgets' );
 }
 
 subtest 'quick reply warning without a jQuery UI theme' => sub {
