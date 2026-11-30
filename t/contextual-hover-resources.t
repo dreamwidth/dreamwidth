@@ -39,6 +39,7 @@ my $contextual            = qr/jquery\.contextualhover\.css/;
 my $ajaxtip               = qr/jquery\.ajaxtip\.css/;
 my $dark_hive             = qr/jquery\.ui\.theme\.dark-hive\.css/;
 my $gradation_theme_order = qr/$smoothness.*$dark_hive/s;
+my $gradation_popups      = qr{gradation/gradation-popups\.css};
 
 local $LJ::TASK_QUEUE_LOCAL_PATH = tempdir( CLEANUP => 1 );
 my $owner = temp_user();
@@ -79,8 +80,34 @@ test_psgi $app, sub {
             like( $styles, qr{blueshift/blueshift\.css}, 'uses Blueshift' ) if $skin eq 'blueshift';
             like( $styles, $contextual, 'ships the contextual menu stylesheet' );
             unlike( $styles, $smoothness, 'does not ship Smoothness for the menu' );
+            if ( $skin =~ /^gradation/ ) {
+                like( $styles, $gradation_popups, 'uses the dark Gradation menu' );
+            }
+            else {
+                unlike( $styles, $gradation_popups, 'keeps the light menu' );
+            }
         };
     }
+
+    subtest 'tooltip palettes' => sub {
+        for my $file ( 'jquery.contextualhover.css', 'jquery.ajaxtip.css' ) {
+            my $css = slurp("$ENV{LJHOME}/htdocs/stc/$file");
+            unlike( $css, qr/\.gradation\b/,
+                "$file does not key on the body class Blueshift shares with Gradation" );
+            like( $css, qr/var\(--dw-popup-background,/, "$file takes the skin's popup colors" );
+        }
+        my %rules = css_rules( slurp("$ENV{LJHOME}/htdocs/stc/gradation/gradation-popups.css") );
+        like(
+            $rules{':root'} // '',
+            qr/--dw-popup-background:\s*#252a30/,
+            'Gradation sets a dark popup background'
+        );
+        like(
+            $rules{':root'} // '',
+            qr/--dw-popup-link:\s*#afd5ff/,
+            'Gradation sets a light popup link color'
+        );
+    };
 
     for my $skin ( 'blueshift', 'gradation-horizontal', 'lynx' ) {
         for my $path ( '/entry/new', '/entry/new?mode=simple', '/inbox/compose' ) {
@@ -134,6 +161,15 @@ test_psgi $app, sub {
         );
         like( $styles, $smoothness, 'styles the inbox dialogs' );
         unlike( $styles, $dark_hive, 'legacy Dark Hive does not compete with the dialog theme' );
+        like( $styles, qr/jquery\.commentmanage\.css/, 'styles the comment deletion dialog' );
+        like( $styles, qr/(?<![\w.])esn\.css/,         'styles the subscription dialog' );
+
+        my %commentmanage = css_rules( slurp("$ENV{LJHOME}/htdocs/stc/jquery.commentmanage.css") );
+        my %esn           = css_rules( slurp("$ENV{LJHOME}/htdocs/stc/esn.css") );
+        like( $commentmanage{'.popdel label'} // '',
+            qr/color:\s*inherit/, 'moderation checkbox labels use the dialog text color' );
+        like( $esn{'.track-dialog label'} // '',
+            qr/color:\s*inherit/, 'subscription checkbox labels use the dialog text color' );
     };
 
     subtest 'site-skinned comment management dialog' => sub {
@@ -172,6 +208,7 @@ test_psgi $app, sub {
                 'Dark Hive is applied after the comment management theme' );
             like( stylesheets($response), qr/$ajaxtip.*$dark_hive/s,
                 'Dark Hive is applied after the comment feedback defaults' );
+            like( stylesheets($response), $gradation_popups, 'uses the dark Gradation menu' );
         };
 
         subtest 'subscription controls' => sub {
@@ -227,8 +264,10 @@ test_psgi $app, sub {
     };
 
     subtest 'Tropospherical contextual menu size' => sub {
-        my $path = LJ::resolve_file('htdocs/stc/tropo/tropo-contextualhover.css');
-        plan skip_all => 'Tropospherical is not installed' unless $path;
+        my $base = LJ::resolve_file('htdocs/stc/tropo/tropo-base.css');
+        plan skip_all => 'Tropospherical is not installed' unless $base;
+        ( my $path = $base ) =~ s/tropo-base\.css$/tropo-contextualhover.css/;
+        ok( -f $path, 'Tropospherical ships the contextual menu size' );
         my $entry_url = "$journal/" . $untagged->ditemid . '.html?style=site&skin=tropo-red';
         my $menu_size = qr{tropo/tropo-contextualhover\.css};
 
@@ -247,7 +286,7 @@ test_psgi $app, sub {
         like( $styles, qr{css/skins/tropo/tropo-red\.css}, 'uses Foundation Tropospherical' );
         unlike( $styles, $menu_size, 'Foundation keeps its own menu size' );
 
-        my %rules = css_rules( slurp($path) );
+        my %rules = -f $path ? css_rules( slurp($path) ) : ();
         like( $rules{'.ContextualPopup'} // '',
             qr/font-size:\s*0\.75em/, 'the menu matches the skin widget size' );
     };
