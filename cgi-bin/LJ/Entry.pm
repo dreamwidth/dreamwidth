@@ -50,6 +50,7 @@ LJ::Entry
 #    event:   text of log event, loaded if _loaded_text
 #    subject_orig: text of subject without transcoding,   present if unknown8bit
 #    event_orig:   text of log event without transcoding, present if unknown8bit
+#    _preloaded_text: raw [ subject, event ] fetched by preload_text, used by _load_text
 
 #    eventtime:  mysql datetime of event, loaded if _loaded_row
 #    logtime:    mysql datetime of event, loaded if _loaded_row
@@ -440,8 +441,7 @@ sub preload {
     my ( $class, $entlist ) = @_;
     $class->preload_rows($entlist);
     $class->preload_props($entlist);
-
-    # TODO: $class->preload_text($entlist);
+    $class->preload_text($entlist);
 }
 
 # class method:
@@ -465,13 +465,110 @@ sub absorb_row {
     $self->{_loaded_row} = 1;
 }
 
-# class method:
+# class method: load props for many entries, possibly from several journals,
+# with one memcache round trip.  Entries with any memcache miss fall back to
+# LJ::load_log_props2 for their journal, which fills memcache exactly as the
+# single-entry path (_load_props) does.
 sub preload_props {
     my ( $class, $entlist ) = @_;
-    foreach my $en (@$entlist) {
-        next if $en->{_loaded_props};
-        $en->_load_props;
+    my %seen;
+    my @need = grep { !$_->{_loaded_props} && !$seen{$_}++ } @$entlist;
+    return unless @need;
+
+    my @memkeys;
+    foreach my $en (@need) {
+        my ( $jid, $id ) = ( $en->{u}{userid}, $en->{jitemid} + 0 );
+        push @memkeys, [ $jid, "logprop:$jid:$id" ], [ $jid, "rp:$jid:$id" ];
     }
+    my $mem = LJ::MemCache::get_multi(@memkeys) || {};
+
+    my ( %miss, %miss_u );
+    foreach my $en (@need) {
+        my ( $jid, $id ) = ( $en->{u}{userid}, $en->{jitemid} + 0 );
+        my $props   = $mem->{"logprop:$jid:$id"};
+        my $have_rc = exists $mem->{"rp:$jid:$id"};
+
+        # same hit rules as load_log_props2
+        if ( ref $props eq 'HASH' && $have_rc ) {
+
+            # change possible "0   " (true) to "0" (false)
+            $props->{replycount} = int( $mem->{"rp:$jid:$id"} );
+            $en->{props}         = $props;
+            $en->{_loaded_props} = 1;
+            next;
+        }
+        push @{ $miss{$jid} }, $en;
+        $miss_u{$jid} = $en->{u};
+    }
+
+    foreach my $jid ( keys %miss ) {
+        my $props = {};
+        LJ::load_log_props2( $miss_u{$jid}, [ map { $_->{jitemid} } @{ $miss{$jid} } ], $props );
+        foreach my $en ( @{ $miss{$jid} } ) {
+            $en->{props}         = $props->{ $en->{jitemid} };
+            $en->{_loaded_props} = 1;
+        }
+    }
+}
+
+# maximum number of entries whose text preload_text fetches at once
+our $PRELOAD_TEXT_BATCH = 100;
+
+# class method: fetch subject and text for many entries, possibly from several
+# journals, with one memcache round trip per batch.  Entries missing from
+# memcache fall back to LJ::get_logtext2 for their journal, which fills
+# memcache exactly as the single-entry path does.  The text is kept raw;
+# _load_text processes it (including unknown8bit conversion) on first use,
+# just as it would after loading the text itself.
+#
+# Callers may pass entries they later hide (for example suspended ones).
+# Their text is fetched too, so if the cluster DB is down and their text is
+# not in memcache, get_logtext2 dies here although the page shows no text.
+sub preload_text {
+    my ( $class, $entlist ) = @_;
+
+    # get_logtext2 returns nothing for a journal without a cluster
+    my %seen;
+    my @need =
+        grep { !$_->{_loaded_text} && !$_->{_preloaded_text} && $_->{u}{clusterid} && !$seen{$_}++ }
+        @$entlist;
+
+    while ( my @batch = splice( @need, 0, $PRELOAD_TEXT_BATCH ) ) {
+        $class->_preload_text_batch( \@batch );
+    }
+}
+
+sub _preload_text_batch {
+    my ( $class, $need ) = @_;
+
+    my $memkey = sub {
+        my $en = $_[0];
+        my ( $cid, $jid, $id ) = ( $en->{u}{clusterid}, $en->{u}{userid} + 0, $en->{jitemid} + 0 );
+        return [ $jid, "logtext:$cid:$jid:$id" ];
+    };
+    my $mem = LJ::MemCache::get_multi( map { $memkey->($_) } @$need ) || {};
+
+    my ( %miss, %miss_u );
+    foreach my $en (@$need) {
+        if ( my $lt = $mem->{ $memkey->($en)->[1] } ) {
+            $en->{_preloaded_text} = $lt;
+            next;
+        }
+        my $jid = $en->{u}{userid};
+        push @{ $miss{$jid} }, $en;
+        $miss_u{$jid} = $en->{u};
+    }
+
+    foreach my $jid ( keys %miss ) {
+        my $ret = LJ::get_logtext2( $miss_u{$jid}, map { $_->{jitemid} } @{ $miss{$jid} } );
+        foreach my $en ( @{ $miss{$jid} } ) {
+            my $lt = $ret->{ $en->{jitemid} };
+            $en->{_preloaded_text} = $lt if $lt;
+        }
+    }
+
+    # _load_text needs props (for unknown8bit) only for entries with text
+    $class->preload_props( [ grep { $_->{_preloaded_text} } @$need ] );
 }
 
 # method for preloading props into all outstanding singletons that haven't already
@@ -514,8 +611,12 @@ sub _load_text {
     my $self = $_[0];
     return 1 if $self->{_loaded_text};
 
-    my $ret = LJ::get_logtext2( $self->{'u'}, $self->{'jitemid'} );
-    my $lt  = $ret->{ $self->{jitemid} };
+    # use the text that preload_text fetched, if any
+    my $lt = delete $self->{_preloaded_text};
+    unless ($lt) {
+        my $ret = LJ::get_logtext2( $self->{'u'}, $self->{'jitemid'} );
+        $lt = $ret->{ $self->{jitemid} };
+    }
     return 0 unless $lt;
 
     $self->{subject} = $lt->[0];

@@ -125,6 +125,10 @@ sub DayPage {
     my @items;
     push @items, $_ while $_ = $sth->fetchrow_hashref;
 
+    # load the text and props of all listed entries in batches, not one at a time
+    LJ::Entry->preload(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items ] );
+
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
 
 ENTRY:

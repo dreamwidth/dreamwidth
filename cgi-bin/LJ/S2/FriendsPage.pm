@@ -206,6 +206,16 @@ sub FriendsPage {
 
     return $p unless %friends;
 
+    # load the text and props of all listed entries in batches, not one at a time
+    {
+        my @entries;
+        foreach my $item (@items) {
+            my $fr = $friends{ $item->{ownerid} } or next;
+            push @entries, LJ::Entry->new( $fr, ditemid => $item->{itemid} * 256 + $item->{anum} );
+        }
+        LJ::Entry->preload( \@entries );
+    }
+
     my %posters;
     {
         my @posterids;

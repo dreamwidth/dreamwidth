@@ -190,6 +190,10 @@ sub RecentPage {
 
     die $err if $err;
 
+    # load the text and props of all listed entries in batches, not one at a time
+    LJ::Entry->preload(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items ] );
+
     # Prepare sticky entries for S2.
     # Only show sticky entry on first page of Recent Entries.
     # Do not show stickies unless they have the relevant permissions.
