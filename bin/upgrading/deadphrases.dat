@@ -4926,3 +4926,4 @@ general /entry/form.tt.rte.cut.edit
 general /shop/account.tt.error.premiumconvert.postdate
 general /shop/account.tt.giftfor.deliverydate
 general /shop/renames.tt.giftfor.deliverydate
+general widget.createaccount.error.password.needsnonletter
