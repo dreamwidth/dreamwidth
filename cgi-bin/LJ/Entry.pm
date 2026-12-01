@@ -1736,12 +1736,15 @@ sub get_log2_row {
 # accepts $u or ($jid, $clusterid) + $notafter - max value for rlogtime
 # $update is the timeupdate for this user, as far as the caller knows,
 # in UNIX time.
+# $prefetched, if given, is a reference to this journal's log2lt blob as
+# already read from memcache (see get_log2_recent_log_blobs), used in place of
+# the first memcache get; a reference to undef means it was a miss.
 # returns hash keyed by $jitemid, fields:
 # posterid, eventtime, rlogtime,
 # security, allowmask, journalid, jitemid, anum.
 
 sub get_log2_recent_log {
-    my ( $u, $cid, $update, $notafter, $events_date ) = @_;
+    my ( $u, $cid, $update, $notafter, $events_date, $prefetched ) = @_;
     my $jid = LJ::want_userid($u);
     $cid ||= $u->{'clusterid'} if ref $u;
 
@@ -1757,8 +1760,10 @@ sub get_log2_recent_log {
     my $lockkey = $memkey->[1];
     my ( $rows, $ret );
 
-    $rows = LJ::MemCache::get($memkey) if $use_cache;
-    $ret  = [];
+    if ($use_cache) {
+        $rows = ref $prefetched eq 'SCALAR' ? $$prefetched : LJ::MemCache::get($memkey);
+    }
+    $ret = [];
 
     my $construct_singleton = sub {
         foreach my $row (@$ret) {
@@ -1918,14 +1923,25 @@ sub get_log2_recent_log {
     return $construct_singleton->();
 }
 
+# read the log2lt blobs that get_log2_recent_log would read for these
+# journals, in one memcache round trip. returns a hashref of jid => blob, with
+# undef for a miss; pass each blob to get_log2_recent_log by reference.
+sub get_log2_recent_log_blobs {
+    my @jids = @_;
+    return {} unless @jids;
+    my $mem = LJ::MemCache::get_multi( map { [ $_, "log2lt:$_" ] } @jids ) || {};
+    return { map { $_ => $mem->{"log2lt:$_"} } @jids };
+}
+
 # get recent entries for a user
+# log2lt_rows, if given, is passed to get_log2_recent_log as $prefetched
 sub get_log2_recent_user {
     my $opts = $_[0];
     my $ret  = [];
 
     my $log = LJ::get_log2_recent_log(
         $opts->{'userid'},   $opts->{'clusterid'}, $opts->{'update'},
-        $opts->{'notafter'}, $opts->{events_date}
+        $opts->{'notafter'}, $opts->{events_date}, $opts->{log2lt_rows}
     );
 
     my $left     = $opts->{'itemshow'};

@@ -22,6 +22,10 @@ use strict;
 
 use Carp qw/ confess /;
 
+# the largest number of log2lt blobs watch_items fetches with one get_multi;
+# without it, a deep page (large skip) would fetch most of a big watch list
+our $LOG2LT_BATCH_MAX = 50;
+
 # name: $u->watch_items
 # des: Return watch list items for a given user, filter, and period.
 # args: hash of items, key/values:
@@ -250,6 +254,15 @@ sub watch_items {
     my $itemsleft = $getitems;    # even though we got a bunch, potentially, they could be old
     my $fr;
 
+    # the friends' log2lt blobs, read from memcache a batch at a time rather
+    # than one get per friend. a batch is the next $getitems friends in the
+    # buffer (at most $LOG2LT_BATCH_MAX), which is as many as the loop reads
+    # when each one has an item to show. the daily reading page doesn't use
+    # these blobs, so skip it there.
+    my %log2lt_rows;    # current batch: friendid => blob, or undef on a miss
+    my $batch_size = $getitems > 0 ? $getitems : 1;
+    $batch_size = $LOG2LT_BATCH_MAX if $batch_size > $LOG2LT_BATCH_MAX;
+
     while ( $loop && ( $fr = $get_next_friend->() ) ) {
         shift @friends_buffer;
 
@@ -258,6 +271,15 @@ sub watch_items {
 
         $args{friends}->{$friendid}   = $fr->[3];    # friends row
         $args{friends_u}->{$friendid} = $fr->[4];    # friend u object
+
+        if ( !$events_date && !exists $log2lt_rows{$friendid} ) {
+            my $more = $batch_size - 1;              # friends to fetch after this one
+            $more = @friends_buffer if $more > @friends_buffer;
+            my $blobs = LJ::get_log2_recent_log_blobs( $friendid,
+                map { $_->[0] } @friends_buffer[ 0 .. $more - 1 ] );
+            %log2lt_rows = %$blobs;
+        }
+        my $log2lt_rows = exists $log2lt_rows{$friendid} ? \$log2lt_rows{$friendid} : undef;
 
         my @newitems = LJ::get_log2_recent_user(
             {
@@ -271,6 +293,7 @@ sub watch_items {
                 update      => $LJ::EndOfTime - $fr->[1],    # reverse back to normal
                 events_date => $events_date,
                 security    => $args{security},
+                log2lt_rows => $log2lt_rows,
             }
         );
 
