@@ -324,13 +324,15 @@ sub load_props {
         user  => [ 'upropid', 'userproplist' ],
     );
 
-    my $dbr = LJ::get_db_reader()
-        or croak 'Failed to get database reader handle';
-
+    my $dbr;
     foreach my $t (@_) {
         confess 'Attempted to load invalid property list'
             unless exists $keyname{$t};
         next if defined $LJ::CACHE_PROP{$t};
+
+        # only take a reader when a list isn't cached; most calls find them all cached
+        $dbr ||= LJ::get_db_reader()
+            or croak 'Failed to get database reader handle';
 
         my ( $key, $table ) = @{ $keyname{$t} };
         my $res = $dbr->selectall_hashref( "SELECT * FROM $table", $key );
