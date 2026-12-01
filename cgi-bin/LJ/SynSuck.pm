@@ -122,8 +122,11 @@ sub delay {
 
     my $dbh = LJ::get_db_writer();
 
+    # 'reset' discards the stored failcount, so only read it for the others
     my $failcount =
-        $dbh->selectrow_array( "SELECT failcount FROM syndicated WHERE userid=?", undef, $userid )
+        $backoff eq 'reset'
+        ? 0
+        : $dbh->selectrow_array( "SELECT failcount FROM syndicated WHERE userid=?", undef, $userid )
         || 0;
 
     if ( $backoff eq 'reset' ) {
