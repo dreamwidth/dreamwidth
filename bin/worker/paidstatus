@@ -297,22 +297,22 @@ sub warn_user {
     my ( $dbh, $row ) = @_;
     my ( $uid, $lastmail, $timeleft ) = @$row;
 
-    my $u = LJ::load_userid($uid)
-        or return 0;
-    return 0 unless $u->is_visible;
-
+    # decide from the row alone, so accounts with no mail due aren't loaded
     my $mail;
     if ( $timeleft < 86400 * 3 && ( !defined $lastmail || $lastmail == 14 ) ) {
-        $log->( 'Sending 3-day expiration mail to %s(%d).', $u->user, $u->id );
         $mail = '3';
-
     }
     elsif ( $timeleft < 86400 * 14 && !defined $lastmail ) {
-        $log->( 'Sending 14-day expiration mail to %s(%d).', $u->user, $u->id );
         $mail = '14';
     }
 
     return 1 unless defined $mail;
+
+    my $u = LJ::load_userid($uid)
+        or return 0;
+    return 0 unless $u->is_visible;
+
+    $log->( "Sending $mail-day expiration mail to %s(%d).", $u->user, $u->id );
 
     DW::Stats::increment( 'dw.shop.paid_account.warn_' . $mail, 1 );
 
