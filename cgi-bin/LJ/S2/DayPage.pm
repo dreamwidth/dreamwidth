@@ -116,14 +116,19 @@ sub DayPage {
     my $sth =
         $dbcr->prepare( "SELECT jitemid AS itemid, posterid, security, allowmask, "
             . "DATE_FORMAT(eventtime, \"$dateformat\") AS 'alldatepart', anum, "
-            . "DATE_FORMAT(logtime, \"$dateformat\") AS 'system_alldatepart' "
+            . "DATE_FORMAT(logtime, \"$dateformat\") AS 'system_alldatepart', eventtime, logtime "
             . "FROM log2 "
             . "WHERE journalid=$u->{'userid'} AND year=$year AND month=$month AND day=$day $secwhere "
             . "ORDER BY eventtime, logtime LIMIT 2000" );
     $sth->execute;
 
     my @items;
-    push @items, $_ while $_ = $sth->fetchrow_hashref;
+    while ( my $item = $sth->fetchrow_hashref ) {
+        push @items, $item;
+
+        # keep the row on the entry, so that it isn't fetched again entry by entry
+        LJ::Entry->new( $u, ditemid => $item->{itemid} * 256 + $item->{anum} )->absorb_row(%$item);
+    }
 
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
 
