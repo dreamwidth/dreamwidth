@@ -167,7 +167,7 @@ with_fake_memcache {
                 is( $executions,     $before + 1, 'explicit valid resubmission executes once' );
                 like(
                     $resubmit->content,
-                    qr/<span[^>]*>CONSOLE_RESUBMITTED<\/span>/,
+                    qr/<div class='console-response-text'>CONSOLE_RESUBMITTED<\/div>/,
                     'the real console command returns its result'
                 );
                 is( commands_value($resubmit),
