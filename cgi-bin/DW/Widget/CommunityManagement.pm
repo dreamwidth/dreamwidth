@@ -47,19 +47,21 @@ sub render_body {
 
     my @list;
     if (%show) {
-        my $us = LJ::load_userids( keys %show );
+        my $us      = LJ::load_userids( keys %show );
+        my @visible = grep { $_->is_visible } values %$us;
+        my $cached  = LJ::User->get_comm_management_cache_multi(@visible);
 
-        foreach my $cu ( sort { $a->user cmp $b->user } values %$us ) {
-            next unless $cu->is_visible;
+        foreach my $cu ( sort { $a->user cmp $b->user } @visible ) {
+            my $cu_cached = $cached->{ $cu->userid };
 
-            my ( $membership, $postlevel ) = $cu->get_comm_settings;
+            my ( $membership, $postlevel ) = $cu->get_comm_settings($cu_cached);
 
             my $pending_entries_count;
-            $pending_entries_count = $cu->get_mod_queue_count
+            $pending_entries_count = $cu->get_mod_queue_count($cu_cached)
                 if $mods{ $cu->userid };
 
             my $pending_members_count;
-            $pending_members_count = $cu->get_pending_members_count
+            $pending_members_count = $cu->get_pending_members_count($cu_cached)
                 if $membership && $membership eq "moderated" && $admin{ $cu->userid };
             if ( $pending_members_count || $pending_entries_count ) {
 
