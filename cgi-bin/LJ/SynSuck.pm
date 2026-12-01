@@ -413,9 +413,14 @@ sub process_content {
     # if we have unique links/ids, load them for syndicated
     # items we already have on the server.  then, if we have one
     # already later and see it's changed, we'll do an editevent
-    # instead of a new post.
+    # instead of a new post.  loaded the first time an item is not
+    # yet in synitem, before its digest is recorded and before this
+    # fetch posts anything, so fetches with nothing new skip the query.
     my %existing_item = ();
-    if ( $have_ids || $compare_links ) {
+    my $existing_loaded;
+    my $load_existing = sub {
+        return if $existing_loaded++;
+        return unless $have_ids || $compare_links;
         my $p =
             $have_ids
             ? LJ::get_prop( "log", "syn_id" )
@@ -426,7 +431,10 @@ sub process_content {
         while ( my ( $itemid, $id ) = $sth->fetchrow_array ) {
             $existing_item{$id} = $itemid;
         }
-    }
+
+        # a partial map would post changed items again instead of editing them
+        die $udbh->errstr if $udbh->err;
+    };
 
     # post these items
     my $itemcount = scalar @items;
@@ -461,6 +469,7 @@ sub process_content {
             next;
         }
 
+        $load_existing->();
         my $now_dateadd = $dbh->selectrow_array("SELECT NOW()");
         die "unexpected format" unless $now_dateadd =~ /^\d\d\d\d\-\d\d\-\d\d \d\d:\d\d:\d\d$/;
 
