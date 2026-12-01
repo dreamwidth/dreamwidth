@@ -1709,6 +1709,7 @@ sub mark_user_active {
 
         my $memkey = [ $u->userid, "timeactive:" . $u->userid ];
         LJ::MemCache::set( $memkey, $active, 86400 );
+        DW::Cache->request->set( 'timeactive', $uid, $active );
     }
     return 1;
 }
