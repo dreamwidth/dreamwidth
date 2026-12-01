@@ -64,8 +64,8 @@ test_psgi $app, sub {
     );
     ok( LJ::load_user( $u->user, 'force' )->prop('s2_style'), 'journal has its own style' );
 
-    # keep core loaded as it is now for the rest of the test, so a reload
-    # doesn't replace it while we compare
+    # keep core loaded as it is now for the rest of the test, so neither a
+    # reload nor a revalidation replaces it while we compare
     LJ::S2::load_layers($core);
     ok( S2::layer_loaded($core), 'core loaded' );
     $S2::Domains{$S2::CurrentDomain}{layer}{$core} = time() + 3600;

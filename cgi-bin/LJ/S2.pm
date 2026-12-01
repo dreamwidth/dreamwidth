@@ -454,6 +454,44 @@ sub get_layer_owners {
     return $ret;
 }
 
+# lid => MD5 of the compiled code loaded for that system layer from
+# s2compiled by load_layers in this process
+our %SYSTEM_LAYER_MD5;
+
+# Given layers that are loaded but older than the process cache max age,
+# returns a hashref of lid => comptime for the ones whose compiled code is
+# still current; their load time is reset so they are kept without being
+# evaluated again.  System layers live only in s2compiled and are never
+# memcached, so without this every check would fetch and eval the full blob
+# (core2 is ~400 KB).  Only layers load_layers loaded from s2compiled are
+# checked, by comparing comptime and an MD5 of the compiled code computed by
+# the database, so a recompile is noticed even within the same second.
+# Anything not returned (user layers, recompiled or deleted layers) must be
+# unloaded and fetched again by the caller.
+sub revalidate_loaded_layers {
+    my @lids = grep { $SYSTEM_LAYER_MD5{$_} } @_;
+    my %kept;
+    return \%kept unless @lids;
+
+    my $dbr  = LJ::S2::get_s2_reader() or return \%kept;
+    my $in   = join( ',', map { $_ + 0 } @lids );
+    my $rows = $dbr->selectall_arrayref(
+        "SELECT s2lid, comptime, MD5(compdata) FROM s2compiled WHERE s2lid IN ($in)");
+    return \%kept unless $rows;
+
+    my $now = time();
+    foreach my $row (@$rows) {
+        my ( $lid, $comptime, $md5 ) = @$row;
+        my $loaded = S2::layer_loaded($lid);
+        next unless $loaded && $comptime && $loaded == $comptime;
+        next unless $md5 && $md5 eq $SYSTEM_LAYER_MD5{$lid};
+
+        S2::layer_load_time( $lid, $now );
+        $kept{$lid} = $comptime;
+    }
+    return \%kept;
+}
+
 # returns max comptime of all lids requested to be loaded
 sub load_layers {
     my @lids = map { $_ + 0 } @_;
@@ -468,18 +506,43 @@ sub load_layers {
 
     # initial sweep, anything loaded for less than 60 seconds is golden
     # if dev server, only cache layers for 1 second
+    my $maxage = $LJ::IS_DEV_SERVER ? 1 : 60;
+    my @stale;    # lid, lid, lid, ...
     foreach my $lid (@lids) {
-        if ( my $loaded = S2::layer_loaded( $lid, $LJ::IS_DEV_SERVER ? 1 : 60 ) ) {
+        if ( my $loaded = S2::layer_loaded($lid) ) {
 
             # it's loaded and not more than 60 seconds load, so we just go
             # with it and assume it's good... if it's been recompiled, we'll
             # figure it out within the next 60 seconds
-            $maxtime = $loaded if $loaded > $maxtime;
+            if ( time() - ( S2::layer_load_time($lid) || 0 ) <= $maxage ) {
+                $maxtime = $loaded if $loaded > $maxtime;
+            }
+            else {
+                push @stale, $lid;
+            }
         }
         else {
             push @need_memc, $lid;
         }
     }
+
+    # older layers are rechecked: unchanged ones are kept, the rest are
+    # unloaded and fetched again below
+    if (@stale) {
+        my $kept = LJ::S2::revalidate_loaded_layers(@stale);
+        foreach my $lid (@stale) {
+            if ( my $comptime = $kept->{$lid} ) {
+                $maxtime = $comptime if $comptime > $maxtime;
+            }
+            else {
+                S2::unregister_layer($lid);
+                push @need_memc, $lid;
+            }
+        }
+    }
+
+    # whatever is reloaded below gets a new digest, if any
+    delete @SYSTEM_LAYER_MD5{@need_memc};
 
     # attempt to get things in @need_memc from memcache
     my $memc = LJ::MemCache::get_multi( map { [ $_, "s2c:$_" ] } @need_memc );
@@ -521,11 +584,18 @@ sub load_layers {
     # big loop by cluster
     foreach my $cid ( keys %bycluster ) {
 
-        # if we're talking about cluster 0, the global, pass it off to the old
-        # function which already knows how to handle that
+        # cluster 0 is the global s2compiled table.  remember a digest of
+        # what we load so revalidate_loaded_layers can tell if it changes.
         unless ($cid) {
             my $dbr = LJ::S2::get_s2_reader();
-            S2::load_layers_from_db( $dbr, @{ $bycluster{$cid} } );
+            my $in  = join( ',', @{ $bycluster{$cid} } );
+            my $sth = $dbr->prepare( "SELECT s2lid, compdata, comptime, MD5(compdata) "
+                    . "FROM s2compiled WHERE s2lid IN ($in)" );
+            $sth->execute;
+            while ( my ( $id, $comp, $comptime, $md5 ) = $sth->fetchrow_array ) {
+                S2::load_layer( $id, $comp, $comptime, 1 );    # quietly, as load_layers_from_db
+                $SYSTEM_LAYER_MD5{$id} = $md5;
+            }
             next;
         }
 
