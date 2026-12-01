@@ -911,9 +911,29 @@ sub load_comments {
 
     my $uposterid = $opts->{'up'} ? $opts->{'up'}->{'userid'} : 0;
 
+    # the loop below checks each commenter for suspension and journal management,
+    # so load every commenter on the entry at once instead of one at a time
+    my %posterids = map { $_->{posterid} => 1 } values %$posts;
+    my $posters   = $viewall ? {} : LJ::load_userids( keys %posterids );
+
+    my %filtermap = (
+        screened => sub { return $_[0] eq 'S' },
+        frozen   => sub { return $_[0] eq 'F' },
+        visible  => sub {
+            my ( $state, $poster ) = @_;
+            return 0 if $state eq 'S';
+            return 0 if $poster && $poster->is_suspended;
+
+            # no need to check if deleted, because $should_show does that for us
+
+            return 1;
+        },
+    );
+    my $filter = $opts->{filter} ? $filtermap{ $opts->{filter} } : undef;
+
     my $post_count = 0;
     {
-        my %showable_children;                              # $id -> $count
+        my %showable_children;    # $id -> $count
 
         foreach my $post ( sort { $b->{'talkid'} <=> $a->{'talkid'} } values %$posts ) {
 
@@ -931,22 +951,8 @@ sub load_comments {
             unless ($viewall) {
 
                 # first check to see if a filter has been requested
-                my $poster    = LJ::load_userid( $post->{posterid} );
-                my %filtermap = (
-                    screened => sub { return $state eq 'S' },
-                    frozen   => sub { return $state eq 'F' },
-                    visible  => sub {
-                        return 0 if $state eq 'S';
-                        return 0 if $poster && $poster->is_suspended;
-
-                        # no need to check if deleted, because $should_show does that for us
-
-                        return 1;
-                    },
-                );
-                if ( $should_show && $opts->{filter} && exists $filtermap{ $opts->{filter} } ) {
-                    $should_show = $filtermap{ $opts->{filter} }->();
-                }
+                my $poster = $posters->{ $post->{posterid} };
+                $should_show = $filter->( $state, $poster ) if $should_show && $filter;
 
                 # can view if not screened, or if screened and some conditions apply
                 my $screened_hidden = $state eq "S" && !(
