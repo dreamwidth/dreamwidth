@@ -2404,18 +2404,35 @@ sub Page {
         $tz_remote = $tz ? eval { DateTime::TimeZone->new( name => $tz ); } : undef;
     }
 
+    # Copy the style's custom text into empty userprops, but only write when
+    # that changes the stored value: this runs on every journal view.
+    # set_prop deletes a false value, so '0' would be stored as nothing.
+    my $copy_customtext = sub {
+        my ( $prop, $value ) = @_;
+        my $stored = $u->prop($prop) // '';
+        return $u->set_prop( $prop, $value ) unless $stored eq ( $value || '' );
+
+        # a prop read from memcache can be '' where set_prop leaves undef, and
+        # S2 code can tell the two apart (size of '' is 0)
+        $u->{$prop} = undef if $stored eq '';
+    };
     unless ( $u->prop('customtext_content') ) {
-        $u->set_prop( 'customtext_content',
-            $opts->{ctx}->[S2::PROPS]->{text_module_customtext_content} );
+        $copy_customtext->(
+            'customtext_content', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_content}
+        );
     }
     unless ( $u->prop('customtext_url') ) {
-        $u->set_prop( 'customtext_url', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_url} );
+        $copy_customtext->(
+            'customtext_url', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_url}
+        );
     }
     if (   !defined $u->prop('customtext_title')
         || $u->prop('customtext_title') eq ''
         || $u->prop('customtext_title') eq "Custom Text" )
     {
-        $u->set_prop( 'customtext_title', $opts->{ctx}->[S2::PROPS]->{text_module_customtext} );
+        $copy_customtext->(
+            'customtext_title', $opts->{ctx}->[S2::PROPS]->{text_module_customtext}
+        );
     }
 
     my $r = DW::Request->get;
