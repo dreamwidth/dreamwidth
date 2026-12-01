@@ -639,8 +639,8 @@ sub get_cache {
         return [ map { LJ::Userpic->instance( $u, $_ ) } @{ $u->{_userpicids} } ];
     }
 
-    my $memkey = $class->memkey($u);
-    my $memval = LJ::MemCache::get($memkey);
+    # rows count_user_userpics already fetched from memcache this request
+    my $memval = delete $u->{_userpic_rows} || LJ::MemCache::get( $class->memkey($u) );
 
     # nothing found in cache, return undef
     return undef unless $memval;
@@ -684,6 +684,13 @@ sub load_user_userpics {
     my $cache = $class->get_cache($u);
     return @$cache if $cache;
 
+    return $class->_load_user_userpics_from_db($u);
+}
+
+sub _load_user_userpics_from_db {
+    my ( $class, $u ) = @_;
+    local $LJ::THROW_ERRORS = 1;
+
     # Only expunged ('X') pics are dropped; suspended ('S') pics stay so the
     # serving handler finds them (via no_expunged) without a DB hit.
     my $data = $u->selectall_hashref(
@@ -701,6 +708,22 @@ sub load_user_userpics {
     $class->set_cache( $u, \@ret );
 
     return map { $class->new_from_row($_) } @ret;
+}
+
+# Same count as scalar load_user_userpics, without building an object per icon
+# when the list is already cached.
+sub count_user_userpics {
+    my ( $class, $u ) = @_;
+
+    return scalar @{ $u->{_userpicids} }   if $u->{_userpicids};
+    return scalar @{ $u->{_userpic_rows} } if $u->{_userpic_rows};
+
+    # keep the rows, so a later load_user_userpics in this request builds its
+    # objects from them instead of fetching them again
+    my $memval = LJ::MemCache::get( $class->memkey($u) );
+    return scalar @{ $u->{_userpic_rows} = $memval } if $memval;
+
+    return scalar $class->_load_user_userpics_from_db($u);
 }
 
 sub create {
@@ -1000,6 +1023,7 @@ sub delete_cache {
     LJ::MemCache::delete($memkey);
 
     delete $u->{_userpicids};
+    delete $u->{_userpic_rows};
 
     # clear process cache
     $LJ::CACHE_USERPIC_INFO{ $u->{'userid'} } = undef;
