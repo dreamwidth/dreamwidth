@@ -59,12 +59,12 @@ sub matches_filter {
         my $usertaginfo = LJ::Tags::get_usertags( $entry->journal, { remote => $subscr->owner } );
 
         if ($usertaginfo) {
-            my %tagmap = ();                                # tagname => tagid
-            while ( my ( $tagid, $taginfo ) = each %$usertaginfo ) {
-                $tagmap{ $taginfo->{name} } = $tagid;
-            }
 
-            return 0 unless grep { $tagmap{$_} == $stagid } $entry->tags;
+            # the subscriber must see the tag, and the entry must carry it;
+            # tag names are unique within a journal, so this is the same as
+            # matching the entry's tag names against the visible tags
+            $stagid += 0;
+            return 0 unless $usertaginfo->{$stagid} && exists $entry->tag_map->{$stagid};
         }
     }
 
