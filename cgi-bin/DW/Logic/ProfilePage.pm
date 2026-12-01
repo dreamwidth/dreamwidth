@@ -846,6 +846,13 @@ sub hide_list {
     return 0;
 }
 
+# returns the list from the named LJ::User trust/watch method, loading it only
+# once per profile page: populate_edges builds up to seven lists from these four
+sub _wt_userids {
+    my ( $self, $method ) = @_;
+    return @{ $self->{_wt_userids}->{$method} ||= [ $self->{u}->$method ] };
+}
+
 # returns all userids that are trusted but that don't trust in return
 sub not_mutually_trusted_userids {
     my $self = $_[0];
@@ -855,8 +862,8 @@ sub not_mutually_trusted_userids {
 
     return [] unless $u->is_personal;
 
-    my @trusted_userids = $u->trusted_userids;
-    my %is_trusted_by   = map { $_ => 1 } $u->trusted_by_userids;
+    my @trusted_userids = $self->_wt_userids('trusted_userids');
+    my %is_trusted_by   = map { $_ => 1 } $self->_wt_userids('trusted_by_userids');
 
     foreach my $uid (@trusted_userids) {
         push @ret, $uid if !$is_trusted_by{$uid};
@@ -874,8 +881,8 @@ sub not_mutually_trusted_by_userids {
 
     return [] unless $u->is_personal;
 
-    my @trusted_by_userids = $u->trusted_by_userids;
-    my %is_trusted         = map { $_ => 1 } $u->trusted_userids;
+    my @trusted_by_userids = $self->_wt_userids('trusted_by_userids');
+    my %is_trusted         = map { $_ => 1 } $self->_wt_userids('trusted_userids');
 
     foreach my $uid (@trusted_by_userids) {
         push @ret, $uid if !$is_trusted{$uid};
@@ -893,8 +900,8 @@ sub not_mutually_watched_userids {
 
     return [] unless $u->is_personal || $u->is_identity;
 
-    my @watched_userids = $u->watched_userids;
-    my %is_watched_by   = map { $_ => 1 } $u->watched_by_userids;
+    my @watched_userids = $self->_wt_userids('watched_userids');
+    my %is_watched_by   = map { $_ => 1 } $self->_wt_userids('watched_by_userids');
 
     foreach my $uid (@watched_userids) {
         push @ret, $uid if !$is_watched_by{$uid};
@@ -912,8 +919,8 @@ sub not_mutually_watched_by_userids {
 
     return [] unless $u->is_personal || $u->is_identity;
 
-    my @watched_by_userids = $u->watched_by_userids;
-    my %is_watched         = map { $_ => 1 } $u->watched_userids;
+    my @watched_by_userids = $self->_wt_userids('watched_by_userids');
+    my %is_watched         = map { $_ => 1 } $self->_wt_userids('watched_userids');
 
     foreach my $uid (@watched_by_userids) {
         push @ret, $uid if !$is_watched{$uid};
@@ -946,40 +953,42 @@ sub moderator_userids {
     return [ $self->{u}->moderator_userids ];
 }
 
-# identical to user method except returns a reference instead of a list
+# same userids as the user method, from the lists loaded once per page
 sub mutually_trusted_userids {
-    my $self = $_[0];
-    return [ $self->{u}->mutually_trusted_userids ];
+    my $self       = $_[0];
+    my %is_trusted = map { $_ => 1 } $self->_wt_userids('trusted_userids');
+    return [ grep { $is_trusted{$_} } $self->_wt_userids('trusted_by_userids') ];
 }
 
-# identical to user method except returns a reference instead of a list
+# same userids as the user method, from the lists loaded once per page
 sub mutually_watched_userids {
-    my $self = $_[0];
-    return [ $self->{u}->mutually_watched_userids ];
+    my $self       = $_[0];
+    my %is_watched = map { $_ => 1 } $self->_wt_userids('watched_userids');
+    return [ grep { $is_watched{$_} } $self->_wt_userids('watched_by_userids') ];
 }
 
 # identical to user method except returns a reference instead of a list
 sub trusted_userids {
     my $self = $_[0];
-    return [ $self->{u}->trusted_userids ];
+    return [ $self->_wt_userids('trusted_userids') ];
 }
 
 # identical to user method except returns a reference instead of a list
 sub trusted_by_userids {
     my $self = $_[0];
-    return [ $self->{u}->trusted_by_userids ];
+    return [ $self->_wt_userids('trusted_by_userids') ];
 }
 
 # identical to user method except returns a reference instead of a list
 sub watched_userids {
     my $self = $_[0];
-    return [ $self->{u}->watched_userids ];
+    return [ $self->_wt_userids('watched_userids') ];
 }
 
 # identical to user method except returns a reference instead of a list
 sub watched_by_userids {
     my $self = $_[0];
-    return [ $self->{u}->watched_by_userids ];
+    return [ $self->_wt_userids('watched_by_userids') ];
 }
 
 # convenience method
