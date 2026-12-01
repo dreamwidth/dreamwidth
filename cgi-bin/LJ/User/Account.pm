@@ -907,6 +907,44 @@ sub preload_props {
     }
 }
 
+# class method: like preload_props for each of several users, but fetches the
+# named properties for all of them in one memcache request. preload_props then
+# loads whatever memcache did not have and applies the defaults.
+# args: arrayref of users, propname+
+sub preload_props_multi {
+    my ( $class, $users, @props ) = @_;
+    return unless @props;
+    LJ::load_props("user");
+
+    my @need = grep { LJ::isu($_) && !$_->is_expunged } @$users;
+    my %propid;
+    foreach my $prop (@props) {
+        my $p = LJ::get_prop( "user", $prop );
+        die "Invalid userprop $prop passed to preload_props_multi." unless $p;
+        $propid{$prop} = $p->{id};
+    }
+
+    if (@LJ::MEMCACHE_SERVERS) {
+        my @batch = grep { $_->userid } @need;
+        my @keys;
+        foreach my $u (@batch) {
+            my $uid = $u->userid;
+            push @keys, map { [ $uid, "uprop:$uid:$propid{$_}" ] } grep { !exists $u->{$_} } @props;
+        }
+        my $mem = LJ::MemCache::get_multi(@keys) || {};
+
+        foreach my $u (@batch) {
+            my $uid = $u->userid;
+            foreach my $prop ( grep { !exists $u->{$_} } @props ) {
+                my $val = $mem->{"uprop:$uid:$propid{$prop}"};
+                $u->{$prop} = $val if defined $val;
+            }
+        }
+    }
+
+    $_->preload_props(@props) foreach @need;
+}
+
 # class method.  returns remote (logged in) user object.  or undef if
 # no session is active.
 sub remote {
