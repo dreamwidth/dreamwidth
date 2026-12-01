@@ -312,9 +312,12 @@ sub parse_items_from_feed {
 
     # If the feed appears to be datestamped, resort chronologically,
     # from earliest to latest - oldest entries are posted first, below.
-    my $timesort = sub { LJ::mysqldate_to_time( $_[0]->{time} ) };
-    @items = sort { $timesort->($a) <=> $timesort->($b) } @items
-        if $items[0]->{time};
+    # Work out each item's time once, not on every comparison (and not at
+    # all for a single item, which the comparator never saw).
+    if ( @items > 1 && $items[0]->{time} ) {
+        my @times = map { LJ::mysqldate_to_time( $_->{time} ) } @items;
+        @items = @items[ sort { $times[$a] <=> $times[$b] } 0 .. $#items ];
+    }
 
     # take most recent 20
     splice( @items, 0, @items - $num ) if @items > $num;
