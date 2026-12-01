@@ -217,6 +217,16 @@ sub FriendsPage {
             if @posterids;
     }
 
+    # load the tags of all listed entries at once, not one entry at a time
+    {
+        my @entries;
+        foreach my $item (@items) {
+            my $fr = $friends{ $item->{ownerid} } or next;
+            push @entries, LJ::Entry->new( $fr, ditemid => $item->{itemid} * 256 + $item->{anum} );
+        }
+        LJ::Entry->preload_tags( \@entries );
+    }
+
     my $eventnum      = 0;
     my $hiddenentries = 0;
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_reading') );
