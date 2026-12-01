@@ -48,7 +48,11 @@ sub commands_value {
     my ($response) = @_;
     my ($value) =
         $response->content =~ m{<textarea\b[^>]*name=['"]commands['"][^>]*>(.*?)</textarea>}s;
-    return defined $value ? decode_entities($value) : undef;
+    return undef unless defined $value;
+
+    # Parse like a browser: one newline right after <textarea> is not part of the value.
+    $value =~ s/\A\r?\n//;
+    return decode_entities($value);
 }
 
 with_fake_memcache {
@@ -173,6 +177,13 @@ with_fake_memcache {
                 is( commands_value($resubmit),
                     '', 'success clears input to avoid accidental repetition' );
             };
+        }
+
+        for my $draft ( '0', "\nprint after a blank line" ) {
+            my $before   = $executions;
+            my $response = $post->( $auth, $recently_expired, $draft );
+            is( $executions,               $before, 'edge-case draft is not run' );
+            is( commands_value($response), $draft,  'edge-case draft is recovered exactly' );
         }
 
         my $fresh  = form_token( $get->($auth) );

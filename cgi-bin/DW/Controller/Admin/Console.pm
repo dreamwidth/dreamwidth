@@ -91,13 +91,17 @@ sub console_handler {
         }
     }
 
+    # Browsers drop one newline right after <textarea>, so lead with a sacrificial
+    # one; that also keeps a draft of "0" from being lost to html_textarea's ||.
+    my $textarea_value = "\n" . ( $submitted_commands // '' );
+
     my $vars = {
         reference_url => LJ::create_url("/admin/console/reference"),
         form_url      => LJ::create_url(undef),
 
         show_extended_description => !$r->did_post,
         commands                  => $commands_output,
-        submitted_commands        => $submitted_commands // '',
+        submitted_commands        => $textarea_value,
         invalid_form              => $invalid_form,
     };
     return DW::Template->render_template( "admin/console/index.tt", $vars );
