@@ -18,6 +18,8 @@ use LJ::Lang;
 
 package LJ::S2;
 
+use List::Util qw( uniq );
+
 sub DayPage {
     my ( $u, $remote, $opts ) = @_;
 
@@ -126,6 +128,7 @@ sub DayPage {
     push @items, $_ while $_ = $sth->fetchrow_hashref;
 
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
+    LJ::load_userids( uniq map { $_->{posterid} } @items );    # all posters at once
 
 ENTRY:
     foreach my $item (@items) {
