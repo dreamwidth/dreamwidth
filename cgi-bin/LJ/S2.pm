@@ -1921,6 +1921,20 @@ sub DateTime_tz {
         return undef unless $timezone;
     }
 
+    # Pages call this for every comment, mostly with a few zone names, so build
+    # each named zone once per request. An invalid name is remembered as undef.
+    unless ( ref $timezone ) {
+        my $name = $timezone;
+        $timezone = DW::Cache->request->memoize(
+            'datetime_tz',
+            $name,
+            sub {
+                eval { DateTime::TimeZone->new( name => $name ) }
+            }
+        );
+        return undef unless $timezone;
+    }
+
     my $dt = eval { DateTime->from_epoch( epoch => $epoch, time_zone => $timezone, ); };
     return undef unless $dt;
 
