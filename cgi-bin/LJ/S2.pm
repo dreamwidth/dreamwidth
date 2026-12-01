@@ -891,6 +891,7 @@ sub s2_context {
         # let's use the scratch field as a hashref
         $ctx->[S2::SCRATCH] ||= {};
 
+        LJ::S2::own_prop_values($ctx);
         LJ::S2::populate_system_props($ctx);
         LJ::S2::alias_renamed_props($ctx);
         LJ::S2::alias_overriding_props($ctx);
@@ -922,6 +923,30 @@ sub escape_all_props {
             escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode );
         }
     }
+}
+
+# S2::make_context shares array, hash and object (Color, or S2::Object from
+# `new Class`) property values by reference with the loaded layers, which
+# outlive the request.  Give the context its own copies, so prop_init,
+# modules_init and escape_all_props can't change the values later requests see.
+sub own_prop_values {
+    foreach ( values %{ $_[0]->[S2::PROPS] } ) {
+        $_ = _copy_prop_value($_) if ref $_;
+    }
+}
+
+sub _copy_prop_value {
+    my $v    = $_[0];
+    my $type = ref $v;
+    return [ map { ref $_ ? _copy_prop_value($_) : $_ } @$v ] if $type eq 'ARRAY';
+    if ( $type eq 'HASH' || $type eq 'S2::Object' ) {
+        my %copy = %$v;
+        foreach ( values %copy ) {
+            $_ = _copy_prop_value($_) if ref $_;
+        }
+        return $type eq 'HASH' ? \%copy : bless \%copy, $type;
+    }
+    return $v;
 }
 
 my $css_cleaner;
