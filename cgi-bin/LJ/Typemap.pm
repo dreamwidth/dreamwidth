@@ -60,9 +60,17 @@ sub typeid_to_class {
     my ( $self, $typeid ) = @_;
 
     $self->_load unless $self->{loaded};
-    my $proc_cache = $self->{cache};
 
-    my ($class) = grep { $proc_cache->{$_} == $typeid } keys %$proc_cache;
+    # id => class index of the cache, dropped whenever the cache changes.
+    # If two classes share an id, keep the first, as a scan of the cache did.
+    unless ( $self->{byid} ) {
+        my $proc_cache = $self->{cache};
+        my %byid;
+        $byid{ $proc_cache->{$_} + 0 } //= $_ foreach keys %$proc_cache;
+        $self->{byid} = \%byid;
+    }
+
+    my $class = $self->{byid}->{ $typeid + 0 };
 
     croak "No class for id $typeid on table $self->{table}" unless $class;
 
@@ -109,6 +117,7 @@ sub class_to_typeid {
 
     # save new classid
     $proc_cache->{$class} = $classid;
+    delete $self->{byid};
 
     $self->proc_cache_to_memcache;
 
@@ -146,6 +155,7 @@ sub delete_class {
     $dbh->do( "DELETE FROM $table WHERE $classfield=?", undef, $class ) or return undef;
 
     delete $self->{cache}->{$class};
+    delete $self->{byid};
     $self->proc_cache_to_memcache;
 
     return 1;
@@ -173,6 +183,7 @@ sub _load {
     my $self = shift;
 
     $self->{loaded} = 1;
+    delete $self->{byid};
 
     my $table      = $self->{table}      or die "No table";
     my $classfield = $self->{classfield} or die "No class field";
