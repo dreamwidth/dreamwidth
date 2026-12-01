@@ -49,7 +49,12 @@ sub render_body {
         mysql_time      => \&LJ::mysql_time,
         tags_count      => $tags_count,
         memories_count  => $memories_count,
-        accttype_string => $accttype_string
+        accttype_string => $accttype_string,
+
+        # read once here: the template uses each of these twice
+        number_of_posts       => scalar $remote->number_of_posts,
+        num_comments_received => scalar $remote->num_comments_received,
+        num_comments_posted   => scalar $remote->num_comments_posted,
     };
 
     return DW::Template->template_string( 'widget/accountstatistics.tt', $vars );
