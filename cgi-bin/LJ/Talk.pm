@@ -1278,6 +1278,11 @@ sub load_comments {
 
         # optionally load userpics
         if ( ref( $opts->{userpicref} ) eq "HASH" ) {
+
+            # fetch the icon keywords of all posters at once, not one by one
+            LJ::User->preload_userpic_info(
+                [ map { $opts->{userref}->{ $posts->{$_}->{posterid} } } @posts_to_load ] );
+
             my @load_pic;
             foreach my $talkid (@posts_to_load) {
                 my $post = $posts->{$talkid};

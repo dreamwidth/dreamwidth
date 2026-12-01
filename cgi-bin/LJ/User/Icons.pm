@@ -15,6 +15,7 @@ package LJ::User;
 use strict;
 no warnings 'uninitialized';
 
+use DW::Cache;
 use List::Util qw/ min /;
 
 ########################################################################
@@ -584,7 +585,18 @@ sub get_userpic_info {
     my $memkey = [ $u->userid, "upicinf:$u->{'userid'}" ];
     my ( $info, $minfo );
 
-    if ( $minfo = LJ::MemCache::get($memkey) ) {
+    # use the memcache data that preload_userpic_info fetched, if any, unless
+    # memcache reads have been turned off since
+    my $cache = DW::Cache->request;
+    if ( $cache->has( 'upicinf', $u->userid ) ) {
+        $minfo = $cache->get( 'upicinf', $u->userid ) unless $LJ::MemCache::GET_DISABLED;
+        $cache->remove( 'upicinf', $u->userid );
+    }
+    else {
+        $minfo = LJ::MemCache::get($memkey);
+    }
+
+    if ($minfo) {
 
         # the pre-versioned memcache data was a two-element hash.
         # since then, we use an array and include a version number.
@@ -831,6 +843,36 @@ sub get_userpic_info {
 
     $LJ::CACHE_USERPIC_INFO{ $u->userid } = $info;
     return $info;
+}
+
+=head3 C<< LJ::User->preload_userpic_info( $users ) >>
+
+Fetches the memcache data behind get_userpic_info for an arrayref of users in
+one round trip, instead of one per user.  The data is kept raw for the
+request; get_userpic_info uses it, and decodes it as before, only if and when
+it is called for that user.  Users missing from memcache are left for
+get_userpic_info to load as before.
+
+=cut
+
+sub preload_userpic_info {
+    my ( $class, $users ) = @_;
+    my $cache = DW::Cache->request;
+
+    my %need;
+    foreach my $u (@$users) {
+        next unless LJ::isu($u) && $u->clusterid;
+        my $userid = $u->userid;
+        next if $LJ::CACHE_USERPIC_INFO{$userid} || $cache->has( 'upicinf', $userid );
+        $need{$userid} = 1;
+    }
+    return unless %need;
+
+    my $mem = LJ::MemCache::get_multi( map { [ $_, "upicinf:$_" ] } keys %need ) || {};
+    foreach my $userid ( keys %need ) {
+        my $minfo = $mem->{"upicinf:$userid"} or next;
+        $cache->set( 'upicinf', $userid, $minfo );
+    }
 }
 
 =head3 C<< $u->get_userpic_kw_map >>

@@ -215,6 +215,19 @@ sub FriendsPage {
         }
         LJ::load_userids_multiple( [ map { $_ => \$posters{$_} } @posterids ] )
             if @posterids;
+
+        # fetch the icon keywords of all posters whose icons are shown at once,
+        # not one by one; a style can show no icons, or community icons on
+        # community entries
+        unless ( ( S2::get_property_value( $opts->{ctx}, 'userpics_position' ) || '' ) eq 'none' ) {
+            my $shared = S2::get_property_value( $opts->{ctx}, 'use_shared_pic' );
+            LJ::User->preload_userpic_info(
+                [
+                    map { $posters{ $_->{posterid} } || $friends{ $_->{posterid} } }
+                    grep { !$shared || $_->{posterid} == $_->{ownerid} } @items
+                ]
+            );
+        }
     }
 
     my $eventnum      = 0;
