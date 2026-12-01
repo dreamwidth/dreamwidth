@@ -500,6 +500,38 @@ sub make_journal {
         push @needed_props, @{ $LJ::viewinfo{$eff_view}->{'owner_props'} };
     }
 
+    # Journal pages (not feeds or stylesheets) read these journal and viewer
+    # props one at a time while rendering, a memcache round trip each, so
+    # load them up front: one round trip per user.
+    my $is_page = $view ne 'data' && $view ne 'res';
+    push @needed_props, qw( customtext_title customtext_url customtext_content
+        use_journalstyle_entry_page use_journalstyle_icons_page
+        control_strip_display control_strip_color
+        opt_tagpermissions opt_logcommentips opt_usermsg init_bdate )
+        if $is_page;
+
+    my @remote_props;
+    if ( $remote && $is_page ) {
+        @remote_props = qw( opt_viewjournalstyle opt_viewentrystyle opt_viewiconstyle
+            opt_stylemine timezone timeformat_24 control_strip_display control_strip_color
+            opt_ctxpopup opt_shortcuts opt_shortcuts_touch
+            opt_cut_disable_journal opt_cut_disable_reading opt_imagelinks opt_imageundef
+            opt_echi_display opt_no_quickreply comment_editor
+            exclude_from_own_stats init_bdate );
+
+        # LJ::Entry::comment_info reads opt_nctalklinks straight from the
+        # hash, so only load it for the views that already preload it
+        # (RecentPage, FriendsPage); elsewhere it would change comment links.
+        push @remote_props, 'opt_nctalklinks'
+            if $view eq 'lastn' || $view eq 'read' || $view eq 'network';
+
+        # on your own journal the viewer is usually the same object
+        if ( $remote == $u ) {
+            push @needed_props, @remote_props;
+            @remote_props = ();
+        }
+    }
+
     $u->preload_props(@needed_props);
 
     # if the remote is the user to be viewed, make sure the $remote
@@ -508,6 +540,8 @@ sub make_journal {
     # underlying hashref)
     $remote->{opt_nctalklinks} = $u->{opt_nctalklinks}
         if $remote && $remote->equals($u);
+
+    $remote->preload_props(@remote_props) if @remote_props;
 
     # What style are we shooting for, based on user preferences and get arguments?
     my $stylearg = LJ::determine_viewing_style( $geta, $view, $remote );

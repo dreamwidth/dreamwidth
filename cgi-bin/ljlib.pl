@@ -178,7 +178,8 @@ $LJ::PROTOCOL_VER = "1";
 # declare views for user journals
 %LJ::viewinfo = (
     "lastn" => {
-        "des" => "Most Recent Events",
+        "des"         => "Most Recent Events",
+        "owner_props" => ["sticky_entry"],
     },
     "archive" => {
         "des" => "Archive",
