@@ -125,10 +125,8 @@ sub make_feed {
 
     ### load the log properties
     my %logprops = ();
-    my $logtext;
-    my $logdb = LJ::get_cluster_reader($u);
+    my $logdb    = LJ::get_cluster_reader($u);
     LJ::load_log_props2( $logdb, $u->{'userid'}, \@itemids, \%logprops );
-    $logtext = LJ::get_logtext2( $u, @itemids );
 
     # set last-modified header, then let apache figure out
     # whether we actually need to send the feed.
@@ -170,7 +168,8 @@ sub make_feed {
 
     $journalinfo->{email} = $u->email_for_feeds if $u && $u->email_for_feeds;
 
-    # load tags now that we have no chance of jumping out early
+    # load entry text and tags now that we have no chance of jumping out early
+    my $logtext = LJ::get_logtext2( $u, @itemids );
     my $logtags = LJ::Tags::get_logtags( $u, \@itemids );
 
     my %posteru = ();    # map posterids to u objects
