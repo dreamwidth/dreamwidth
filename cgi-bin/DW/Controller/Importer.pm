@@ -322,17 +322,17 @@ sub get_queue {
     my %cts;
     my $reached = DW::Importer::Queue->each_dbh(
         sub {
-            my ($dbh) = @_;
+            my ( $dbh, $prefix ) = @_;
             my $funcmap =
-                $dbh->selectall_hashref( 'SELECT funcid, funcname FROM funcmap', 'funcname' )
+                $dbh->selectall_hashref( "SELECT funcid, funcname FROM ${prefix}funcmap",
+                'funcname' )
                 or return;
 
             foreach my $funcname ( keys %$funcmap ) {
                 next unless $registered{$funcname};
 
-                my ($ct) =
-                    $dbh->selectrow_array(
-                    'SELECT COUNT(*) FROM job WHERE funcid = ? AND run_after < ?',
+                my ($ct) = $dbh->selectrow_array(
+                    "SELECT COUNT(*) FROM ${prefix}job WHERE funcid = ? AND run_after < ?",
                     undef, $funcmap->{$funcname}->{funcid}, time() );
 
                 ( my $name = $funcname ) =~ s/^.+::(\w+)$/$1/;

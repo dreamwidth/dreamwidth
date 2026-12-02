@@ -14,6 +14,7 @@
 use strict;
 use warnings;
 
+use File::Temp qw( tempfile );
 use Test::More;
 
 my $home = $ENV{LJHOME};
@@ -43,5 +44,27 @@ my %table   = map { $_ => 1 } @tables;
 my $prefix  = $queue->{prefix} // '';
 my @missing = grep { !$table{ $prefix . $_ } } qw(error exitstatus funcmap job note);
 is_deeply( \@missing, [], 'the global upgrade schema provides all configured queue tables' );
+
+{
+    open my $fh, '<', "$home/etc/config-private.pl.example"
+        or BAIL_OUT("Cannot read config-private.pl.example: $!");
+    my $config = do { local $/; <$fh> };
+    close $fh;
+
+    ok( $config =~ s/^\s*'dbname'\s*=>[^\n]*\n//m,
+        'removed master dbname from a copy of the stock config' );
+
+    my ( $tmp_fh, $tmp_path ) = tempfile( UNLINK => 1 );
+    print {$tmp_fh} $config;
+    close $tmp_fh;
+
+    local %LJ::DBINFO;
+    local @LJ::THESCHWARTZ_DBS;
+    do $tmp_path or BAIL_OUT( $@ || $! );
+
+    my ($fallback_db) = split /;/, $LJ::THESCHWARTZ_DBS[0]->{dsn};
+    is( $fallback_db, 'dbi:mysql:livejournal',
+        'omitting master dbname falls back to livejournal like LJ::DB' );
+}
 
 done_testing();

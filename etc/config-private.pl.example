@@ -60,7 +60,7 @@ use Net::Subnet;
     # update-db.pl creates the default queue's sch_* tables in the master database.
     # For a separate queue database, install doc/schwartz-schema.sql there and omit the prefix.
     my $master = $DBINFO{master};
-    my $schwartz_dsn = "dbi:mysql:$master->{dbname}";
+    my $schwartz_dsn = "dbi:mysql:" . ( $master->{dbname} || 'livejournal' );
     $schwartz_dsn .= ";host=$master->{host}" if $master->{host};
     $schwartz_dsn .= ";port=$master->{port}" if $master->{port};
     $schwartz_dsn .= ";mysql_socket=$master->{sock}" if $master->{sock};
