@@ -35,6 +35,8 @@ use LJ::S2::EntryPage;
 use LJ::S2::ReplyPage;
 use LJ::S2::TagsPage;
 use LJ::S2::IconsPage;
+use Digest::MD5 ();
+use Encode      ();
 use Storable;
 use POSIX ();
 
@@ -458,6 +460,15 @@ sub get_layer_owners {
 # s2compiled by load_layers in this process
 our %SYSTEM_LAYER_MD5;
 
+# lid => MD5 of the compiled code currently loaded for any layer (system or
+# user) in this process; used for stylesheet ETags in s2_context
+our %LAYER_MD5;
+
+sub _layer_md5 {
+    my ($data) = @_;
+    return Digest::MD5::md5_hex( utf8::is_utf8($data) ? Encode::encode_utf8($data) : $data );
+}
+
 # Given layers that are loaded but older than the process cache max age,
 # returns a hashref of lid => comptime for the ones whose compiled code is
 # still current; their load time is reset so they are kept without being
@@ -543,6 +554,7 @@ sub load_layers {
 
     # whatever is reloaded below gets a new digest, if any
     delete @SYSTEM_LAYER_MD5{@need_memc};
+    delete @LAYER_MD5{@need_memc};
 
     # attempt to get things in @need_memc from memcache
     my $memc = LJ::MemCache::get_multi( map { [ $_, "s2c:$_" ] } @need_memc );
@@ -554,6 +566,7 @@ sub load_layers {
             if ($data) {
                 $maxtime = $updtime if $updtime > $maxtime;
                 S2::load_layer( $lid, $data, $updtime );
+                $LAYER_MD5{$lid} = _layer_md5($data);
             }
         }
         else {
@@ -595,7 +608,8 @@ sub load_layers {
             while ( my ( $id, $comp, $comptime, $md5 ) = $sth->fetchrow_array ) {
                 S2::load_layer( $id, $comp, $comptime, 1 );    # quietly, as load_layers_from_db
                 $SYSTEM_LAYER_MD5{$id} = $md5;
-                $maxtime = $comptime if $comptime && $comptime > $maxtime;
+                $LAYER_MD5{$id}        = $md5;
+                $maxtime               = $comptime if $comptime && $comptime > $maxtime;
             }
             next;
         }
@@ -616,6 +630,7 @@ sub load_layers {
             LJ::MemCache::set( [ $id, "s2c:$id" ], [ $comptime, $comp ] )
                 if length $comp <= $LJ::MAX_S2COMPILED_CACHE_SIZE;
             S2::load_layer( $id, $comp, $comptime );
+            $LAYER_MD5{$id} = _layer_md5($comp);
             $maxtime = $comptime if $comptime > $maxtime;
         }
     }
@@ -938,18 +953,41 @@ sub s2_context {
         return undef;
     }
 
-    # if we are supposed to use modtime checking (i.e. for stylesheets) then go
-    # ahead and do that logic now
+    # if we are supposed to use modtime checking (i.e. for stylesheets) then use
+    # an ETag covering the ordered layer ids and compiled content rather than
+    # returning 304 from max(comptime) alone (deleting an older layer or
+    # recompiling within the same second leaves max(comptime) unchanged)
     if ( $opts{use_modtime} ) {
-        my $mod_since = $r->header_in('If-Modified-Since') || '';
-        if ( $mod_since eq LJ::time_to_http($modtime) ) {
+        my $etag = '"' . Digest::MD5::md5_hex(
+            join(
+                ',',
+                map {
+                    my $loaded = S2::layer_loaded($_) || 0;
+                    join( ':', $_, $loaded, $loaded ? ( $LAYER_MD5{$_} // '' ) : '' )
+                } @layers
+            )
+        ) . '"';
+        my $if_none_match = $r->header_in('If-None-Match');
+        my $etag_match    = 0;
+        if ( defined $if_none_match ) {
+            for my $tag ( split /\s*,\s*/, $if_none_match ) {
+                $tag =~ s/^W\///;
+                if ( $tag eq '*' || $tag eq $etag ) {
+                    $etag_match = 1;
+                    last;
+                }
+            }
+        }
+        if ($etag_match) {
 
             # 304 return; unload non-public layers
             LJ::S2::cleanup_layers(@layers);
+            $r->header_out( 'ETag' => $etag );
             $r->status_line('304 Not Modified');
             return undef;
         }
         else {
+            $r->header_out( 'ETag' => $etag );
             $r->set_last_modified($modtime);
         }
     }
@@ -1133,7 +1171,10 @@ sub sitefeeds_style {
 sub cleanup_layers {
     my $pub    = get_public_layers();
     my @unload = ref $_[0] ? S2::get_layers( $_[0] ) : @_;
-    S2::unregister_layer($_) foreach grep { !$pub->{$_} } @unload;
+    for my $lid ( grep { !$pub->{$_} } @unload ) {
+        S2::unregister_layer($lid);
+        delete $LAYER_MD5{$lid};
+    }
 }
 
 sub create_style {
