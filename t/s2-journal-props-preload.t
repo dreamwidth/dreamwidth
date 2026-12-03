@@ -137,12 +137,22 @@ with_fake_memcache {
         entry => qr/Props preload entry/,
     );
 
+    my %expected_viewer_trips = (
+        lastn => 3,    # viewing style + Page/JS batch + RecentPage opt_nctalklinks batch
+        read  => 3,    # viewing style + Page/JS batch + FriendsPage batch after 304 check
+        entry => 2,    # viewing style + Page/JS/entry rendering batch
+    );
+
     foreach my $view (qw( lastn read entry )) {
         my ( $html, $trips ) = render( $view, $viewer );
         like( $html, $shows{$view}, "$view: page renders" );
         unlike( $html, qr/Error running style/, "$view: style runs cleanly" );
         is( $trips->{ $journal->id }, 2, "$view: journal props in two round trips" );
-        is( $trips->{ $viewer->id },  2, "$view: viewer props in two round trips" );
+        is(
+            $trips->{ $viewer->id },
+            $expected_viewer_trips{$view},
+            "$view: viewer props in $expected_viewer_trips{$view} round trips"
+        );
         like( $html, qr/[?&](?:amp;)?nc=1\b/, "$view: comment links mark new comments" )
             if $view eq 'lastn';
         unlike( $html, qr/[?&](?:amp;)?nc=\d/, "$view: comment links do not mark new comments" )
@@ -168,6 +178,8 @@ with_fake_memcache {
     subtest 'early returns skip rendering-only viewer props' => sub {
         my $imagelinks_prop = LJ::get_prop( 'user', 'opt_imagelinks' )
             or die 'no opt_imagelinks prop';
+        my $imageundef_prop = LJ::get_prop( 'user', 'opt_imageundef' )
+            or die 'no opt_imageundef prop';
 
         my $suspended = temp_user();
         $suspended->update_self( { status => 'A', statusvis => 'S' } );
@@ -199,9 +211,11 @@ with_fake_memcache {
         local *LJ::get_cluster_master = $viewer_cluster_down->( \&LJ::get_cluster_master );
         local *LJ::get_cluster_reader = $viewer_cluster_down->( \&LJ::get_cluster_reader );
 
-        # Evict rendering-only viewer prop; viewing-style prop remains cached.
+        # Evict rendering-only viewer props; Page/viewing-style props remain cached.
         LJ::MemCache::delete(
             [ $viewer->id, "uprop:" . $viewer->id . ":" . $imagelinks_prop->{id} ] );
+        LJ::MemCache::delete(
+            [ $viewer->id, "uprop:" . $viewer->id . ":" . $imageundef_prop->{id} ] );
 
         # 1) Empty ?tag= redirects to /tag/ without touching viewer's unavailable cluster.
         LJ::start_request();
@@ -228,6 +242,24 @@ with_fake_memcache {
         is( $@, '', 'suspended journal does not throw when viewer cluster is unavailable' );
         is( $r_susp->status,            403,         'suspended journal sets 403 status' );
         is( $susp_opts{handler_return}, $r_susp->OK, 'suspended journal handled cleanly' );
+
+        # 3) Reading-page If-Modified-Since 304 does not fetch opt_imageundef from viewer's cluster.
+        LJ::start_request();
+        DW::Request->reset;
+        my $r_read = DW::Request::Standard->new(
+            HTTP::Request->new( GET => 'http://localhost/users/' . $journal->user . '/read' ) );
+        my $remote_read = LJ::load_userid( $viewer->id );
+        $remote_read->{_session} = LJ::Session->instance( $remote_read, $sessid{ $viewer->id } );
+        LJ::set_remote($remote_read);
+        my %read_opts = (
+            r         => $r_read,
+            pathextra => '',
+            header    => { 'If-Modified-Since' => LJ::time_to_http( time() + 60 ) },
+        );
+        eval { LJ::make_journal( $journal->user, 'read', $remote_read, \%read_opts ); };
+        is( $@, '',
+            'reading page 304 does not throw when opt_imageundef misses and cluster is down' );
+        is( $read_opts{handler_return}, 304, 'reading page returns 304 Not Modified' );
     };
 };
 

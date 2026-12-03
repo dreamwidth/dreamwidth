@@ -880,9 +880,13 @@ sub make_journal {
                 # Rendering an S2 journal page reads these journal and viewer props
                 # one at a time, so batch them here after all early returns (vhost
                 # errors, tag redirects, suspended/deleted checks, feeds, stylesheets).
-                # Standard journal views then take two uprop round trips per user
-                # (the initial style/status check plus this rendering batch); ?style=mine
-                # on another journal still loads the viewer's own style props separately.
+                # Props used only by FriendsPage after its If-Modified-Since 304 check
+                # (opt_imageundef, opt_cut_disable_reading, opt_imagelinks, opt_stylemine,
+                # opt_nctalklinks) stay in FriendsPage's existing batch; opt_nctalklinks
+                # also stays in RecentPage so Page() active-entry URLs are unchanged.
+                # In the default measured configuration (no ?style=mine on another
+                # journal, no custom shortcut bindings), journal props take 2 round
+                # trips and viewer props take 2 (entry/own journal) or 3 (lastn/read).
                 my @page_u_props = qw( customtext_title customtext_url customtext_content
                     use_journalstyle_entry_page use_journalstyle_icons_page
                     control_strip_display control_strip_color
@@ -892,19 +896,18 @@ sub make_journal {
                 my @page_remote_props;
                 if ($remote) {
                     @page_remote_props = qw( opt_viewjournalstyle opt_viewentrystyle
-                        opt_viewiconstyle opt_stylemine timezone timeformat_24
+                        opt_viewiconstyle timezone timeformat_24
                         control_strip_display control_strip_color
                         opt_ctxpopup opt_shortcuts opt_shortcuts_touch
-                        opt_cut_disable_journal opt_cut_disable_reading
-                        opt_imagelinks opt_imageundef
-                        opt_echi_display opt_no_quickreply comment_editor
+                        opt_no_quickreply comment_editor
                         exclude_from_own_stats init_bdate );
 
-                    # LJ::Entry::comment_info reads opt_nctalklinks straight from the
-                    # hash, so only load it for the views that already preload it
-                    # (RecentPage, FriendsPage); elsewhere it would change comment links.
-                    push @page_remote_props, 'opt_nctalklinks'
-                        if $view eq 'lastn' || $view eq 'read' || $view eq 'network';
+                    push @page_remote_props, qw( opt_stylemine opt_imagelinks )
+                        if $view ne 'read' && $view ne 'network';
+                    push @page_remote_props, 'opt_cut_disable_journal'
+                        if $view eq 'lastn' || $view eq 'day';
+                    push @page_remote_props, 'opt_echi_display'
+                        if $view eq 'entry' || $view eq 'reply';
 
                     # on your own journal the viewer is usually the same object
                     if ( $remote == $u ) {
