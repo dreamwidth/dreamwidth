@@ -10,7 +10,9 @@
 # Usage:
 #   perl bin/dev/codetour.pl [--repo owner/name] BASE [HEAD]
 #
-# BASE is exclusive and must be an ancestor of HEAD (default: HEAD). Needs a
+# BASE is exclusive; HEAD defaults to HEAD. If BASE is on a hotfix branch rather
+# than in HEAD's history, the tour starts where that branch left HEAD's history
+# and skips the changes the branch already carries. Needs a
 # checkout with history covering the range and an authenticated `gh` CLI. The
 # draft goes to stdout; notes about entries needing attention go to stderr.
 # The "Code tour draft" workflow (.github/workflows/codetour.yml) runs this
@@ -43,17 +45,45 @@ $head //= 'HEAD';
 
 my $base_sha = git_sha($base);
 my $head_sha = git_sha($head);
-die "$base ($base_sha) is not an ancestor of $head ($head_sha)\n"
-    unless system( 'git', 'merge-base', '--is-ancestor', $base_sha, $head_sha ) == 0;
 
 my $json = JSON::PP->new->utf8;
 binmode STDOUT, ':encoding(UTF-8)';
 binmode STDERR, ':encoding(UTF-8)';
 
-my ( @entries, @no_pr, @no_description );
+my ( @entries, @no_pr, @no_description, @already_live, @live_only );
 my %contributors;
 
-foreach my $commit ( commits( $base_sha, $head_sha ) ) {
+# Stable sometimes runs a hotfix branch: an older main plus picked commits.
+# Then the tour starts where that branch left main, and commits it already
+# carries (same patch, cherry-picked from, or same PR) are left out.
+my $start = $base_sha;
+my ( %live_sha, %live_pr );
+unless ( system( 'git', 'merge-base', '--is-ancestor', $base_sha, $head_sha ) == 0 ) {
+    ($start) = git_lines( 'merge-base', $base_sha, $head_sha );
+    die "$base and $head share no history\n" unless $start;
+
+    my %equivalent = map { $_ => 1 }
+        grep { s/^=// }
+        git_lines( 'rev-list', '--cherry-mark', '--right-only', '--no-merges',
+        "$base_sha...$head_sha" );
+    $live_sha{$_} = 1 foreach keys %equivalent;
+
+    my %matched = map { $_ => 1 }
+        grep { s/^=// }
+        git_lines( 'rev-list', '--cherry-mark', '--left-only', '--no-merges',
+        "$base_sha...$head_sha" );
+    foreach my $sha ( git_lines( 'rev-list', '--no-merges', "$start..$base_sha" ) ) {
+        my $message = join "\n", git_lines( 'log', '-1', '--format=%B', $sha );
+        my ($subject) = split /\n/, $message;
+        my @picked = $message =~ /\(cherry picked from commit ([0-9a-f]{40})\)/g;
+        $live_sha{$_} = 1 foreach @picked;
+        $live_pr{$1}  = 1 if $subject =~ /\(#(\d+)\)\s*$/;
+        push @live_only, substr( $sha, 0, 9 ) . " $subject"
+            unless $matched{$sha} || @picked || $subject =~ /\(#\d+\)\s*$/;
+    }
+}
+
+foreach my $commit ( commits( $start, $head_sha ) ) {
     my ( $sha, $subject ) = @$commit;
     my $prnum;
     if ( $subject =~ /\(#(\d+)\)\s*$/ ) {
@@ -61,6 +91,11 @@ foreach my $commit ( commits( $base_sha, $head_sha ) ) {
     }
     elsif ( $subject =~ /^Merge pull request #(\d+) from / ) {
         $prnum = $1;
+    }
+
+    if ( $live_sha{$sha} || ( $prnum && $live_pr{$prnum} ) ) {
+        push @already_live, substr( $sha, 0, 9 ) . " $subject";
+        next;
     }
 
     unless ($prnum) {
@@ -99,6 +134,15 @@ print_notes();
 
 sub usage {
     die "usage: $0 [--repo owner/name] BASE [HEAD]\n";
+}
+
+sub git_lines {
+    open( my $fh, '-|', 'git', @_ ) or die "git $_[0]: $!\n";
+    binmode $fh, ':encoding(UTF-8)';
+    my @lines = <$fh>;
+    close $fh or die "git $_[0] failed\n";
+    chomp @lines;
+    return @lines;
 }
 
 sub git_sha {
@@ -231,6 +275,18 @@ sub print_draft {
 }
 
 sub print_notes {
+    if ( $start ne $base_sha ) {
+        print STDERR "$base is not on ${head}'s history; the tour starts where it branched off, "
+            . substr( $start, 0, 9 ) . ".\n";
+    }
+    if (@already_live) {
+        print STDERR "Already live on $base through picked commits (not in the draft):\n";
+        print STDERR "  $_\n" foreach @already_live;
+    }
+    if (@live_only) {
+        print STDERR "Live on $base but not found on $head (not in the draft):\n";
+        print STDERR "  $_\n" foreach @live_only;
+    }
     if (@no_description) {
         print STDERR "Pull requests with no CODE TOUR paragraph (description is FILL IN):\n";
         print STDERR "  $_\n" foreach @no_description;
