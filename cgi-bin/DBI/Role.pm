@@ -284,6 +284,12 @@ sub get_dbh_conn {
     }
     $dsn .= ";mysql_connect_timeout=$timeout" if $timeout;
 
+    # Every table is latin1 and holds raw UTF-8 and gzip bytes, so the
+    # connection must be latin1 too or the server would convert them. Set it
+    # explicitly so it doesn't depend on what the client library or server
+    # happens to default to. DBD::mysql re-runs this on reconnect.
+    $dsn .= ";mysql_init_command=SET NAMES latin1";
+
     my $loop  = 1;
     my $tries = $DBI::Role::HAVE_HIRES ? 8 : 2;
     while ($loop) {
