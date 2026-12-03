@@ -180,6 +180,8 @@ with_fake_memcache {
             or die 'no opt_imagelinks prop';
         my $imageundef_prop = LJ::get_prop( 'user', 'opt_imageundef' )
             or die 'no opt_imageundef prop';
+        my $stats_prop = LJ::get_prop( 'user', 'exclude_from_own_stats' )
+            or die 'no exclude_from_own_stats prop';
 
         my $suspended = temp_user();
         $suspended->update_self( { status => 'A', statusvis => 'S' } );
@@ -243,7 +245,9 @@ with_fake_memcache {
         is( $r_susp->status,            403,         'suspended journal sets 403 status' );
         is( $susp_opts{handler_return}, $r_susp->OK, 'suspended journal handled cleanly' );
 
-        # 3) Reading-page If-Modified-Since 304 does not fetch opt_imageundef from viewer's cluster.
+        # 3) Reading-page If-Modified-Since 304 skips the new batch (including
+        # opt_imageundef and exclude_from_own_stats) when viewer's cluster is unavailable.
+        LJ::MemCache::delete( [ $viewer->id, "uprop:" . $viewer->id . ":" . $stats_prop->{id} ] );
         LJ::start_request();
         DW::Request->reset;
         my $r_read = DW::Request::Standard->new(

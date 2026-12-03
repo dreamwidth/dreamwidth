@@ -875,7 +875,14 @@ sub make_journal {
         my $mj;
 
         eval {
-            if ( $view ne 'res' ) {
+            # Skip the new batch on conditional read/network requests so an
+            # If-Modified-Since 304 in FriendsPage never triggers extra cache
+            # misses or cluster reads (e.g. exclude_from_own_stats).
+            my $is_conditional_read =
+                   ( $view eq 'read' || $view eq 'network' )
+                && $opts->{header}
+                && $opts->{header}->{'If-Modified-Since'};
+            if ( $view ne 'res' && !$is_conditional_read ) {
 
                 # Rendering an S2 journal page reads these journal and viewer props
                 # one at a time, so batch them here after all early returns (vhost
@@ -884,9 +891,6 @@ sub make_journal {
                 # (opt_imageundef, opt_cut_disable_reading, opt_imagelinks, opt_stylemine,
                 # opt_nctalklinks) stay in FriendsPage's existing batch; opt_nctalklinks
                 # also stays in RecentPage so Page() active-entry URLs are unchanged.
-                # In the default measured configuration (no ?style=mine on another
-                # journal, no custom shortcut bindings), journal props take 2 round
-                # trips and viewer props take 2 (entry/own journal) or 3 (lastn/read).
                 my @page_u_props = qw( customtext_title customtext_url customtext_content
                     use_journalstyle_entry_page use_journalstyle_icons_page
                     control_strip_display control_strip_color
