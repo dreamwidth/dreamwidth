@@ -207,6 +207,7 @@ export class HtmlBlockView {
 
         this.contentDOM = document.createElement("pre");
         this.contentDOM.className = "dw-editor-html-source";
+        this.contentDOM.setAttribute("data-placeholder", strings.htmlBlockPlaceholder);
         this.dom.appendChild(this.contentDOM);
 
         this.render(node);
@@ -215,6 +216,9 @@ export class HtmlBlockView {
     render(node) {
         const source = node.textContent;
         if (source === this.source) return;
+        // An empty one says what goes in it (a ProseMirror text block never
+        // matches :empty, so this is a class).
+        this.dom.classList.toggle("dw-editor-html-empty", source == "");
         this.source = source;
         const poll = pollSummary(source);
         this.dom.classList.toggle("dw-editor-html-poll", !!poll);

@@ -16099,6 +16099,7 @@ var DWEditor = (() => {
       this.dom.appendChild(this.preview);
       this.contentDOM = document.createElement("pre");
       this.contentDOM.className = "dw-editor-html-source";
+      this.contentDOM.setAttribute("data-placeholder", strings.htmlBlockPlaceholder);
       this.dom.appendChild(this.contentDOM);
       this.render(node);
     }
@@ -16106,6 +16107,7 @@ var DWEditor = (() => {
       const source = node.textContent;
       if (source === this.source)
         return;
+      this.dom.classList.toggle("dw-editor-html-empty", source == "");
       this.source = source;
       const poll = pollSummary(source);
       this.dom.classList.toggle("dw-editor-html-poll", !!poll);
@@ -18255,6 +18257,8 @@ var DWEditor = (() => {
       btn.title = spec.title;
       btn.setAttribute("aria-label", spec.title);
       btn.innerHTML = spec.html;
+      if (spec.opensDialog)
+        btn.setAttribute("data-dw-dialog", "");
       btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", (e) => {
         e.preventDefault();
@@ -18397,6 +18401,8 @@ var DWEditor = (() => {
         el.type = "button";
         el.className = "dw-editor-dropdown-item";
         el.setAttribute("role", item.checked ? "menuitemradio" : "menuitem");
+        if (item.opensDialog)
+          el.setAttribute("data-dw-dialog", "");
         el.innerHTML = (item.icon || "") + "<span></span>";
         el.lastChild.textContent = item.label;
         el.addEventListener("mousedown", (e) => e.preventDefault());
@@ -18419,6 +18425,7 @@ var DWEditor = (() => {
         if (currentView)
           toolbarUpdate(currentView);
         popup.hidden = false;
+        keepInside(popup);
         btn.setAttribute("aria-expanded", "true");
         document.addEventListener("mousedown", onOutside, true);
         const first = items.find((entry) => entry && !entry.el.disabled);
@@ -18475,6 +18482,21 @@ var DWEditor = (() => {
     function toolbarUpdate(view) {
       updaters.forEach((fn) => fn(view));
     }
+    function keepInside(popup) {
+      popup.style.left = "";
+      popup.style.right = "";
+      const box = dom.getBoundingClientRect();
+      const rect = popup.getBoundingClientRect();
+      let shift2 = 0;
+      if (rect.right > box.right)
+        shift2 = box.right - rect.right;
+      if (rect.left + shift2 < box.left)
+        shift2 = box.left - rect.left;
+      if (shift2) {
+        popup.style.left = popup.offsetLeft + shift2 + "px";
+        popup.style.right = "auto";
+      }
+    }
     let group = addGroup();
     addButton(group, { name: "undo", title: strings.undo, html: "&#8617;", command: undo });
     addButton(group, { name: "redo", title: strings.redo, html: "&#8618;", command: redo });
@@ -18517,7 +18539,12 @@ var DWEditor = (() => {
       { name: "em", title: strings.italic, html: "<em>I</em>", mark: schema2.marks.em },
       { name: "underline", title: strings.underline, html: "<u>U</u>", mark: schema2.marks.underline },
       { name: "strike", title: strings.strike, html: "<s>S</s>", mark: schema2.marks.strike },
-      { name: "code", title: strings.codeMark, html: "&lt;/&gt;", mark: schema2.marks.code }
+      {
+        name: "code",
+        title: strings.codeMark,
+        html: '<span class="dw-editor-mono">Aa</span>',
+        mark: schema2.marks.code
+      }
     ].forEach((spec) => {
       addButton(group, {
         name: spec.name,
@@ -18553,20 +18580,22 @@ var DWEditor = (() => {
       title: strings.link,
       html: ICONS.link,
       command: editLink,
-      active: (state) => markActive(state, schema2.marks.link)
+      active: (state) => markActive(state, schema2.marks.link),
+      opensDialog: true
     });
     addButton(group, {
       name: "image",
       title: strings.image,
       html: ICONS.image,
-      command: makeInsertImage(schema2, strings, options.onImage)
+      command: makeInsertImage(schema2, strings, options.onImage),
+      opensDialog: true
     });
     addDropdown(group, {
       name: "table",
       title: strings.tableMenu,
       icon: () => ICONS.table,
       items: [
-        { label: strings.table, command: makeInsertTable(schema2, strings) },
+        { label: strings.table, command: makeInsertTable(schema2, strings), opensDialog: true },
         "separator",
         { label: strings.tableRowBefore, command: addRowBefore },
         { label: strings.tableRowAfter, command: addRowAfter },
@@ -18589,14 +18618,16 @@ var DWEditor = (() => {
       name: "user",
       title: strings.user,
       html: "@",
-      command: makeInsertUser(schema2, strings)
+      command: makeInsertUser(schema2, strings),
+      opensDialog: true
     });
     if (options.canEmbed)
       addButton(group, {
         name: "embed",
         title: strings.embed,
         html: ICONS.embed,
-        command: makeInsertEmbed(strings)
+        command: makeInsertEmbed(strings),
+        opensDialog: true
       });
     if (options.pollUrl)
       addButton(group, {
@@ -18669,6 +18700,7 @@ var DWEditor = (() => {
         checked: (state) => blockAlignment(state) == a.value
       }))
     });
+    const wide = window.matchMedia ? window.matchMedia("(min-width: 640px)") : null;
     const more = document.createElement("span");
     more.className = "dw-editor-more";
     const moreBtn = document.createElement("button");
@@ -18679,18 +18711,21 @@ var DWEditor = (() => {
     moreBtn.setAttribute("aria-haspopup", "true");
     moreBtn.setAttribute("aria-expanded", "false");
     moreBtn.innerHTML = "&#8943;";
+    more.appendChild(moreBtn);
+    dom.appendChild(more);
     const morePanel = document.createElement("div");
     morePanel.className = "dw-editor-more-panel";
     morePanel.hidden = true;
-    more.appendChild(moreBtn);
-    more.appendChild(morePanel);
-    dom.appendChild(more);
+    dom.appendChild(morePanel);
     const groups = Array.from(dom.children).filter(
       (el) => el.classList.contains("dw-editor-toolbar-group")
     );
     function onOutsideMore(e) {
-      if (!more.contains(e.target))
-        closeMore();
+      if (more.contains(e.target) || morePanel.contains(e.target))
+        return;
+      if (e.target.closest && e.target.closest("dialog, [role=dialog], .dw-editor-dialog-backdrop, .reveal-modal-bg"))
+        return;
+      closeMore();
     }
     function closeMore() {
       morePanel.hidden = true;
@@ -18709,6 +18744,8 @@ var DWEditor = (() => {
     morePanel.addEventListener("click", (e) => {
       const button = e.target.closest("button");
       if (!button || button.classList.contains("dw-editor-dropdown-button"))
+        return;
+      if (button.hasAttribute("data-dw-dialog"))
         return;
       closeMore();
     });
@@ -18730,7 +18767,9 @@ var DWEditor = (() => {
     function layout() {
       groups.forEach((g) => dom.insertBefore(g, more));
       more.hidden = true;
-      if (!overflows())
+      const wrap2 = !!(wide && wide.matches);
+      dom.classList.toggle("dw-editor-toolbar-wrap", wrap2);
+      if (wrap2 || !overflows())
         return closeMore();
       more.hidden = false;
       for (let i = groups.length - 1; i > 1 && overflows(); i--)
@@ -18789,12 +18828,12 @@ var DWEditor = (() => {
     blockParagraph: "Paragraph",
     blockHeading: "Heading",
     blockCode: "Code block",
-    blockHtml: "HTML block",
+    blockHtml: "HTML snippet",
     bold: "Bold",
     italic: "Italic",
     underline: "Underline",
     strike: "Strikethrough",
-    codeMark: "Code",
+    codeMark: "Monospace",
     link: "Link",
     image: "Image",
     user: "User or community",
@@ -18837,7 +18876,8 @@ var DWEditor = (() => {
     tableDelete: "Delete table",
     cutCaption: "Cut text",
     cutDefault: "Read more",
-    htmlBlockLabel: "HTML (kept as-is)",
+    htmlBlockLabel: "HTML snippet \xB7 added to your entry as-is",
+    htmlBlockPlaceholder: "Paste HTML here, such as an embed code. To show code as text, use Code block instead.",
     pollLabel: "Poll",
     pollPosted: "Poll #[[id]]",
     pollView: "View poll",
@@ -18898,6 +18938,7 @@ var DWEditor = (() => {
       pollUrl: opts.pollUrl,
       canEmbed: !!opts.canEmbed
     });
+    const boxHeight = textarea.offsetHeight;
     const wrapper = document.createElement("div");
     wrapper.className = "dw-editor";
     wrapper.appendChild(toolbar.dom);
@@ -18976,6 +19017,8 @@ var DWEditor = (() => {
       }
     });
     toolbar.update(instance.view);
+    if (boxHeight > 0)
+      instance.view.dom.style.height = boxHeight + "px";
     const seed = appendTrailingParagraph(instance.view.state);
     if (seed) {
       seed.setMeta("addToHistory", false);
