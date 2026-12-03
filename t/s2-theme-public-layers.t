@@ -154,4 +154,37 @@ subtest "public uniq alias numbered like the user's layout" => sub {
         'Own Layout', "get_layout_name finds the user's layout name" );
 };
 
+subtest 'S2LID_REMAP populated still repairs user layers' => sub {
+    my $retired_layout = add_layer(
+        $sysid, $core, 'layout',
+        type        => 'layout',
+        name        => 'Retired Layout',
+        redist_uniq => "$uniq-retired/layout"
+    );
+    my $stale_user_layer =
+        add_layer( $u->userid, $retired_layout, 'user', type => 'user', name => 'Stale User' );
+
+    local %LJ::S2LID_REMAP = ( $retired_layout => $layout );
+
+    my ( $obj, $lookups ) = load_theme($theme);
+    ok( $obj, 'the public theme loads when S2LID_REMAP is populated' );
+    cmp_ok( $lookups, '>', 0, "the user's layers are loaded when S2LID_REMAP is populated" );
+    my $repaired = LJ::S2::load_layer( $dbh, $stale_user_layer );
+    is( $repaired->{b2lid}, $layout, 'S2Theme->new repairs remapped user layer parent' );
+
+    my $stale_user_layer2 =
+        add_layer( $u->userid, $retired_layout, 'user', type => 'user', name => 'Stale User 2' );
+    LJ::start_request();
+    $user_lookups = 0;
+    is(
+        LJ::Customize->get_layout_name( $layout, user => LJ::load_userid( $u->userid ) ),
+        'Public Layout',
+        'get_layout_name finds the public layout name when S2LID_REMAP is populated'
+    );
+    cmp_ok( $user_lookups, '>', 0,
+        "get_layout_name loads the user's layers when S2LID_REMAP is populated" );
+    my $repaired2 = LJ::S2::load_layer( $dbh, $stale_user_layer2 );
+    is( $repaired2->{b2lid}, $layout, 'get_layout_name repairs remapped user layer parent' );
+};
+
 done_testing;
