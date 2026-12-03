@@ -913,8 +913,23 @@ sub load_comments {
 
     # the loop below checks each commenter for suspension and journal management,
     # so load every commenter on the entry at once instead of one at a time
-    my %posterids = map { $_->{posterid} => 1 } values %$posts;
-    my $posters   = $viewall ? {} : LJ::load_userids( keys %posterids );
+    my $posters = {};
+    unless ($viewall) {
+        my %posterids = map { $_->{posterid} => 1 } grep { $_->{posterid} } values %$posts;
+        $posters = LJ::load_userids( keys %posterids ) if %posterids;
+
+        # LJ::load_userid falls back to the global primary if a reader misses
+        # when memcached is disabled; retry unresolved nonzero poster ids on
+        # the primary so suspension checks are not skipped.
+        unless ( @LJ::MEMCACHE_SERVERS || $LJ::_PRAGMA_FORCE_MASTER ) {
+            my @missing = grep { !$posters->{$_} } keys %posterids;
+            if (@missing) {
+                local $LJ::_PRAGMA_FORCE_MASTER = 1;
+                my $retried = LJ::load_userids(@missing);
+                $posters->{$_} = $retried->{$_} foreach keys %$retried;
+            }
+        }
+    }
 
     my %filtermap = (
         screened => sub { return $_[0] eq 'S' },

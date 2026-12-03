@@ -216,4 +216,44 @@ foreach my $case ( sort keys %expect ) {
     is( summarise(@$args), $want, "comment data for $case is unchanged" );
 }
 
+subtest 'unresolved poster falls back to global primary when memcached is disabled' => sub {
+    local @LJ::MEMCACHE_SERVERS = ();
+    my $susp_id = $poster{susp}->userid;
+    LJ::MemCache::delete( [ $susp_id, "userid:$susp_id" ] );
+
+    # Simulate a lagging global replica that lacks the suspended commenter's row
+    # while the global primary still has it.
+    no warnings 'redefine';
+    my $orig_reader = \&LJ::get_db_reader;
+    my $orig_raw    = \&LJ::_load_user_raw;
+    my $fake_reader = bless {}, 'Local::FakeLaggingReader';
+    local *LJ::get_db_reader  = sub { return $fake_reader };
+    local *LJ::_load_user_raw = sub {
+        my ( $db, $key, $vals, $cb ) = @_;
+        if ( $db && $db == $fake_reader ) {
+            my $real_dbr = $orig_reader->();
+            my $filtered =
+                ref $vals eq 'ARRAY'
+                ? [ grep { $_ != $susp_id } @$vals ]
+                : ( $vals == $susp_id ? return undef : $vals );
+            return unless !ref $filtered || @$filtered;
+            return $orig_raw->( $real_dbr, $key, $filtered, $cb );
+        }
+        return $orig_raw->(@_);
+    };
+
+    LJ::start_request();
+    my @top = LJ::Talk::load_comments( $journal, $stranger, 'L', $jitemid, {} );
+    my ($c7) = grep { $label{ $_->{talkid} } eq 'c7' } @top;
+    ok( $c7,            'suspended commenter thread entry present' );
+    ok( $c7->{_hidden}, 'suspended commenter comment is hidden after primary retry' );
+
+    LJ::start_request();
+    LJ::MemCache::delete( [ $susp_id, "userid:$susp_id" ] );
+    my @vis =
+        LJ::Talk::load_comments( $journal, $stranger, 'L', $jitemid, { filter => 'visible' } );
+    my ($c7_vis) = grep { $label{ $_->{talkid} } eq 'c7' } @vis;
+    ok( !$c7_vis, 'filter=visible excludes suspended commenter after primary retry' );
+};
+
 done_testing();
