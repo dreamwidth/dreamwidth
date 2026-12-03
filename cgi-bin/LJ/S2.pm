@@ -595,6 +595,7 @@ sub load_layers {
             while ( my ( $id, $comp, $comptime, $md5 ) = $sth->fetchrow_array ) {
                 S2::load_layer( $id, $comp, $comptime, 1 );    # quietly, as load_layers_from_db
                 $SYSTEM_LAYER_MD5{$id} = $md5;
+                $maxtime = $comptime if $comptime && $comptime > $maxtime;
             }
             next;
         }

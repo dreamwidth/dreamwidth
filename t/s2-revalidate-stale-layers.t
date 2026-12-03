@@ -158,11 +158,20 @@ subtest 'a recompiled system layer is reloaded' => sub {
     compile_layer( $theme, 'layerinfo "type" = "theme"; layerinfo "name" = "After";' );
     age(@lids);
     reset_counts();
-    LJ::S2::load_layers(@lids);
+    my $maxtime = LJ::S2::load_layers(@lids);
     is( $evals{$theme}, 1, 'recompiled theme evaluated again' );
     is( S2::get_layer_info( $theme, 'name' ), 'After', 'new theme code is used' );
     is( S2::layer_loaded($theme), comptime_of($theme), 'new comptime recorded' );
+    is( $maxtime, comptime_of($theme), 'max comptime includes reloaded system theme' );
     is( $evals{$_} // 0, 0, "unchanged layer $_ not evaluated again" ) for $core, $layout;
+
+    # system-only reload (e.g. stylesheet): unchanged core must not hide reloaded theme's comptime
+    my $bumped = comptime_of($theme) + 5;
+    $dbh->do( "UPDATE s2compiled SET comptime = ? WHERE s2lid = ?", undef, $bumped, $theme );
+    age( $core, $layout, $theme );
+    reset_counts();
+    is( LJ::S2::load_layers( $core, $layout, $theme ),
+        $bumped, 'system-only reload returns the reloaded theme comptime' );
 
     $dbh->do( "UPDATE s2compiled SET comptime = comptime + 1 WHERE s2lid = ?", undef, $layout );
     age(@lids);
