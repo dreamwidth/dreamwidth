@@ -48,15 +48,12 @@ subtest 'HTML groups each command and styles its responses by status' => sub {
         $groups[0] // '',
         qr{
             <ul\b[^>]*>\s*
-            <li\ class='alert-box\ secondary'><strong>Info:</strong>
-                <div\ class='console-response-text'>[^<]+</div></li>\s*
-            <li\ class='alert-box\ success'><strong>Success:</strong>
-                <div\ class='console-response-text'>\Q$escaped_arg\E</div></li>\s*
-            <li\ class='alert-box\ alert'><strong>Error:</strong>
-                <div\ class='console-response-text'>!failed</div></li>\s*
+            <li\ class='console-response\ console-info'>Welcome[^<]+</li>\s*
+            <li\ class='console-response\ console-success'>\Q$escaped_arg\E</li>\s*
+            <li\ class='console-response\ console-error'>!failed</li>\s*
             </ul>
         }x,
-        'the list preserves response order, distinguishes statuses, and escapes output'
+        'each response is one line of output text, in order, with its status as a class'
     );
     unlike( $html, qr{<example\b|<table\b|\bstyle=}, 'no injected tags or legacy presentation' );
 };
@@ -73,7 +70,7 @@ subtest 'unknown commands use the same HTML and escape their name once' => sub {
     );
     like(
         $html,
-        qr{<li class='alert-box alert'>[^\n]*There is no such command &#39;&lt;unknown&amp;&#39;\.},
+        qr{console-error'>There is no such command &#39;&lt;unknown&amp;&#39;\.},
         'the error also shows the literal command name, not entity codes'
     );
 };

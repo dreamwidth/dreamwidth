@@ -16,13 +16,24 @@
     }
 }
 
-.console-responses .alert-box {
-    font-size: 1rem;
-    font-weight: normal;
-    margin-bottom: .5rem;
+// Admins scan and copy long result lists, so keep each response on one
+// compact line with its status shown only by color.
+.console-responses {
+    font-family: monospace;
+    font-size: .9em;
+    line-height: 1.5;
+    margin: 0;
 
-    .console-response-text {
-        font-family: monospace;
+    .console-response {
+        margin: 0;
         white-space: pre-wrap;
+    }
+
+    .console-error {
+        color: #ff0000;
+    }
+
+    .console-success {
+        color: #008800;
     }
 }
