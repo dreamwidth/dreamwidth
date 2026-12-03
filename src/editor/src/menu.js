@@ -251,6 +251,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         btn.title = spec.title;
         btn.setAttribute("aria-label", spec.title);
         btn.innerHTML = spec.html;
+        if (spec.opensDialog) btn.setAttribute("data-dw-dialog", "");
         btn.addEventListener("mousedown", (e) => e.preventDefault()); // keep editor focus
         btn.addEventListener("click", (e) => {
             e.preventDefault();
@@ -411,6 +412,7 @@ export function buildToolbar(schema, strings, pageOptions) {
             el.type = "button";
             el.className = "dw-editor-dropdown-item";
             el.setAttribute("role", item.checked ? "menuitemradio" : "menuitem");
+            if (item.opensDialog) el.setAttribute("data-dw-dialog", "");
             el.innerHTML = (item.icon || "") + "<span></span>";
             el.lastChild.textContent = item.label;
             el.addEventListener("mousedown", (e) => e.preventDefault());
@@ -433,6 +435,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         function open() {
             if (currentView) toolbarUpdate(currentView);
             popup.hidden = false;
+            keepInside(popup);
             btn.setAttribute("aria-expanded", "true");
             document.addEventListener("mousedown", onOutside, true);
             const first = items.find((entry) => entry && !entry.el.disabled);
@@ -488,6 +491,22 @@ export function buildToolbar(schema, strings, pageOptions) {
         updaters.forEach((fn) => fn(view));
     }
 
+    // Shift a menu that would hang past either side of the toolbar back
+    // inside it, so it can't run off a narrow screen.
+    function keepInside(popup) {
+        popup.style.left = "";
+        popup.style.right = "";
+        const box = dom.getBoundingClientRect();
+        const rect = popup.getBoundingClientRect();
+        let shift = 0;
+        if (rect.right > box.right) shift = box.right - rect.right;
+        if (rect.left + shift < box.left) shift = box.left - rect.left;
+        if (shift) {
+            popup.style.left = popup.offsetLeft + shift + "px";
+            popup.style.right = "auto";
+        }
+    }
+
     // History
     let group = addGroup();
     addButton(group, { name: "undo", title: strings.undo, html: "&#8617;", command: undo });
@@ -532,7 +551,12 @@ export function buildToolbar(schema, strings, pageOptions) {
         { name: "em", title: strings.italic, html: "<em>I</em>", mark: schema.marks.em },
         { name: "underline", title: strings.underline, html: "<u>U</u>", mark: schema.marks.underline },
         { name: "strike", title: strings.strike, html: "<s>S</s>", mark: schema.marks.strike },
-        { name: "code", title: strings.codeMark, html: "&lt;/&gt;", mark: schema.marks.code },
+        {
+            name: "code",
+            title: strings.codeMark,
+            html: '<span class="dw-editor-mono">Aa</span>',
+            mark: schema.marks.code,
+        },
     ].forEach((spec) => {
         addButton(group, {
             name: spec.name,
@@ -573,12 +597,14 @@ export function buildToolbar(schema, strings, pageOptions) {
         html: ICONS.link,
         command: editLink,
         active: (state) => markActive(state, schema.marks.link),
+        opensDialog: true,
     });
     addButton(group, {
         name: "image",
         title: strings.image,
         html: ICONS.image,
         command: makeInsertImage(schema, strings, options.onImage),
+        opensDialog: true,
     });
     // Tables: insert one, and edit the one the cursor is in
     addDropdown(group, {
@@ -586,7 +612,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         title: strings.tableMenu,
         icon: () => ICONS.table,
         items: [
-            { label: strings.table, command: makeInsertTable(schema, strings) },
+            { label: strings.table, command: makeInsertTable(schema, strings), opensDialog: true },
             "separator",
             { label: strings.tableRowBefore, command: addRowBefore },
             { label: strings.tableRowAfter, command: addRowAfter },
@@ -610,6 +636,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         title: strings.user,
         html: "@",
         command: makeInsertUser(schema, strings),
+        opensDialog: true,
     });
 
     if (options.canEmbed)
@@ -618,6 +645,7 @@ export function buildToolbar(schema, strings, pageOptions) {
             title: strings.embed,
             html: ICONS.embed,
             command: makeInsertEmbed(strings),
+            opensDialog: true,
         });
     if (options.pollUrl)
         addButton(group, {
@@ -695,8 +723,10 @@ export function buildToolbar(schema, strings, pageOptions) {
         })),
     });
 
-    // Keep the toolbar to one row: groups that don't fit move, from the end,
-    // into a "More" panel, and come back out when there's room again.
+    // On a wide screen the toolbar wraps onto more rows as it needs. On a
+    // narrow one it keeps to one row: groups that don't fit move, from the
+    // end, into a "More" panel, and come back out when there's room again.
+    const wide = window.matchMedia ? window.matchMedia("(min-width: 640px)") : null;
     const more = document.createElement("span");
     more.className = "dw-editor-more";
     const moreBtn = document.createElement("button");
@@ -707,19 +737,29 @@ export function buildToolbar(schema, strings, pageOptions) {
     moreBtn.setAttribute("aria-haspopup", "true");
     moreBtn.setAttribute("aria-expanded", "false");
     moreBtn.innerHTML = "&#8943;";
+    more.appendChild(moreBtn);
+    dom.appendChild(more);
+    // The panel hangs from the toolbar itself, not the button, so it's
+    // never wider than the editor.
     const morePanel = document.createElement("div");
     morePanel.className = "dw-editor-more-panel";
     morePanel.hidden = true;
-    more.appendChild(moreBtn);
-    more.appendChild(morePanel);
-    dom.appendChild(more);
+    dom.appendChild(morePanel);
 
     const groups = Array.from(dom.children).filter((el) =>
         el.classList.contains("dw-editor-toolbar-group")
     );
 
+    // A click in a dialog (the editor's own, or the page's image modal)
+    // doesn't close the panel: a dialog opened from it comes back to it.
     function onOutsideMore(e) {
-        if (!more.contains(e.target)) closeMore();
+        if (more.contains(e.target) || morePanel.contains(e.target)) return;
+        if (
+            e.target.closest &&
+            e.target.closest("dialog, [role=dialog], .dw-editor-dialog-backdrop, .reveal-modal-bg")
+        )
+            return;
+        closeMore();
     }
     function closeMore() {
         morePanel.hidden = true;
@@ -736,10 +776,12 @@ export function buildToolbar(schema, strings, pageOptions) {
     });
     // A button used from the panel closes it, so it doesn't sit over the
     // text; one that opens a menu (alignment, tables) leaves it open for
-    // that menu, whose items close it in turn.
+    // that menu, whose items close it in turn. One that opens a dialog
+    // leaves it open too, for when the dialog is done.
     morePanel.addEventListener("click", (e) => {
         const button = e.target.closest("button");
         if (!button || button.classList.contains("dw-editor-dropdown-button")) return;
+        if (button.hasAttribute("data-dw-dialog")) return;
         closeMore();
     });
     morePanel.addEventListener("keydown", (e) => {
@@ -761,7 +803,9 @@ export function buildToolbar(schema, strings, pageOptions) {
     function layout() {
         groups.forEach((g) => dom.insertBefore(g, more));
         more.hidden = true;
-        if (!overflows()) return closeMore();
+        const wrap = !!(wide && wide.matches);
+        dom.classList.toggle("dw-editor-toolbar-wrap", wrap);
+        if (wrap || !overflows()) return closeMore();
         more.hidden = false;
         for (let i = groups.length - 1; i > 1 && overflows(); i--)
             morePanel.insertBefore(groups[i], morePanel.firstChild);

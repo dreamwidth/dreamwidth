@@ -166,6 +166,7 @@ postFormInitData.dwEditor = {
     "cutCaption":       [%- ".rte.cut.caption" | ml | js -%],
     "cutDefault":       [%- ".rte.cut.default" | ml | js -%],
     "htmlBlockLabel":   [%- ".rte.htmlblock" | ml | js -%],
+    "htmlBlockPlaceholder": [%- ".rte.htmlblock.placeholder" | ml | js -%],
     "pollLabel":        [%- ".rte.poll.label" | ml | js -%],
     "pollPosted":       [%- ".rte.poll.posted" | ml( id = "[[id]]" ) | js -%],
     "pollView":         [%- ".rte.poll.view" | ml | js -%],

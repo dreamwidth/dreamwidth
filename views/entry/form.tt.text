@@ -61,7 +61,7 @@
 
 .rte.block.heading=Heading
 
-.rte.block.html=HTML block
+.rte.block.html=HTML snippet
 
 .rte.block.paragraph=Paragraph
 
@@ -71,7 +71,7 @@
 
 .rte.cancel=Cancel
 
-.rte.code=Code
+.rte.code=Monospace
 
 .rte.color.highlight=Highlight color
 
@@ -97,7 +97,9 @@
 
 .rte.hr=Horizontal line
 
-.rte.htmlblock=HTML (kept as-is)
+.rte.htmlblock=HTML snippet · added to your entry as-is
+
+.rte.htmlblock.placeholder=Paste HTML here, such as an embed code. To show code as text, use Code block instead.
 
 .rte.poll.edithtml=Edit HTML
 

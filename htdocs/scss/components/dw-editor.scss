@@ -112,8 +112,14 @@ img.ProseMirror-separator {
     margin-bottom: 0.5em;
 }
 
+/* A fixed height, like the plain text boxes, so the toolbar stays in view
+ * and a long entry scrolls inside the box; it can be dragged taller. The
+ * editor sets the height of the text box it replaces, when it has one. */
 .dw-editor .ProseMirror {
-    min-height: 250px;
+    height: 25em;
+    min-height: 8em;
+    overflow-y: auto;
+    resize: vertical;
     padding: 0.5em 0.75em;
     outline: none;
 
@@ -167,13 +173,19 @@ img.ProseMirror-separator {
 .dw-editor-toolbar {
     position: relative;
     display: flex;
-    flex-wrap: nowrap; // one row; what doesn't fit goes in the More panel
+    flex-wrap: nowrap; // one row; what doesn't fit goes in the More panel...
     align-items: center;
     gap: 2px;
     padding: 4px;
     border-bottom: 1px solid var(--dw-editor-line, GrayText);
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border-radius: 3px 3px 0 0;
+}
+
+// ...except on a wide screen, where it wraps onto more rows.
+.dw-editor-toolbar.dw-editor-toolbar-wrap {
+    flex-wrap: wrap;
+    row-gap: 4px;
 }
 
 .dw-editor-toolbar-group {
@@ -190,6 +202,13 @@ img.ProseMirror-separator {
 .dw-editor-icon {
     display: block;
     margin: 0 auto;
+}
+
+// A typewriter face, so the letters read as monospace at a glance.
+.dw-editor-mono {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 15px;
+    font-weight: bold;
 }
 
 .dw-editor-button {
@@ -253,9 +272,9 @@ img.ProseMirror-separator {
     outline-offset: -1px;
 }
 
-/* The More button and the panel holding the groups that didn't fit. */
+/* The More button and the panel holding the groups that didn't fit. The
+ * panel hangs from the whole toolbar, so it's never wider than the editor. */
 .dw-editor-more {
-    position: relative;
     margin-left: auto;
     flex: none;
 }
@@ -268,24 +287,18 @@ img.ProseMirror-separator {
 .dw-editor-more-panel {
     position: absolute;
     top: 100%;
+    left: 0;
     right: 0;
     z-index: 20;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 0;
-    width: max-content;
-    max-width: 320px;
     margin-top: 2px;
     padding: 4px;
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border: 1px solid var(--dw-editor-border, GrayText);
     border-radius: 4px;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
-}
-
-.dw-editor-more-panel .dw-editor-dropdown-menu {
-    left: auto;
-    right: 0;
 }
 
 .dw-editor-toolbar-group {
@@ -394,6 +407,7 @@ img.ProseMirror-separator {
     height: 28px;
     padding-top: 0;
     padding-bottom: 0;
+    padding-right: 1.6em; // clear of the arrow
     line-height: 1.2;
     margin: 0; // override new.css's `select { margin: 0 0 1rem }`, which
     // otherwise makes the toolbar's flex row tall and leaves a gap under the icons
@@ -560,12 +574,17 @@ img.ProseMirror-separator {
     line-height: 1.4;
     vertical-align: baseline;
     white-space: nowrap;
+    // Never wider than the editor: long link text scrolls inside its box.
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 /* (Qualified to outrank the site's text-field styles, as for the header's.) */
 .dw-editor-cut-chip .dw-editor-cut-text,
 #updateForm .dw-editor-cut-chip .dw-editor-cut-text {
     width: auto;
+    min-width: 0;
+    flex: 0 1 auto;
     height: auto;
     margin: 0;
     padding: 0 2px;
@@ -642,6 +661,16 @@ img.ProseMirror-separator {
     font-family: monospace;
     font-size: 0.9em;
     white-space: pre-wrap;
+}
+
+// Under the empty line the cursor sits on, and in the flow, so the box
+// grows to fit it however narrow the screen.
+.dw-editor-html-empty .dw-editor-html-source::after {
+    content: attr(data-placeholder);
+    display: block;
+    opacity: 0.6;
+    pointer-events: none;
+    user-select: none;
 }
 
 /* A poll: a read-only preview, and its source only while the cursor is in it. */

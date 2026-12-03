@@ -54,12 +54,12 @@ const DEFAULT_STRINGS = {
     blockParagraph: "Paragraph",
     blockHeading: "Heading",
     blockCode: "Code block",
-    blockHtml: "HTML block",
+    blockHtml: "HTML snippet",
     bold: "Bold",
     italic: "Italic",
     underline: "Underline",
     strike: "Strikethrough",
-    codeMark: "Code",
+    codeMark: "Monospace",
     link: "Link",
     image: "Image",
     user: "User or community",
@@ -103,7 +103,9 @@ const DEFAULT_STRINGS = {
     tableDelete: "Delete table",
     cutCaption: "Cut text",
     cutDefault: "Read more",
-    htmlBlockLabel: "HTML (kept as-is)",
+    htmlBlockLabel: "HTML snippet \u00b7 added to your entry as-is",
+    htmlBlockPlaceholder:
+        "Paste HTML here, such as an embed code. To show code as text, use Code block instead.",
     pollLabel: "Poll",
     pollPosted: "Poll #[[id]]",
     pollView: "View poll",
@@ -181,6 +183,10 @@ export function mount(id, opts) {
         pollUrl: opts.pollUrl,
         canEmbed: !!opts.canEmbed,
     });
+
+    // The text area is as tall as the text box it replaces, if that's on
+    // the page to measure; otherwise the stylesheet's height.
+    const boxHeight = textarea.offsetHeight;
 
     const wrapper = document.createElement("div");
     wrapper.className = "dw-editor";
@@ -266,6 +272,7 @@ export function mount(id, opts) {
         },
     });
     toolbar.update(instance.view);
+    if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
 
     // If the imported entry already ends in a cut (or other non-paragraph
     // block), seed the trailing paragraph now -- the plugin above only runs on
