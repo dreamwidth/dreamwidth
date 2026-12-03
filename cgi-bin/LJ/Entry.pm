@@ -465,25 +465,35 @@ sub absorb_row {
     $self->{_loaded_row} = 1;
 }
 
+# maximum number of entries whose props preload_props fetches at once
+our $PRELOAD_PROPS_BATCH = 100;
+
 # class method: load props for many entries, possibly from several journals,
-# with one memcache round trip.  Entries with any memcache miss fall back to
-# LJ::load_log_props2 for their journal, which fills memcache exactly as the
-# single-entry path (_load_props) does.
+# with one memcache round trip per batch.  Entries with any memcache miss fall
+# back to LJ::load_log_props2 for their journal, which fills memcache exactly
+# as the single-entry path (_load_props) does.
 sub preload_props {
     my ( $class, $entlist ) = @_;
     my %seen;
     my @need = grep { !$_->{_loaded_props} && !$seen{$_}++ } @$entlist;
-    return unless @need;
+
+    while ( my @batch = splice( @need, 0, $PRELOAD_PROPS_BATCH ) ) {
+        $class->_preload_props_batch( \@batch );
+    }
+}
+
+sub _preload_props_batch {
+    my ( $class, $need ) = @_;
 
     my @memkeys;
-    foreach my $en (@need) {
+    foreach my $en (@$need) {
         my ( $jid, $id ) = ( $en->{u}{userid}, $en->{jitemid} + 0 );
         push @memkeys, [ $jid, "logprop:$jid:$id" ], [ $jid, "rp:$jid:$id" ];
     }
     my $mem = LJ::MemCache::get_multi(@memkeys) || {};
 
     my ( %miss, %miss_u );
-    foreach my $en (@need) {
+    foreach my $en (@$need) {
         my ( $jid, $id ) = ( $en->{u}{userid}, $en->{jitemid} + 0 );
         my $props   = $mem->{"logprop:$jid:$id"};
         my $have_rc = exists $mem->{"rp:$jid:$id"};
@@ -521,9 +531,8 @@ our $PRELOAD_TEXT_BATCH = 100;
 # _load_text processes it (including unknown8bit conversion) on first use,
 # just as it would after loading the text itself.
 #
-# Callers may pass entries they later hide (for example suspended ones).
-# Their text is fetched too, so if the cluster DB is down and their text is
-# not in memcache, get_logtext2 dies here although the page shows no text.
+# Callers should filter out hidden/suspended entries before calling
+# preload_text so uncached hidden entries do not trigger cluster reads.
 sub preload_text {
     my ( $class, $entlist ) = @_;
 

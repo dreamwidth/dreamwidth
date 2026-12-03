@@ -83,7 +83,9 @@ sub render {
     DW::Request::Standard->new( HTTP::Request->new( GET => 'http://localhost/' ) );
 
     no warnings 'redefine';
-    local *LJ::Entry::preload = $batch ? \&LJ::Entry::preload : sub { };
+    local *LJ::Entry::preload       = $batch ? \&LJ::Entry::preload       : sub { };
+    local *LJ::Entry::preload_props = $batch ? \&LJ::Entry::preload_props : sub { };
+    local *LJ::Entry::preload_text  = $batch ? \&LJ::Entry::preload_text  : sub { };
     use warnings 'redefine';
 
     %count    = ( memcache => 0, db => 0 );
@@ -273,7 +275,7 @@ SKIP: {
     my $du          = temp_user();
     my @day_entries = post_entries( $du, 5 );
 
-    # a suspended entry is hidden from the page, though the batch loads it
+    # a suspended entry is hidden from the page, and its text is not preloaded
     my $hidden = $du->t_post_fake_entry( subject => 'Hidden entry', body => 'Hidden body' );
     $hidden->set_prop( statusvis => 'S' );
     my ( $year, $month, $day ) = split /\D/, $day_entries[0]->eventtime_mysql;
@@ -350,6 +352,62 @@ SKIP: {
             is( $batched->[2]{subject_orig}, "Entr\xe9e 3 of 5", "$what: original subject kept" );
             is( $batched->[2]{props}{current_location},
                 "Caf\xc3\xa9", "$what: prop converted once" );
+        }
+    }
+
+    # preload_props respects $PRELOAD_PROPS_BATCH
+    {
+        clear_memcache();
+        LJ::start_request();
+        my @entries = map { LJ::Entry->new( $du, jitemid => $_ ) } @ids;
+        local $LJ::Entry::PRELOAD_PROPS_BATCH = 2;
+        my @prop_batches;
+        no warnings 'redefine';
+        my $orig = \&LJ::Entry::_preload_props_batch;
+        local *LJ::Entry::_preload_props_batch =
+            sub { push @prop_batches, scalar @{ $_[1] }; goto &$orig };
+        use warnings 'redefine';
+        LJ::Entry->preload_props( \@entries );
+        is_deeply( \@prop_batches, [ 2, 2, 2 ], 'preload_props fetches in bounded batches' );
+    }
+
+    # Hidden/suspended entries whose text is uncached must not trigger
+    # get_logtext2 (which dies if the cluster reader is unavailable).
+    {
+        my $reader2 = temp_user();
+        $reader2->add_edge( $du, watch => { nonotify => 1 } );
+        my $recent_du = sub {
+            return LJ::S2::RecentPage( $du, undef, { getargs => {}, ctx => {} } );
+        };
+        my $read_du = sub {
+            return LJ::S2::FriendsPage( $reader2, $reader2,
+                { getargs => {}, ctx => {}, view => 'read', header => {} } );
+        };
+
+        # warm memcache for all three pages (including visible entries' text and all props)
+        render( 1, $daypage );
+        render( 1, $recent_du );
+        render( 1, $read_du );
+
+        # evict only the suspended entry's text from memcache
+        my $hidden_key = "logtext:" . $du->clusterid . ":" . $du->id . ":" . $hidden->jitemid;
+        LJ::MemCache::delete( [ $du->id, $hidden_key ] );
+
+        no warnings 'redefine';
+        local *LJ::get_logtext2 = sub { die "cluster reader unavailable\n" };
+        use warnings 'redefine';
+
+        for my $case (
+            [ 'day page',     $daypage ],
+            [ 'recent page',  $recent_du ],
+            [ 'reading page', $read_du ],
+            )
+        {
+            my ( $label, $page ) = @$case;
+            my $entries = eval { ( render( 1, $page ) )[0] };
+            is( $@, '',
+                "$label renders cached visible entries when hidden entry text is uncached" );
+            is( scalar @{ $entries || [] }, 5, "$label still shows all 5 visible entries" );
         }
     }
 };
