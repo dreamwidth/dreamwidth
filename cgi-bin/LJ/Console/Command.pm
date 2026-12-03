@@ -103,9 +103,10 @@ sub as_html {
     my $self = shift;
 
     my $command = LJ::ehtml( $self->{command} // $self->cmd );
-    my $out     = "<h2 class='console-command'><code><strong>$command</strong>";
-    $out .= " " . LJ::ehtml($_) foreach $self->args;
-    $out .= "</code></h2>";
+    my $out     = "<table class='console_command' summary='' border='1' cellpadding='5'><tr>";
+    $out .= "<td><strong>$command</strong></td>";
+    $out .= "<td>" . LJ::ehtml($_) . "</td>" foreach $self->args;
+    $out .= "</tr></table>";
 
     return $out;
 }

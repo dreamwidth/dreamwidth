@@ -165,12 +165,9 @@ sub run_commands_html {
         $out .= "<section class='console-result'>";
         $out .= $c->as_html;
         $c->execute_safely;
-        my @responses = $c->responses;
-        if (@responses) {
-            $out .= "<ul class='no-bullet console-responses'>";
-            $out .= join( "\n", map { $_->as_html } @responses );
-            $out .= "</ul>";
-        }
+        $out .= "<pre><span class='console_text'>";
+        $out .= join( "\n", map { $_->as_html } $c->responses );
+        $out .= "</span></pre>";
         $out .= "</section>";
     }
 

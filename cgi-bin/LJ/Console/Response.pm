@@ -73,8 +73,9 @@ sub as_html {
     my $status = $self->status;
 
     return
-        "<li class='console-response console-$status'>"
-        . LJ::ehtml( $self->{html_text} // $self->text ) . "</li>";
+          "<span class='console-$status'>"
+        . LJ::ehtml( $self->{html_text} // $self->text )
+        . "</span>";
 }
 
 1;

@@ -41,21 +41,21 @@ subtest 'HTML groups each command and styles its responses by status' => sub {
     is( scalar @groups, 2, 'each command has its own result section' );
     like(
         $groups[0] // '',
-        qr{<h2\b[^>]*><code><strong>print</strong> \Q$escaped_arg\E !failed</code></h2>},
+qr{<table\b[^>]*><tr><td><strong>print</strong></td><td>\Q$escaped_arg\E</td><td>!failed</td></tr></table>},
         'the command heading escapes arguments'
     );
     like(
         $groups[0] // '',
         qr{
-            <ul\b[^>]*>\s*
-            <li\ class='console-response\ console-info'>Welcome[^<]+</li>\s*
-            <li\ class='console-response\ console-success'>\Q$escaped_arg\E</li>\s*
-            <li\ class='console-response\ console-error'>!failed</li>\s*
-            </ul>
+            <pre><span\ class='console_text'>
+            <span\ class='console-info'>Welcome[^<]+</span>\n
+            <span\ class='console-success'>\Q$escaped_arg\E</span>\n
+            <span\ class='console-error'>!failed</span>
+            </span></pre>
         }x,
         'each response is one line of output text, in order, with its status as a class'
     );
-    unlike( $html, qr{<example\b|<table\b|\bstyle=}, 'no injected tags or legacy presentation' );
+    unlike( $html, qr{<example\b|\bstyle=}, 'no injected tags or inline styles' );
 };
 
 LJ::set_remote(
@@ -65,7 +65,7 @@ subtest 'unknown commands use the same HTML and escape their name once' => sub {
     my $html = LJ::Console->run_commands_html('<unknown& sample');
     like(
         $html,
-        qr{<h2\b[^>]*><code><strong>&lt;unknown&amp;</strong> sample</code></h2>},
+        qr{<td><strong>&lt;unknown&amp;</strong></td><td>sample</td>},
         'the heading shows the submitted command name as text'
     );
     like(

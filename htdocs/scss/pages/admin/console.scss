@@ -1,33 +1,23 @@
-.console-result {
-    margin-bottom: 1.5rem;
-    overflow-wrap: anywhere;
+@import "foundation/base";
+@import "foundation/components/tables";
+
+.console_command {
+    margin-top: $table-margin-bottom;
+    margin-bottom: $table-margin-bottom / 3;
+    border: solid 1px #aaa;
+    font-size: .925rem;
 }
 
-.console-command {
-    font-size: 1.125rem;
-
-    code {
-        background: none;
-        border: 0;
-        color: inherit;
-        font-weight: normal;
-        padding: 0;
-        white-space: pre-wrap;
-    }
-}
-
-// Admins scan and copy long result lists, so keep each response on one
-// compact line with its status shown only by color.
-.console-responses {
-    font-family: monospace;
-    font-size: .9em;
+// Size the pre rather than the inline span inside it, so the line box
+// shrinks to match the smaller text.
+.console-result pre {
+    font-size: 0.9em;
     line-height: 1.5;
-    margin: 0;
+}
 
-    .console-response {
-        margin: 0;
-        white-space: pre-wrap;
-    }
+.console_text {
+    font-weight: bold;
+    overflow: visible;
 
     .console-error {
         color: #ff0000;
