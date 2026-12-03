@@ -188,6 +188,63 @@ with_fake_memcache {
         date_of( $comm_entries[0] ),
         [ [ 'logged-out viewer', undef, 1, 1 ], [ 'member', $member, 2, 2 ] ]
     );
+
+    # DayPage must read from the definitive cluster reader so absorbed rows
+    # cannot resurrect a deleted entry from a lagging replica.
+    {
+        my ( $def_reads, $replica_reads ) = ( 0, 0 );
+        my $orig_def = \&LJ::get_cluster_def_reader;
+        my $orig_rep = \&LJ::get_cluster_reader;
+        no warnings 'redefine';
+        local *LJ::get_cluster_def_reader = sub {
+            $def_reads++ if ( caller(0) )[1] =~ m{/LJ/S2/DayPage\.pm$};
+            goto &$orig_def;
+        };
+        local *LJ::get_cluster_reader = sub {
+            $replica_reads++ if ( caller(0) )[1] =~ m{/LJ/S2/DayPage\.pm$};
+            goto &$orig_rep;
+        };
+        use warnings 'redefine';
+
+        render( absorb => 1, u => $u, remote => $u, date => date_of( $entries[0] ) );
+        is( $def_reads,     1, 'DayPage uses definitive cluster reader' );
+        is( $replica_reads, 0, 'DayPage does not read absorbed rows from replica' );
+    }
+
+    # Absorbing raw log2 rows keeps can_tellafriend and group_names consistent
+    # with memcached rows for zero-group usemask and private-with-mask entries.
+    {
+        my $gnum = $u->create_trust_group( groupname => 'close' );
+        my $mask = 1 << $gnum;
+
+        # Simulate a private entry whose log2.allowmask still carries group bits
+        # (e.g. from journal minimum security overriding custom group selection).
+        my $priv_with_mask =
+            $u->t_post_fake_entry( subject => 'Private with stale mask', security => 'private' );
+        my $dbcm = LJ::get_cluster_master($u);
+        $dbcm->do( 'UPDATE log2 SET allowmask=? WHERE journalid=? AND jitemid=?',
+            undef, $mask, $u->userid, $priv_with_mask->jitemid );
+        my $custom_entry =
+            $u->t_post_fake_entry( subject => 'Custom group entry', security => 'usemask' );
+        $dbcm->do( 'UPDATE log2 SET allowmask=? WHERE journalid=? AND jitemid=?',
+            undef, $mask, $u->userid, $custom_entry->jitemid );
+
+        render( absorb => 1, u => $u, remote => $u, date => date_of( $entries[0] ) );
+
+        my $absorbed_nogroup = LJ::Entry->new( $u, jitemid => $entries[3]->jitemid );
+        ok( !$absorbed_nogroup->can_tellafriend($u),
+            'can_tellafriend is false for absorbed usemask entry with allowmask 0' );
+
+        my $absorbed_custom = LJ::Entry->new( $u, jitemid => $custom_entry->jitemid );
+        ok( $absorbed_custom->can_tellafriend($u),
+            'can_tellafriend stays true for absorbed usemask entry with a group' );
+        like( $absorbed_custom->group_names,
+            qr/close/, 'group_names still shows trust group for absorbed usemask entry' );
+
+        my $absorbed_priv = LJ::Entry->new( $u, jitemid => $priv_with_mask->jitemid );
+        is( $absorbed_priv->group_names,
+            '', 'group_names is empty for absorbed private entry even with non-zero allowmask' );
+    }
 };
 
 done_testing();

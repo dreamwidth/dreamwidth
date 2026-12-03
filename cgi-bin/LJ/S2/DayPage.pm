@@ -105,7 +105,10 @@ sub DayPage {
         }
     }
 
-    my $dbcr = LJ::get_cluster_reader($u);
+    # Read from the definitive cluster reader since the selected log2 rows are
+    # absorbed onto LJ::Entry singletons, bypassing LJ::get_log2_row; a lagging
+    # replica could otherwise serve a deleted entry after cache invalidation.
+    my $dbcr = LJ::get_cluster_def_reader($u);
     unless ($dbcr) {
         push @{ $opts->{'errors'} }, "Database temporarily unavailable";
         return;

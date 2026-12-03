@@ -1188,6 +1188,7 @@ sub can_tellafriend {
 
     return 1 if $seclevel eq 'public';
     return 0 if $seclevel eq 'private';
+    return 0 if $seclevel eq 'usemask' && !$entry->allowmask;
 
     # friends only
     return 0 unless $entry->journal->is_person;
@@ -1309,6 +1310,8 @@ sub syn_link {
 # returns names as plaintext otherwise
 sub group_names {
     my $self = $_[0];
+
+    return "" unless ( $self->security // '' ) eq 'usemask';
 
     my $remote = LJ::get_remote();
     my $poster = $self->poster;
