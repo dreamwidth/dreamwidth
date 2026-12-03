@@ -70,14 +70,12 @@ sub as_string {
 sub as_html {
     my $self = shift;
 
-    my %classes = ( info => 'secondary', success => 'success', error => 'alert' );
-    my $class   = $classes{ $self->status };
-    my $label   = ucfirst $self->status;
+    my $status = $self->status;
 
     return
-          "<li class='alert-box $class'><strong>$label:</strong><div class='console-response-text'>"
+          "<span class='console-$status'>"
         . LJ::ehtml( $self->{html_text} // $self->text )
-        . "</div></li>";
+        . "</span>";
 }
 
 1;
