@@ -1759,10 +1759,6 @@ sub get_log2_recent_log {
     my $memkey  = [ $jid, "log2lt:$jid" ];
     my $lockkey = $memkey->[1];
     my ( $rows, $ret );
-
-    if ($use_cache) {
-        $rows = ref $prefetched eq 'SCALAR' ? $$prefetched : LJ::MemCache::get($memkey);
-    }
     $ret = [];
 
     my $construct_singleton = sub {
@@ -1817,8 +1813,21 @@ sub get_log2_recent_log {
         return 1;
     };
 
-    return $construct_singleton->()
-        if $rows_decode->();
+    if ($use_cache) {
+        if ( ref $prefetched eq 'SCALAR' ) {
+            $rows = $$prefetched;
+            return $construct_singleton->() if $rows_decode->();
+
+            # Tell batch callers that the prefetched blob was a miss or stale
+            # and we fell back to I/O, so older prefetched blobs are discarded.
+            $$prefetched = undef;
+        }
+
+        # Always check memcache before taking GET_LOCK (including on a
+        # prefetched miss, in case another request already populated it).
+        $rows = LJ::MemCache::get($memkey);
+        return $construct_singleton->() if $rows_decode->();
+    }
     $rows = "";
 
     my $db = LJ::get_cluster_def_reader($cid);

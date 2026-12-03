@@ -273,13 +273,17 @@ sub watch_items {
         $args{friends_u}->{$friendid} = $fr->[4];    # friend u object
 
         if ( !$events_date && !exists $log2lt_rows{$friendid} ) {
-            my $more = $batch_size - 1;              # friends to fetch after this one
-            $more = @friends_buffer if $more > @friends_buffer;
-            my $blobs = LJ::get_log2_recent_log_blobs( $friendid,
-                map { $_->[0] } @friends_buffer[ 0 .. $more - 1 ] );
+            my @batch_jids = ($friendid);
+            for my $bfr (@friends_buffer) {
+                last if @batch_jids >= $batch_size;
+                last if @items == $getitems && $bfr->[1] > $lastmax;
+                push @batch_jids, $bfr->[0];
+            }
+            my $blobs = LJ::get_log2_recent_log_blobs(@batch_jids);
             %log2lt_rows = %$blobs;
         }
-        my $log2lt_rows = exists $log2lt_rows{$friendid} ? \$log2lt_rows{$friendid} : undef;
+        my $had_prefetched = defined $log2lt_rows{$friendid};
+        my $log2lt_rows    = exists $log2lt_rows{$friendid} ? \$log2lt_rows{$friendid} : undef;
 
         my @newitems = LJ::get_log2_recent_user(
             {
@@ -296,6 +300,17 @@ sub watch_items {
                 log2lt_rows => $log2lt_rows,
             }
         );
+
+        # If this journal fell back to cache/DB I/O (miss or stale blob), any
+        # remaining prefetched hits in %log2lt_rows predate that I/O and could
+        # miss concurrent log2_do invalidations. Discard them so the next
+        # journal fetches fresh blobs (leave pure-miss batches intact to avoid
+        # repeating get_multi on a cold cache).
+        my $used_prefetched = $had_prefetched && defined $log2lt_rows{$friendid};
+        delete $log2lt_rows{$friendid};
+        if ( !$events_date && !$used_prefetched ) {
+            %log2lt_rows = () if grep { defined $_ } values %log2lt_rows;
+        }
 
         # stamp each with clusterid if from cluster, so ljviews and other
         # callers will know which items are old (no/0 clusterid) and which

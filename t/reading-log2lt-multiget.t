@@ -65,6 +65,7 @@ sub set_logtime {
     my $dbh = LJ::get_db_writer();
     $dbh->do( "UPDATE userusage SET timeupdate=FROM_UNIXTIME(?) WHERE userid=?", undef, $t, $u->id )
         or die $dbh->errstr;
+    LJ::MemCache::delete( [ $u->id, "tu:" . $u->id ] );
 }
 
 sub make_journal {
@@ -123,12 +124,12 @@ note("reading page with 30 watched journals, 20 items");
     my $memc = CountingMemCache->new;
     LJ::MemCache::set_memcache($memc);
 
-    # cold: every blob is a miss and goes through the lock-and-rebuild path
+    # cold: every blob is a miss and checks memcache before taking GET_LOCK and under the lock
     my ( $cold, $cold_count, $cold_items ) = read_page( $memc, $reader, itemshow => 20 );
     is_deeply( $cold, \@expect20, "cold cache: newest entry from each of 20 journals, in order" );
     is( $cold_count->{get_multi}, 1, "cold cache: one log2lt get_multi" );
     is_deeply( $cold_count->{multi_sizes}, [20], "cold cache: multi-get asks for 20 journals" );
-    is( $cold_count->{get}, 20, "cold cache: each miss re-reads its blob under the lock" );
+    is( $cold_count->{get}, 40, "cold cache: each miss rechecks cache before and under the lock" );
     is( scalar( grep { defined LJ::MemCache::get( [ $_->[0], "log2lt:$_->[0]" ] ) } @public ),
         20, "cold cache: rebuilt blobs stored for the 20 journals read" );
 
@@ -149,7 +150,7 @@ note("reading page with 30 watched journals, 20 items");
     # a page larger than the watch list reads every journal
     my ( $all, $all_count ) = read_page( $memc, $reader, itemshow => 50 );
     is_deeply( $all, \@public, "itemshow 50: one item from all 30 journals" );
-    is( $all_count->{get},       10, "itemshow 50: only the 10 journals not read before miss" );
+    is( $all_count->{get},       20, "itemshow 50: only the 10 journals not read before miss" );
     is( $all_count->{get_multi}, 1,  "itemshow 50: one log2lt get_multi" );
     is_deeply( $all_count->{multi_sizes}, [30], "itemshow 50: multi-get asks for 30 journals" );
 
@@ -165,7 +166,8 @@ note("reading page with 30 watched journals, 20 items");
         );
     }
 
-    # a stale blob (update time newer than the blob's) is rebuilt as before
+    # a stale blob (update time newer than the blob's) is rebuilt as before, and
+    # remaining prefetched hits from before the rebuild are refreshed in one get_multi
     my $stale_jid = $public[0]->[0];
     my $dbh       = LJ::get_db_writer();
     $dbh->do( "UPDATE userusage SET timeupdate=FROM_UNIXTIME(?) WHERE userid=?",
@@ -173,8 +175,9 @@ note("reading page with 30 watched journals, 20 items");
     LJ::MemCache::delete( [ $stale_jid, "tu:$stale_jid" ] );
     my ( $stale, $stale_count ) = read_page( $memc, $reader, itemshow => 20 );
     is_deeply( $stale, \@expect20, "stale blob: same items" );
-    is( $stale_count->{get}, 1, "stale blob: only the stale journal re-reads under the lock" );
-    is( $stale_count->{get_multi}, 1, "stale blob: one log2lt get_multi" );
+    is( $stale_count->{get}, 2,
+        "stale blob: only the stale journal re-reads before and under lock" );
+    is( $stale_count->{get_multi}, 2, "stale blob: refreshes remaining batch after DB rebuild" );
 }
 
 note("journals with no visible entries make the loop read past the first batch");
@@ -212,5 +215,127 @@ note("daily reading page does not use the log2lt cache");
     is_deeply( $items, [ @public[ 0 .. 2 ] ], "daily page: entries from the day shown" );
     is( $count->{get} + $count->{get_multi}, 0, "daily page: no log2lt cache reads" );
 }
+
+subtest 'invalidation during earlier journal rebuild is observed' => sub {
+    my $memc = CountingMemCache->new;
+    LJ::MemCache::set_memcache($memc);
+
+    my $j1 = temp_user( cluster => $clusters[0] );
+    my $e1 = $j1->t_post_fake_entry( security => 'public' );
+    set_logtime( $j1, $e1, $base + 200 );
+
+    my $j2 = temp_user( cluster => $clusters[0] );
+    my $e2 = $j2->t_post_fake_entry( security => 'public' );
+    set_logtime( $j2, $e2, $base + 100 );
+
+    my $r = temp_user();
+    $r->add_edge( $j1, watch => {} );
+    $r->add_edge( $j2, watch => {} );
+
+    # Warm both blobs, then evict j1 so j1 hits DB while j2 is prefetched in the same batch.
+    read_page( $memc, $r, itemshow => 10 );
+    LJ::MemCache::delete( [ $j1->id, "log2lt:" . $j1->id ] );
+
+    # While j1 is being processed on its cache miss, make j2's entry private via log2_do.
+    my $flipped = 0;
+    no warnings 'redefine';
+    my $orig_recent = \&LJ::get_log2_recent_log;
+    local *LJ::get_log2_recent_log = sub {
+        my $res = $orig_recent->(@_);
+        if ( !$flipped && LJ::want_userid( $_[0] ) == $j1->id ) {
+            $flipped = 1;
+            my $err;
+            $j2->log2_do( \$err,
+                "UPDATE log2 SET security='private', allowmask=0 WHERE journalid=? AND jitemid=?",
+                $j2->id, $e2->jitemid );
+            die $err if $err;
+        }
+        return $res;
+    };
+    use warnings 'redefine';
+
+    my ($items) = read_page( $memc, $r, itemshow => 10 );
+    is_deeply(
+        $items,
+        [ [ $j1->id, $e1->jitemid ] ],
+        'j2 entry made private during j1 rebuild is not returned from stale prefetched blob'
+    );
+};
+
+subtest 'prefetched miss rechecks memcache before taking GET_LOCK' => sub {
+    my $memc = CountingMemCache->new;
+    LJ::MemCache::set_memcache($memc);
+
+    my $j = temp_user( cluster => $clusters[0] );
+    my $e = $j->t_post_fake_entry( security => 'public' );
+    set_logtime( $j, $e, $base + 300 );
+
+    # Populate memcache for $j, then simulate a prefetched miss while GET_LOCK would time out.
+    LJ::start_request();
+    LJ::get_log2_recent_log( $j, $j->clusterid, $base + 300, $LJ::EndOfTime, 0 );
+
+    no warnings 'redefine';
+    my $orig_selectrow = \&DBI::db::selectrow_array;
+    local *DBI::db::selectrow_array = sub {
+        return 0 if defined $_[1] && $_[1] =~ /GET_LOCK/;
+        goto &$orig_selectrow;
+    };
+    use warnings 'redefine';
+
+    my $miss = undef;
+    my $rows = LJ::get_log2_recent_log( $j, $j->clusterid, $base + 300, $LJ::EndOfTime, 0, \$miss );
+    is( scalar @{ $rows || [] }, 1,           'prefetched miss hits memcache before GET_LOCK' );
+    is( $rows->[0]{jitemid},     $e->jitemid, 'returned entry matches cached blob' );
+};
+
+subtest 'batch stops at $lastmax cutoff once page is full' => sub {
+    my $memc = CountingMemCache->new;
+    LJ::MemCache::set_memcache($memc);
+
+    # j_new has 3 recent entries; j_mid is between them; j_old is older than j_new's 3rd entry.
+    my $j_new = temp_user( cluster => $clusters[0] );
+    my @e_new =
+        map {
+        $j_new->t_post_fake_entry( security => 'public', subject => "new $_", body => "b $_" )
+        } 1 .. 3;
+    set_logtime( $j_new, $e_new[0], $base + 500 );
+    set_logtime( $j_new, $e_new[1], $base + 480 );
+    set_logtime( $j_new, $e_new[2], $base + 460 );
+    my $dbh = LJ::get_db_writer();
+    $dbh->do(
+        "UPDATE userusage SET timeupdate=FROM_UNIXTIME(?) WHERE userid=?",
+        undef, $base + 500,
+        $j_new->id
+    );
+    LJ::MemCache::delete( [ $j_new->id, "tu:" . $j_new->id ] );
+
+    my $j_mid = temp_user( cluster => $clusters[0] );
+    my $e_mid = $j_mid->t_post_fake_entry( security => 'public' );
+    set_logtime( $j_mid, $e_mid, $base + 470 );
+
+    my $j_old1 = temp_user( cluster => $clusters[0] );
+    my $e_old1 = $j_old1->t_post_fake_entry( security => 'public' );
+    set_logtime( $j_old1, $e_old1, $base + 400 );
+
+    my $j_old2 = temp_user( cluster => $clusters[0] );
+    my $e_old2 = $j_old2->t_post_fake_entry( security => 'public' );
+    set_logtime( $j_old2, $e_old2, $base + 390 );
+
+    my $r = temp_user();
+    $r->add_edge( $_, watch => {} ) for $j_new, $j_mid, $j_old1, $j_old2;
+
+    read_page( $memc, $r, itemshow => 10 );
+
+    # Evict j_new so batch 1 (size 3: j_new, j_mid, j_old1) discards hits after j_new rebuilds,
+    # leaving @items == 3 ($lastmax = base+460). Batch 2 starting at j_mid must stop before j_old1.
+    LJ::MemCache::delete( [ $j_new->id, "log2lt:" . $j_new->id ] );
+    my ( $items, $count ) = read_page( $memc, $r, itemshow => 3 );
+    is( scalar @$items, 3, 'full page of 3 items returned' );
+    is_deeply(
+        $count->{multi_sizes},
+        [ 3, 1 ],
+'second batch after page fills fetches only j_mid and stops before journals older than $lastmax'
+    );
+};
 
 done_testing();
