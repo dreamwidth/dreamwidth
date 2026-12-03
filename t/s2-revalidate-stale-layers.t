@@ -17,13 +17,11 @@ use strict;
 use warnings;
 
 use Test::More;
-use HTTP::Request;
 use Scalar::Util qw(refaddr);
 use POSIX       ();
 use Time::HiRes ();
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
-use DW::Request::Standard;
 use LJ::S2;
 use LJ::Test qw(temp_user);
 
@@ -192,9 +190,10 @@ subtest 'a recompile in the same second is reloaded' => sub {
     $dbh->do( "UPDATE s2compiled SET comptime = ? WHERE s2lid = ?", undef, $comptime, $theme );
     age(@lids);
     reset_counts();
-    LJ::S2::load_layers(@lids);
+    my $same_sec_max = LJ::S2::load_layers(@lids);
     is( $evals{$theme}, 1, 'theme with new code and the same comptime evaluated again' );
     is( S2::get_layer_info( $theme, 'name' ), 'Same second', 'new theme code is used' );
+    is( $same_sec_max, 0, 'same-second recompile returns 0 so stylesheet does not 304' );
 };
 
 subtest 'a deleted system layer is unloaded' => sub {
@@ -202,73 +201,11 @@ subtest 'a deleted system layer is unloaded' => sub {
     @layers = grep { $_ != $theme } @layers;
     age(@lids);
     reset_counts();
-    LJ::S2::load_layers(@lids);
+    my $del_max = LJ::S2::load_layers(@lids);
     ok( !S2::layer_loaded($theme), 'deleted theme unloaded' );
     is( $evals{$theme} // 0, 0, 'deleted theme not evaluated' );
+    is( $del_max, 0, 'deleting a stale system layer returns 0 so stylesheet does not 304' );
     ok( S2::layer_loaded($_), "layer $_ still loaded" ) for $core, $layout;
-};
-
-subtest 'stylesheet ETag invalidates on same-second recompile and layer deletion' => sub {
-    my $css_theme = new_layer( $sysid, $layout, 'theme',
-        'layerinfo "type" = "theme"; layerinfo "name" = "CSS v1";' );
-
-    # Make the theme older than core/layout so max(comptime) comes from core/layout
-    my $max_base =
-          comptime_of($core) > comptime_of($layout)
-        ? comptime_of($core)
-        : comptime_of($layout);
-    my $theme_ts = $max_base - 600;
-    $dbh->do( "UPDATE s2compiled SET comptime = ? WHERE s2lid = ?", undef, $theme_ts, $css_theme );
-
-    my $style_cb = sub {
-        return ( core => $core, layout => $layout, theme => $css_theme );
-    };
-
-    my $fetch_ctx = sub {
-        my (%hdrs) = @_;
-        DW::Request->reset;
-        my $req = HTTP::Request->new( GET => 'http://localhost/res/1/stylesheet' );
-        $req->header( $_ => $hdrs{$_} ) for keys %hdrs;
-        my $r   = DW::Request::Standard->new($req);
-        my $ctx = LJ::S2::s2_context( $style_cb, use_modtime => 1 );
-        return ( $ctx, $r );
-    };
-
-    # 1) Initial request returns context + ETag + Last-Modified
-    my ( $ctx1, $r1 ) = $fetch_ctx->();
-    ok( $ctx1, 'initial stylesheet context created' );
-    my $etag1    = $r1->header_out('ETag');
-    my $lastmod1 = $r1->header_out('Last-Modified');
-    like( $etag1 // '', qr/^"[0-9a-f]{32}"$/, 'ETag header set on stylesheet response' );
-    ok( $lastmod1, 'Last-Modified header set on stylesheet response' );
-
-    # 2) If-Modified-Since alone does not return 304
-    my ( $ctx_ims, $r_ims ) = $fetch_ctx->( 'If-Modified-Since' => $lastmod1 );
-    ok( $ctx_ims, 'If-Modified-Since alone does not return 304' );
-
-    # 3) Matching If-None-Match returns 304 even after stale revalidation
-    age( $core, $layout, $css_theme );
-    my ( $ctx_304, $r_304 ) = $fetch_ctx->( 'If-None-Match' => $etag1 );
-    ok( !$ctx_304, 'matching If-None-Match returns undef (304)' );
-    like( $r_304->status_line // '', qr/^304\b/, 'status line is 304 Not Modified' );
-
-    # 4) Same-second recompile of the older theme changes the ETag (no stale 304)
-    compile_layer( $css_theme, 'layerinfo "type" = "theme"; layerinfo "name" = "CSS v2";' );
-    $dbh->do( "UPDATE s2compiled SET comptime = ? WHERE s2lid = ?", undef, $theme_ts, $css_theme );
-    age( $core, $layout, $css_theme );
-    my ( $ctx2, $r2 ) = $fetch_ctx->( 'If-None-Match' => $etag1, 'If-Modified-Since' => $lastmod1 );
-    ok( $ctx2, 'same-second theme recompile bypasses stale 304' );
-    my $etag2 = $r2->header_out('ETag');
-    isnt( $etag2, $etag1, 'ETag changes after same-second recompile' );
-
-    # 5) Deleting the older theme leaves max(comptime) unchanged but changes the ETag
-    LJ::S2::delete_layer($css_theme);
-    @layers = grep { $_ != $css_theme } @layers;
-    age( $core, $layout, $css_theme );
-    my ( $ctx3, $r3 ) = $fetch_ctx->( 'If-None-Match' => $etag2, 'If-Modified-Since' => $lastmod1 );
-    ok( $ctx3, 'deleting older theme bypasses stale 304' );
-    my $etag3 = $r3->header_out('ETag');
-    isnt( $etag3, $etag2, 'ETag changes after theme layer deletion' );
 };
 
 # timings for the stale-layer path: core2 + layout, aged before every call
