@@ -1,0 +1,122 @@
+name: Code tour draft
+
+# Builds a draft code tour for dw_dev covering the pull requests merged to main
+# since the commit that is live on a web service (web-stable by default). Run it
+# by hand before promoting a build to stable; the draft appears in the run
+# summary and as a downloadable artifact. bin/dev/codetour.pl does the work.
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        type: choice
+        description: Start from the commit live on this service (ignored if base is set)
+        options:
+        - web-stable
+        - web-canary
+        - web-shop
+        - web-unauthenticated
+      base:
+        type: string
+        description: Start from this commit instead (exclusive)
+        required: false
+      head:
+        type: string
+        description: End at this commit or branch
+        default: main
+        required: true
+
+env:
+  REGION: us-east-1
+  ECS_CLUSTER: dreamwidth
+  CONTAINER_NAME: web
+
+jobs:
+  draft:
+    if: github.repository == 'dreamwidth/dreamwidth'
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      packages: read
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SERVICE: ${{ inputs.service }}
+      INPUT_BASE: ${{ inputs.base }}
+      HEAD_REF: ${{ inputs.head }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure AWS Credentials
+        if: inputs.base == ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.REGION }}
+
+      # Images don't record their commit, but each one carries the git checkout
+      # it was built from at /dw, so read HEAD from the image the service runs.
+      - name: Find the commit live on the service
+        if: inputs.base == ''
+        run: |
+          set -euo pipefail
+          taskdef=$(aws ecs describe-services --cluster "$ECS_CLUSTER" \
+            --services "$SERVICE-service" --query 'services[0].taskDefinition' --output text)
+          image=$(aws ecs describe-task-definition --task-definition "$taskdef" \
+            --query "taskDefinition.containerDefinitions[?name=='$CONTAINER_NAME'].image | [0]" \
+            --output text)
+          echo "$SERVICE runs $image ($taskdef)"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$image"
+          sha=$(docker run --rm --entrypoint git "$image" -c safe.directory=/dw -C /dw rev-parse HEAD)
+          echo "Live commit: $sha"
+          echo "LIVE_BASE=$sha" >> "$GITHUB_ENV"
+          echo "BASE_SOURCE=live on $SERVICE ($image)" >> "$GITHUB_ENV"
+
+      # Job-level env takes precedence over $GITHUB_ENV, so the live commit is
+      # passed as LIVE_BASE rather than by overwriting the input.
+      - name: Generate the draft
+        run: |
+          set -euo pipefail
+          base=${INPUT_BASE:-$LIVE_BASE}
+          head_sha=$(git rev-parse --verify "origin/$HEAD_REF^{commit}" 2>/dev/null \
+            || git rev-parse --verify "$HEAD_REF^{commit}")
+          perl bin/dev/codetour.pl "$base" "$head_sha" > codetour.html 2> codetour-notes.txt \
+            || { cat codetour-notes.txt; exit 1; }
+          cat codetour-notes.txt
+
+          {
+            echo "## Code tour draft"
+            echo
+            echo "From \`$base\` (${BASE_SOURCE:-given as input}) to \`$head_sha\` ($HEAD_REF)."
+            echo
+            if [ -s codetour-notes.txt ]; then
+              echo '~~~~~~~~ text'
+              cat codetour-notes.txt
+              echo '~~~~~~~~'
+              echo
+            fi
+            echo "Copy the draft below (or download the codetour artifact), fill in anything"
+            echo "marked FILL IN, and post it to dw_dev."
+            echo
+            echo '~~~~~~~~ html'
+            cat codetour.html
+            echo '~~~~~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: codetour
+          path: |
+            codetour.html
+            codetour-notes.txt
