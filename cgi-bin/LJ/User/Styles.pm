@@ -500,38 +500,6 @@ sub make_journal {
         push @needed_props, @{ $LJ::viewinfo{$eff_view}->{'owner_props'} };
     }
 
-    # Journal pages (not feeds or stylesheets) read these journal and viewer
-    # props one at a time while rendering, a memcache round trip each, so
-    # load them up front: one round trip per user.
-    my $is_page = $view ne 'data' && $view ne 'res';
-    push @needed_props, qw( customtext_title customtext_url customtext_content
-        use_journalstyle_entry_page use_journalstyle_icons_page
-        control_strip_display control_strip_color
-        opt_tagpermissions opt_logcommentips opt_usermsg init_bdate )
-        if $is_page;
-
-    my @remote_props;
-    if ( $remote && $is_page ) {
-        @remote_props = qw( opt_viewjournalstyle opt_viewentrystyle opt_viewiconstyle
-            opt_stylemine timezone timeformat_24 control_strip_display control_strip_color
-            opt_ctxpopup opt_shortcuts opt_shortcuts_touch
-            opt_cut_disable_journal opt_cut_disable_reading opt_imagelinks opt_imageundef
-            opt_echi_display opt_no_quickreply comment_editor
-            exclude_from_own_stats init_bdate );
-
-        # LJ::Entry::comment_info reads opt_nctalklinks straight from the
-        # hash, so only load it for the views that already preload it
-        # (RecentPage, FriendsPage); elsewhere it would change comment links.
-        push @remote_props, 'opt_nctalklinks'
-            if $view eq 'lastn' || $view eq 'read' || $view eq 'network';
-
-        # on your own journal the viewer is usually the same object
-        if ( $remote == $u ) {
-            push @needed_props, @remote_props;
-            @remote_props = ();
-        }
-    }
-
     $u->preload_props(@needed_props);
 
     # if the remote is the user to be viewed, make sure the $remote
@@ -540,8 +508,6 @@ sub make_journal {
     # underlying hashref)
     $remote->{opt_nctalklinks} = $u->{opt_nctalklinks}
         if $remote && $remote->equals($u);
-
-    $remote->preload_props(@remote_props) if @remote_props;
 
     # What style are we shooting for, based on user preferences and get arguments?
     my $stylearg = LJ::determine_viewing_style( $geta, $view, $remote );
@@ -908,7 +874,51 @@ sub make_journal {
 
         my $mj;
 
-        eval { $mj = LJ::S2::make_journal( $u, $styleid, $view, $remote, $opts ); };
+        eval {
+            if ( $view ne 'res' ) {
+
+                # Rendering an S2 journal page reads these journal and viewer props
+                # one at a time, so batch them here after all early returns (vhost
+                # errors, tag redirects, suspended/deleted checks, feeds, stylesheets).
+                # Standard journal views then take two uprop round trips per user
+                # (the initial style/status check plus this rendering batch); ?style=mine
+                # on another journal still loads the viewer's own style props separately.
+                my @page_u_props = qw( customtext_title customtext_url customtext_content
+                    use_journalstyle_entry_page use_journalstyle_icons_page
+                    control_strip_display control_strip_color
+                    opt_tagpermissions opt_logcommentips opt_usermsg init_bdate );
+                push @page_u_props, 'sticky_entry' if $eff_view eq 'lastn';
+
+                my @page_remote_props;
+                if ($remote) {
+                    @page_remote_props = qw( opt_viewjournalstyle opt_viewentrystyle
+                        opt_viewiconstyle opt_stylemine timezone timeformat_24
+                        control_strip_display control_strip_color
+                        opt_ctxpopup opt_shortcuts opt_shortcuts_touch
+                        opt_cut_disable_journal opt_cut_disable_reading
+                        opt_imagelinks opt_imageundef
+                        opt_echi_display opt_no_quickreply comment_editor
+                        exclude_from_own_stats init_bdate );
+
+                    # LJ::Entry::comment_info reads opt_nctalklinks straight from the
+                    # hash, so only load it for the views that already preload it
+                    # (RecentPage, FriendsPage); elsewhere it would change comment links.
+                    push @page_remote_props, 'opt_nctalklinks'
+                        if $view eq 'lastn' || $view eq 'read' || $view eq 'network';
+
+                    # on your own journal the viewer is usually the same object
+                    if ( $remote == $u ) {
+                        push @page_u_props, @page_remote_props;
+                        @page_remote_props = ();
+                    }
+                }
+
+                $u->preload_props(@page_u_props);
+                $remote->preload_props(@page_remote_props) if @page_remote_props;
+            }
+
+            $mj = LJ::S2::make_journal( $u, $styleid, $view, $remote, $opts );
+        };
         if ($@) {
             if ( $remote && $remote->show_raw_errors ) {
                 my $r = DW::Request->get;

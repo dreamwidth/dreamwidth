@@ -2,8 +2,10 @@
 #
 # t/s2-journal-props-preload.t
 #
-# Rendering a journal page loads the journal's and the viewer's userprops in
-# one memcache round trip each, rather than one round trip per prop.
+# Rendering a journal page loads the journal's and the viewer's rendering-only
+# userprops in one batched memcache round trip per user (two total including the
+# initial style/status check), rather than one round trip per prop, and defers
+# that batch until after early returns (redirects, suspended/deleted errors).
 #
 # Authors:
 #     SAPHID <saphid@users.noreply.github.com>
@@ -139,8 +141,8 @@ with_fake_memcache {
         my ( $html, $trips ) = render( $view, $viewer );
         like( $html, $shows{$view}, "$view: page renders" );
         unlike( $html, qr/Error running style/, "$view: style runs cleanly" );
-        is( $trips->{ $journal->id }, 1, "$view: journal props in one round trip" );
-        is( $trips->{ $viewer->id },  1, "$view: viewer props in one round trip" );
+        is( $trips->{ $journal->id }, 2, "$view: journal props in two round trips" );
+        is( $trips->{ $viewer->id },  2, "$view: viewer props in two round trips" );
         like( $html, qr/[?&](?:amp;)?nc=1\b/, "$view: comment links mark new comments" )
             if $view eq 'lastn';
         unlike( $html, qr/[?&](?:amp;)?nc=\d/, "$view: comment links do not mark new comments" )
@@ -148,20 +150,85 @@ with_fake_memcache {
 
         ( $html, $trips ) = render( $view, undef );
         like( $html, $shows{$view}, "$view: logged-out page renders" );
-        is( $trips->{ $journal->id }, 1, "$view: logged out, journal props in one round trip" );
+        is( $trips->{ $journal->id }, 2, "$view: logged out, journal props in two round trips" );
     }
 
-    # On your own journal the same user is both journal and viewer, so its
-    # journal and viewer props are one round trip.
+    # On your own journal the same user is both journal and viewer, so the
+    # deferred journal and viewer rendering props load in one combined batch.
     my ( $html, $trips ) = render( 'lastn', $journal );
     like( $html, $shows{lastn}, 'own journal renders' );
-    is( $trips->{ $journal->id }, 1, 'own journal: one round trip' );
+    is( $trips->{ $journal->id }, 2, 'own journal: two round trips total' );
 
     # The icons page reads the viewer's icons-page style preference before
     # rendering (the minimal layout here cannot print an icons page).
     render( 'icons', $viewer );
     ( $html, $trips ) = render( 'icons', $viewer );
-    is( $trips->{ $viewer->id }, 1, 'icons: viewer props in one round trip' );
+    is( $trips->{ $viewer->id }, 2, 'icons: viewer props in two round trips' );
+
+    subtest 'early returns skip rendering-only viewer props' => sub {
+        my $imagelinks_prop = LJ::get_prop( 'user', 'opt_imagelinks' )
+            or die 'no opt_imagelinks prop';
+
+        my $suspended = temp_user();
+        $suspended->update_self( { status => 'A', statusvis => 'S' } );
+        $suspended->set_prop( stylesys => 2 );
+
+        # Warm the suspended journal's initial props so only viewer's opt_imagelinks misses cache.
+        {
+            LJ::start_request();
+            DW::Request->reset;
+            my $r = DW::Request::Standard->new(
+                HTTP::Request->new( GET => 'http://localhost/users/' . $suspended->user . '/' ) );
+            my $remote = LJ::load_userid( $viewer->id );
+            LJ::set_remote($remote);
+            my $sv = 0;
+            LJ::make_journal( $suspended->user, 'lastn', $remote,
+                { r => $r, pathextra => '', handle_with_siteviews_ref => \$sv } );
+        }
+
+        my $viewer_cluster_down = sub {
+            my ($orig) = @_;
+            return sub {
+                my $target = $_[0];
+                return undef if LJ::isu($target) && $target->id == $viewer->id;
+                return $orig->(@_);
+            };
+        };
+
+        no warnings 'redefine';
+        local *LJ::get_cluster_master = $viewer_cluster_down->( \&LJ::get_cluster_master );
+        local *LJ::get_cluster_reader = $viewer_cluster_down->( \&LJ::get_cluster_reader );
+
+        # Evict rendering-only viewer prop; viewing-style prop remains cached.
+        LJ::MemCache::delete(
+            [ $viewer->id, "uprop:" . $viewer->id . ":" . $imagelinks_prop->{id} ] );
+
+        # 1) Empty ?tag= redirects to /tag/ without touching viewer's unavailable cluster.
+        LJ::start_request();
+        DW::Request->reset;
+        my $r_tag = DW::Request::Standard->new(
+            HTTP::Request->new( GET => 'http://localhost/users/' . $journal->user . '/?tag=' ) );
+        my $remote_tag = LJ::load_userid( $viewer->id );
+        LJ::set_remote($remote_tag);
+        my %tag_opts = ( r => $r_tag, pathextra => '', getargs => { tag => '' } );
+        eval { LJ::make_journal( $journal->user, 'lastn', $remote_tag, \%tag_opts ) };
+        is( $@, '', '?tag= redirect does not throw when viewer cluster is unavailable' );
+        like( $tag_opts{redir} // '', qr{/tag/$}, '?tag= redirects to /tag/' );
+
+        # 2) Suspended journal returns 403 without touching viewer's unavailable cluster.
+        LJ::start_request();
+        DW::Request->reset;
+        my $r_susp = DW::Request::Standard->new(
+            HTTP::Request->new( GET => 'http://localhost/users/' . $suspended->user . '/' ) );
+        my $remote_susp = LJ::load_userid( $viewer->id );
+        LJ::set_remote($remote_susp);
+        my $sv        = 0;
+        my %susp_opts = ( r => $r_susp, pathextra => '', handle_with_siteviews_ref => \$sv );
+        eval { LJ::make_journal( $suspended->user, 'lastn', $remote_susp, \%susp_opts ); };
+        is( $@, '', 'suspended journal does not throw when viewer cluster is unavailable' );
+        is( $r_susp->status,            403,         'suspended journal sets 403 status' );
+        is( $susp_opts{handler_return}, $r_susp->OK, 'suspended journal handled cleanly' );
+    };
 };
 
 done_testing;
