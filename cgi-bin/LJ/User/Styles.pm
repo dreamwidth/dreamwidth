@@ -891,8 +891,10 @@ sub make_journal {
                 # (opt_imageundef, opt_cut_disable_reading, opt_imagelinks, opt_stylemine,
                 # opt_nctalklinks) stay in FriendsPage's existing batch; opt_nctalklinks
                 # also stays in RecentPage so Page() active-entry URLs are unchanged.
-                my @page_u_props = qw( customtext_title customtext_url customtext_content
-                    use_journalstyle_entry_page use_journalstyle_icons_page );
+                my $style_u      = $opts->{style_u} || $u;
+                my @style_props  = qw( use_journalstyle_entry_page use_journalstyle_icons_page );
+                my @page_u_props = qw( customtext_title customtext_url customtext_content );
+                push @page_u_props, @style_props if $style_u == $u;
                 push @page_u_props, qw( control_strip_display control_strip_color )
                     unless $remote;
                 push @page_u_props, qw( init_bdate opt_usermsg )
@@ -904,6 +906,8 @@ sub make_journal {
                 my @page_remote_props;
                 if ($remote) {
                     @page_remote_props = qw( timezone timeformat_24 exclude_from_own_stats );
+                    push @page_remote_props, @style_props
+                        if $style_u == $remote && $style_u != $u;
                     if ( $view ne 'icons' ) {
                         push @page_remote_props, qw( control_strip_display control_strip_color
                             opt_ctxpopup opt_shortcuts opt_shortcuts_touch init_bdate );
@@ -913,7 +917,7 @@ sub make_journal {
                             opt_no_quickreply comment_editor );
                     }
                     elsif ( $view eq 'entry' || $view eq 'reply' ) {
-                        push @page_remote_props, qw( opt_viewjournalstyle opt_echi_display
+                        push @page_remote_props, qw( opt_viewjournalstyle
                             opt_no_quickreply comment_editor );
                     }
 
@@ -926,6 +930,8 @@ sub make_journal {
 
                 $u->preload_props(@page_u_props);
                 $remote->preload_props(@page_remote_props) if @page_remote_props;
+                $style_u->preload_props(@style_props)
+                    if $style_u != $u && ( !$remote || $style_u != $remote );
             }
 
             $mj = LJ::S2::make_journal( $u, $styleid, $view, $remote, $opts );

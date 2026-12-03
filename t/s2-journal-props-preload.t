@@ -140,7 +140,7 @@ with_fake_memcache {
     my %expected_viewer_trips = (
         lastn => 3,    # viewing style + Page/JS batch + RecentPage opt_nctalklinks batch
         read  => 3,    # viewing style + Page/JS batch + FriendsPage batch after 304 check
-        entry => 2,    # viewing style + Page/JS/entry rendering batch
+        entry => 3,    # viewing style + Page/JS/entry batch + load_comments opt_echi_display
     );
 
     foreach my $view (qw( lastn read entry )) {
@@ -184,6 +184,23 @@ with_fake_memcache {
             or die 'no exclude_from_own_stats prop';
         my $iconstyle_prop = LJ::get_prop( 'user', 'opt_viewiconstyle' )
             or die 'no opt_viewiconstyle prop';
+        my $echi_prop = LJ::get_prop( 'user', 'opt_echi_display' )
+            or die 'no opt_echi_display prop';
+
+        my $nocomments_entry = $journal->t_post_fake_entry( subject => 'Comments disabled entry' );
+        $nocomments_entry->set_prop( opt_nocomments => 1 );
+        {
+            LJ::start_request();
+            DW::Request->reset;
+            my $path = '/' . $nocomments_entry->ditemid . '.html';
+            my $r    = DW::Request::Standard->new(
+                HTTP::Request->new( GET => 'http://localhost/users/' . $journal->user . $path ) );
+            my $remote = LJ::load_userid( $viewer->id );
+            $remote->{_session} = LJ::Session->instance( $remote, $sessid{ $viewer->id } );
+            LJ::set_remote($remote);
+            LJ::make_journal( $journal->user, 'entry', $remote,
+                { r => $r, pathextra => $path, ljentry => $nocomments_entry } );
+        }
 
         my $suspended = temp_user();
         $suspended->update_self( { status => 'A', statusvis => 'S' } );
@@ -259,7 +276,30 @@ with_fake_memcache {
             'recent page renders past preload_props when opt_viewiconstyle misses'
         );
 
-        # 4) Reading-page If-Modified-Since 304 skips the new batch (including
+        # 4) Entry page with comments disabled does not fetch opt_echi_display.
+        LJ::MemCache::delete( [ $viewer->id, "uprop:" . $viewer->id . ":" . $echi_prop->{id} ] );
+        LJ::start_request();
+        DW::Request->reset;
+        my $nc_path = '/' . $nocomments_entry->ditemid . '.html';
+        my $r_nc    = DW::Request::Standard->new(
+            HTTP::Request->new( GET => 'http://localhost/users/' . $journal->user . $nc_path ) );
+        my $remote_nc = LJ::load_userid( $viewer->id );
+        $remote_nc->{_session} = LJ::Session->instance( $remote_nc, $sessid{ $viewer->id } );
+        LJ::set_remote($remote_nc);
+        my $nc_html = eval {
+            LJ::make_journal( $journal->user, 'entry', $remote_nc,
+                { r => $r_nc, pathextra => $nc_path, ljentry => $nocomments_entry } );
+        };
+        is( $@, '',
+'comments-disabled entry does not throw when opt_echi_display misses and cluster is down'
+        );
+        like(
+            $nc_html // '',
+            qr/Comments disabled entry/,
+            'comments-disabled entry renders past preload_props when opt_echi_display misses'
+        );
+
+        # 5) Reading-page If-Modified-Since 304 skips the new batch (including
         # opt_imageundef and exclude_from_own_stats) when viewer's cluster is unavailable.
         LJ::MemCache::delete( [ $viewer->id, "uprop:" . $viewer->id . ":" . $stats_prop->{id} ] );
         LJ::start_request();
