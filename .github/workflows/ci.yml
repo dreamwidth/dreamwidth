@@ -6,6 +6,11 @@ on:
     branches:
       - main
 
+# CI only reads the code it tests. Without this it inherits the repository's default token, which
+# can write, and a PR from a branch in this repository would run its code with that token.
+permissions:
+  contents: read
+
 jobs:
   test:
     if: github.repository == 'dreamwidth/dreamwidth'
