@@ -105,10 +105,16 @@ sub DayPage {
         }
     }
 
-    # Read from the definitive cluster reader since the selected log2 rows are
-    # absorbed onto LJ::Entry singletons, bypassing LJ::get_log2_row; a lagging
-    # replica could otherwise serve a deleted entry after cache invalidation.
-    my $dbcr = LJ::get_cluster_def_reader($u);
+    # Prefer the definitive cluster reader so we can absorb the selected log2
+    # rows onto LJ::Entry singletons without serving deleted entries from a
+    # lagging replica. If the primary is unavailable, fall back to a replica
+    # and verify each candidate through LJ::get_log2_row instead of absorbing.
+    my $dbcr     = LJ::get_cluster_def_reader($u);
+    my $from_def = 1;
+    unless ($dbcr) {
+        $dbcr     = LJ::get_cluster_reader($u);
+        $from_def = 0;
+    }
     unless ($dbcr) {
         push @{ $opts->{'errors'} }, "Database temporarily unavailable";
         return;
@@ -126,12 +132,7 @@ sub DayPage {
     $sth->execute;
 
     my @items;
-    while ( my $item = $sth->fetchrow_hashref ) {
-        push @items, $item;
-
-        # keep the row on the entry, so that it isn't fetched again entry by entry
-        LJ::Entry->new( $u, ditemid => $item->{itemid} * 256 + $item->{anum} )->absorb_row(%$item);
-    }
+    push @items, $_ while $_ = $sth->fetchrow_hashref;
 
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
 
@@ -142,6 +143,16 @@ ENTRY:
 
         my $ditemid   = $itemid * 256 + $anum;
         my $entry_obj = LJ::Entry->new( $u, ditemid => $ditemid );
+        if ($from_def) {
+
+            # keep the row on the entry, so that it isn't fetched again entry by entry
+            $entry_obj->absorb_row(%$item);
+        }
+        else {
+            next ENTRY
+                unless $entry_obj->valid
+                && ( $viewall || $entry_obj->visible_to( $remote, $viewsome ) );
+        }
 
         # don't show posts from suspended users or suspended posts
         next ENTRY if $entry_obj && $entry_obj->poster->is_suspended && !$viewsome;

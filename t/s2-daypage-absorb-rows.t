@@ -245,6 +245,56 @@ with_fake_memcache {
         is( $absorbed_priv->group_names,
             '', 'group_names is empty for absorbed private entry even with non-zero allowmask' );
     }
+
+    # During a primary outage, DayPage falls back to the replica, skips
+    # absorbing rows, and renders only entries whose existence and current
+    # visibility can be confirmed through LJ::get_log2_row.
+    {
+        my $fu               = temp_user();
+        my $warm_ok          = $fu->t_post_fake_entry( subject => 'Warm public entry' );
+        my $uncached         = $fu->t_post_fake_entry( subject => 'Uncached entry' );
+        my $warm_now_private = $fu->t_post_fake_entry( subject => 'Locked in cache entry' );
+
+        # Populate memcache for $warm_ok (public) and $warm_now_private (now
+        # private in cache while the replica row still reads public), leaving
+        # $uncached absent from memcache.
+        clear_memcache();
+        LJ::get_log2_row( $fu, $warm_ok->jitemid );
+        my $priv_row    = LJ::get_log2_row( $fu, $warm_now_private->jitemid );
+        my $packed_priv = pack(
+            $LJ::LOGMEMCFMT,
+            $priv_row->{posterid},
+            LJ::mysqldate_to_time( $priv_row->{eventtime}, 1 ),
+            LJ::mysqldate_to_time( $priv_row->{logtime},   1 ),
+            0,    # allowmask 0 unpacks as security => 'private'
+            $priv_row->{ditemid},
+        );
+        LJ::MemCache::set(
+            [ $fu->userid, "log2:" . $fu->userid . ":" . $warm_now_private->jitemid ],
+            $packed_priv );
+
+        # Warm the caches needed to render $warm_ok and day navigation without
+        # touching the primary, leaving $uncached's log2 row absent from memcache.
+        $fu->get_daycounts(undef);
+        LJ::get_logtext2( $fu, $warm_ok->jitemid );
+        LJ::load_log_props2( $fu->userid, [ $warm_ok->jitemid ] );
+
+        no warnings 'redefine';
+        local *LJ::get_cluster_def_reader = sub { return undef };
+        use warnings 'redefine';
+
+        my ( $fallback_entries, $fallback_fetches ) =
+            render( absorb => 1, u => $fu, remote => undef, date => date_of($warm_ok) );
+        is( scalar @$fallback_entries,
+            1, 'replica fallback renders only warm-confirmed visible entry' );
+        is(
+            $fallback_entries->[0]->{subject},
+            'Warm public entry',
+            'replica fallback renders the confirmed visible entry'
+        );
+        is( $fallback_fetches, 3,
+            'replica fallback confirms candidates via get_log2_row instead of absorbing' );
+    }
 };
 
 done_testing();
