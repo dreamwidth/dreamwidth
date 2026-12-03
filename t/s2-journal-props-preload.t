@@ -182,6 +182,8 @@ with_fake_memcache {
             or die 'no opt_imageundef prop';
         my $stats_prop = LJ::get_prop( 'user', 'exclude_from_own_stats' )
             or die 'no exclude_from_own_stats prop';
+        my $iconstyle_prop = LJ::get_prop( 'user', 'opt_viewiconstyle' )
+            or die 'no opt_viewiconstyle prop';
 
         my $suspended = temp_user();
         $suspended->update_self( { status => 'A', statusvis => 'S' } );
@@ -245,7 +247,19 @@ with_fake_memcache {
         is( $r_susp->status,            403,         'suspended journal sets 403 status' );
         is( $susp_opts{handler_return}, $r_susp->OK, 'suspended journal handled cleanly' );
 
-        # 3) Reading-page If-Modified-Since 304 skips the new batch (including
+        # 3) Recent entries page does not fetch opt_viewiconstyle from viewer's cluster.
+        LJ::MemCache::delete(
+            [ $viewer->id, "uprop:" . $viewer->id . ":" . $iconstyle_prop->{id} ] );
+        my ($lastn_html) = eval { render( 'lastn', $viewer ) };
+        is( $@, '',
+            'recent page does not throw when opt_viewiconstyle misses and cluster is down' );
+        like(
+            $lastn_html // '',
+            qr/<title>[^<]*Recent Entries/,
+            'recent page renders past preload_props when opt_viewiconstyle misses'
+        );
+
+        # 4) Reading-page If-Modified-Since 304 skips the new batch (including
         # opt_imageundef and exclude_from_own_stats) when viewer's cluster is unavailable.
         LJ::MemCache::delete( [ $viewer->id, "uprop:" . $viewer->id . ":" . $stats_prop->{id} ] );
         LJ::start_request();

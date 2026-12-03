@@ -892,26 +892,30 @@ sub make_journal {
                 # opt_nctalklinks) stay in FriendsPage's existing batch; opt_nctalklinks
                 # also stays in RecentPage so Page() active-entry URLs are unchanged.
                 my @page_u_props = qw( customtext_title customtext_url customtext_content
-                    use_journalstyle_entry_page use_journalstyle_icons_page
-                    control_strip_display control_strip_color
-                    opt_tagpermissions opt_logcommentips opt_usermsg init_bdate );
+                    use_journalstyle_entry_page use_journalstyle_icons_page );
+                push @page_u_props, qw( control_strip_display control_strip_color )
+                    unless $remote;
+                push @page_u_props, qw( init_bdate opt_usermsg )
+                    if $view ne 'icons';
+                push @page_u_props, qw( opt_tagpermissions opt_logcommentips )
+                    if $view eq 'lastn' || $view eq 'day' || $view eq 'entry' || $view eq 'reply';
                 push @page_u_props, 'sticky_entry' if $eff_view eq 'lastn';
 
                 my @page_remote_props;
                 if ($remote) {
-                    @page_remote_props = qw( opt_viewjournalstyle opt_viewentrystyle
-                        opt_viewiconstyle timezone timeformat_24
-                        control_strip_display control_strip_color
-                        opt_ctxpopup opt_shortcuts opt_shortcuts_touch
-                        opt_no_quickreply comment_editor
-                        exclude_from_own_stats init_bdate );
-
-                    push @page_remote_props, qw( opt_stylemine opt_imagelinks )
-                        if $view ne 'read' && $view ne 'network';
-                    push @page_remote_props, 'opt_cut_disable_journal'
-                        if $view eq 'lastn' || $view eq 'day';
-                    push @page_remote_props, 'opt_echi_display'
-                        if $view eq 'entry' || $view eq 'reply';
+                    @page_remote_props = qw( timezone timeformat_24 exclude_from_own_stats );
+                    if ( $view ne 'icons' ) {
+                        push @page_remote_props, qw( control_strip_display control_strip_color
+                            opt_ctxpopup opt_shortcuts opt_shortcuts_touch init_bdate );
+                    }
+                    if ( $view eq 'lastn' || $view eq 'day' ) {
+                        push @page_remote_props, qw( opt_stylemine opt_cut_disable_journal
+                            opt_no_quickreply comment_editor );
+                    }
+                    elsif ( $view eq 'entry' || $view eq 'reply' ) {
+                        push @page_remote_props, qw( opt_viewjournalstyle opt_echi_display
+                            opt_no_quickreply comment_editor );
+                    }
 
                     # on your own journal the viewer is usually the same object
                     if ( $remote == $u ) {
