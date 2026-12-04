@@ -814,7 +814,7 @@ sub subset_unread_count {
 
     my %subset_events = map { "LJ::Event::" . $_ => 1 } @subset;
     my @events =
-        grep { $_->event && $subset_events{ $_->event->class } && $_->unread } $self->items;
+        grep { $_->unread && $_->event && $subset_events{ $_->event->class } } $self->items;
     return scalar @events;
 }
 
@@ -822,7 +822,7 @@ sub all_event_count {
     my $self = shift;
 
     my @events =
-        grep { $_->event && $_->event->class ne 'LJ::Event::UserMessageSent' && $_->unread }
+        grep { $_->unread && $_->event && $_->event->class ne 'LJ::Event::UserMessageSent' }
         $self->items;
     return scalar @events;
 }
