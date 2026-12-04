@@ -15,6 +15,11 @@
     line-height: 1.5;
 }
 
+// Separate the last result from the command form below it.
+.console-result:last-of-type {
+    margin-bottom: $table-margin-bottom * 2;
+}
+
 .console_text {
     font-weight: bold;
     overflow: visible;
