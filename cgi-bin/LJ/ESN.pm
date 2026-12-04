@@ -46,6 +46,10 @@ sub unique_matching_subs {
     # can include it in their own debug logging without API changes.
     local $LJ::ESN::CURRENT_TRACE = $trace;
 
+    # every subscription below is checked against its owner, so load the
+    # owners together rather than one at a time
+    LJ::load_userids( map { $_->userid } @subs );
+
     foreach my $s (@subs) {
 
         # If the sub requires a capability the user no longer has (e.g. paid
