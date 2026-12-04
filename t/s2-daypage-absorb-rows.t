@@ -211,6 +211,17 @@ with_fake_memcache {
         is( $replica_reads, 0, 'DayPage does not read absorbed rows from replica' );
     }
 
+    # When the site makes the definitive reader a replica, DayPage keeps no
+    # rows and confirms each listed entry through LJ::get_log2_row instead.
+    {
+        local $LJ::DEF_READER_ACTUALLY_SLAVE{ $u->clusterid } = 1;
+        my %page = ( u => $u, remote => $u, date => date_of( $entries[0] ) );
+        my ( $lazy, $lazy_fetches ) = render( absorb => 0, %page );
+        my ( $kept, $kept_fetches ) = render( absorb => 1, %page );
+        is_deeply( $kept, $lazy, 'replica definitive reader: entries match' );
+        is( $kept_fetches, 5, 'replica definitive reader: one row fetch per listed entry' );
+    }
+
     # Absorbing raw log2 rows keeps can_tellafriend and group_names consistent
     # with memcached rows for zero-group usemask and private-with-mask entries.
     {
