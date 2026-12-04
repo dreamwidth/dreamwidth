@@ -110,6 +110,7 @@ sub render_success {
 # - u -- user object for username in ?user= or ?authas= if present and valid,
 #        otherwise same as remote
 # - authas_html -- HTML for the "switch user" form
+# - authas_list -- arrayref of the usernames offered in that form
 sub controller {
     my (%args) = @_;
 
@@ -171,15 +172,21 @@ sub controller {
 
         my $authas_args = $args{authas} == 1 ? {} : $args{authas};
 
+        # both switchers offer the same accounts, so load the list once,
+        # unless the page passed its own
+        $vars->{authas_list} = $authas_args->{list}
+            || [ $vars->{remote}->get_authas_list( { %{ $authas_args || {} } } ) ];
+        my %list = ( list => $vars->{authas_list} );
+
         # older pages -- honor the same list-scoping options (e.g. type) as the
         # Foundation variant so the inline switcher matches it.
         $vars->{authas_html} = LJ::make_authas_select( $vars->{remote},
-            { authas => $vars->{u}->user, %{ $authas_args || {} } } );
+            { authas => $vars->{u}->user, %{ $authas_args || {} }, %list } );
 
         # foundation pages
         $vars->{authas_form} = "<form method='get'>"
             . LJ::make_authas_select( $vars->{remote},
-            { authas => $vars->{u}->user, foundation => 1, %{ $authas_args || {} } } )
+            { authas => $vars->{u}->user, foundation => 1, %{ $authas_args || {} }, %list } )
             . "</form>";
     }
 
