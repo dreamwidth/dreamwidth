@@ -265,7 +265,7 @@ sub clean {
 
     };
 
-    my $htmlcleaner = HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url );
+    my $htmlcleaner;    # built on first use; only meta and link tags need it
 
     my $eating_ljuser_span = 0;     # bool, if we're eating an ljuser span
     my $ljuser_text_node   = "";    # the last text node we saw while eating ljuser tags
@@ -578,16 +578,18 @@ TOKEN:
                 }
             }
 
-            # try to call HTMLCleaner's element-specific cleaner on this open tag
+            # try to call HTMLCleaner's element-specific cleaner on this open tag;
+            # the cleaner is built outside the eval, so a failure there still
+            # aborts clean
+            my $cleantag = $tag;
+            $cleantag =~ s/^.*://s;
+            $cleantag =~ s/[^\w]//g;
+            my $code = HTMLCleaner->can("CLEAN_$cleantag");
+            $htmlcleaner //= HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url )
+                if $code;
             my $clean_res = eval {
-                my $cleantag = $tag;
-                $cleantag =~ s/^.*://s;
-                $cleantag =~ s/[^\w]//g;
-                no strict 'subs';
-                my $meth = "CLEAN_$cleantag";
-                my $seq  = $token->[3];               # attribute names, listref
-                my $code = $htmlcleaner->can($meth)
-                    or return 1;
+                return 1 unless $code;
+                my $seq = $token->[3];    # attribute names, listref
                 return $code->( $htmlcleaner, $seq, $attr );
             };
             next if !$@ && !$clean_res;
