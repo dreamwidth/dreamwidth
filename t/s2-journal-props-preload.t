@@ -299,6 +299,24 @@ with_fake_memcache {
             'comments-disabled entry renders past preload_props when opt_echi_display misses'
         );
 
+        # 6) Archive page never reads the viewer's shortcut settings; a failed
+        # batch must not stop it rendering while the viewer's cluster is down.
+        # The reading page reads opt_shortcuts itself, so put it back afterwards.
+        my $shortcuts_prop = LJ::get_prop( 'user', 'opt_shortcuts' )
+            or die "no opt_shortcuts userprop";
+        my $shortcuts_key = [ $viewer->id, "uprop:" . $viewer->id . ":" . $shortcuts_prop->{id} ];
+        my $shortcuts_val = LJ::MemCache::get($shortcuts_key);
+        LJ::MemCache::delete($shortcuts_key);
+        my ($archive_html) = eval { render( 'archive', $viewer ) };
+        LJ::MemCache::set( $shortcuts_key, $shortcuts_val ) if defined $shortcuts_val;
+        is( $@, '', 'archive page does not throw when opt_shortcuts misses and cluster is down' );
+        unlike(
+            $archive_html // '',
+            qr/Error preparing to run|No database handle/,
+            'archive page renders past a failed batch when opt_shortcuts misses'
+        );
+        like( $archive_html // '', qr/<title>/, 'archive page has a title' );
+
         # 5) Reading-page If-Modified-Since 304 skips the new batch (including
         # opt_imageundef and exclude_from_own_stats) when viewer's cluster is unavailable.
         LJ::MemCache::delete( [ $viewer->id, "uprop:" . $viewer->id . ":" . $stats_prop->{id} ] );
@@ -318,6 +336,7 @@ with_fake_memcache {
         is( $@, '',
             'reading page 304 does not throw when opt_imageundef misses and cluster is down' );
         is( $read_opts{handler_return}, 304, 'reading page returns 304 Not Modified' );
+
     };
 };
 

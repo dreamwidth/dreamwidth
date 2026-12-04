@@ -887,10 +887,11 @@ sub make_journal {
                 # Rendering an S2 journal page reads these journal and viewer props
                 # one at a time, so batch them here after all early returns (vhost
                 # errors, tag redirects, suspended/deleted checks, feeds, stylesheets).
-                # Props used only by FriendsPage after its If-Modified-Since 304 check
-                # (opt_imageundef, opt_cut_disable_reading, opt_imagelinks, opt_stylemine,
-                # opt_nctalklinks) stay in FriendsPage's existing batch; opt_nctalklinks
-                # also stays in RecentPage so Page() active-entry URLs are unchanged.
+                # FriendsPage's own batch, which runs after its If-Modified-Since 304
+                # check, still loads opt_imageundef, opt_cut_disable_reading,
+                # opt_imagelinks, opt_stylemine and opt_nctalklinks for the reading
+                # page; opt_nctalklinks also stays in RecentPage so Page() active-entry
+                # URLs are unchanged.
                 my $style_u      = $opts->{style_u} || $u;
                 my @style_props  = qw( use_journalstyle_entry_page use_journalstyle_icons_page );
                 my @page_u_props = qw( customtext_title customtext_url customtext_content );
@@ -928,9 +929,12 @@ sub make_journal {
                     }
                 }
 
-                $u->preload_props(@page_u_props);
-                $remote->preload_props(@page_remote_props) if @page_remote_props;
-                $style_u->preload_props(@style_props)
+                # The batch only saves round trips. If it fails (say a user's
+                # cluster is down), leave each prop to load when it is first
+                # read, as before, so props this view never reads can't break it.
+                eval { $u->preload_props(@page_u_props) };
+                eval { $remote->preload_props(@page_remote_props) } if @page_remote_props;
+                eval { $style_u->preload_props(@style_props) }
                     if $style_u != $u && ( !$remote || $style_u != $remote );
             }
 
