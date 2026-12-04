@@ -210,6 +210,10 @@ sub EntryPage {
     my @comments;
     if ( $p->{'entry'}->{'comments'}->{'enabled'} ) {
         @comments = LJ::Talk::load_comments( $u, $remote, "L", $itemid, $copts );
+
+        # each comment shows its time in its poster's timezone, so load those together
+        LJ::User->preload_props_multi( [ grep { defined && !exists $_->{timezone} } values %user ],
+            'timezone' );
     }
 
     my $tz_remote;
