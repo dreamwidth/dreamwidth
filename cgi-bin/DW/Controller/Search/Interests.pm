@@ -444,10 +444,13 @@ sub interest_handler {
         my $updated = LJ::get_timeupdate_multi( keys %$us );
         my $def_upd = sub { $updated->{ $_[0]->userid } || 0 };
 
+        my @typed = grep { $_ && $typefilter->($_) } values %$us;
+        LJ::User->preload_search_result_props( \@typed );
+
         # let undefined values be zero for sorting purposes
 
         my @ul = sort { $def_upd->($b) <=> $def_upd->($a) || $a->user cmp $b->user }
-            grep { $_ && $typefilter->($_) && $should_show->($_) } values %$us;
+            grep { $should_show->($_) } @typed;
         $rv->{type_count} = scalar @ul if $rv->{allcount} != scalar @ul;
         $rv->{comm_count} = 1          if $type_opts->{nocomms};           # doesn't count
 
@@ -457,6 +460,12 @@ sub interest_handler {
             my $curpage = $args->{page} || 1;
             my %items   = LJ::paging( \@ul, $curpage, 30 );
             my @data;
+
+            my $page_users = $items{items};
+            LJ::User->preload_props_from_memcache( $page_users, 'journaltitle' );
+            LJ::User->preload_props_from_memcache( [ grep { $_->is_comm } @$page_users ],
+                'comm_theme' )
+                if LJ::is_enabled('community_themes');
 
             # subset of users to display on this page
             foreach my $u ( @{ $items{items} } ) {

@@ -422,13 +422,28 @@ sub safe_search {
     return 10;
 }
 
+# class method: before filtering a list of users with
+# should_show_in_search_results, fetch the props it reads from memcache in one
+# round trip instead of one per user
+sub preload_search_result_props {
+    my ( $class, $users ) = @_;
+    return unless LJ::is_enabled('adult_content') && LJ::is_enabled('safe_search');
+    LJ::User->preload_props_from_memcache( [ grep { !_hidden_from_search($_) } @$users ],
+        'adult_content' );
+}
+
+# accounts no search shows, whatever their content: checked before any prop
+sub _hidden_from_search {
+    my ($u) = @_;
+    return !$u->is_visible || ( $u->is_person && $u->age && $u->age < 14 );
+}
+
 # determine if the user in "for_u" should see $u in a search result
 sub should_show_in_search_results {
     my ( $u, %opts ) = @_;
 
     # check basic user attributes first
-    return 0 unless $u->is_visible;
-    return 0 if $u->is_person && $u->age && $u->age < 14;
+    return 0 if _hidden_from_search($u);
 
     # now check adult content / safe search
     return 1 unless LJ::is_enabled('adult_content') && LJ::is_enabled('safe_search');
