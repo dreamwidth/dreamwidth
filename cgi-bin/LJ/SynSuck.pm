@@ -69,13 +69,17 @@ sub readership {
 
     my $cutoff  = time() - $LJ::SYNSUCK_INACTIVE_READER_DAYS * 86400;
     my $readers = LJ::load_userids(@probe);
-    foreach my $id (@probe) {
-        my $ru = $readers->{$id} or next;
-        next if $ru->is_inactive;
+    my @visible = grep { $_ && !$_->is_inactive } map { $readers->{$_} } @probe;
+
+    # one memcache round trip for all of them; misses are loaded one by one
+    my $cached = LJ::User->cached_timeactive_multi(@visible);
+
+    foreach my $ru (@visible) {
+        my $active = $cached->{ $ru->userid } // $ru->get_timeactive;
 
         # no clustertrack2 row means they've never logged in since the account
         # was created, so creation time is the best "last active" we have
-        my $active = $ru->get_timeactive || $ru->timecreate;
+        $active ||= $ru->timecreate;
         return 'active' if $active && $active >= $cutoff;
     }
 

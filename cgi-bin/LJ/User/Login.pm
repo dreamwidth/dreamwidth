@@ -86,6 +86,23 @@ sub get_timeactive {
     return $active;
 }
 
+# name: LJ::User->cached_timeactive_multi
+# des:  look up the last active times of several users in memcache at once.
+# returns: hashref of userid => what get_timeactive would return, for the users
+#          found in memcache only; get_timeactive loads the rest.
+sub cached_timeactive_multi {
+    my ( $class, @users ) = @_;
+    my $mem = LJ::MemCache::get_multi( map { [ $_->userid, "timeactive:" . $_->userid ] } @users )
+        || {};
+
+    my %active;
+    foreach my $u (@users) {
+        my $val = $mem->{ "timeactive:" . $u->userid };
+        $active{ $u->userid } = $val if defined $val;
+    }
+    return \%active;
+}
+
 sub kill_all_sessions {
     my $u = shift
         or return 0;
