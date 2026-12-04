@@ -38,10 +38,6 @@ sub update_feed {
     return delay( $userid, 120, "non_statusvis_v" )
         unless $su->is_visible;
 
-    # we're a child process now, need to invalidate caches and
-    # get a new database handle
-    LJ::start_request();
-
     my $resp = get_content($urow) or return 0;
     return process_content( $urow, $resp );
 }
