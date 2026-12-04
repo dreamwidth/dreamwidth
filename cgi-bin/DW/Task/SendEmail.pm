@@ -135,7 +135,7 @@ sub work {
 
     # Drop any recipient domains that we don't support/aren't allowed, and don't allow
     # duplicate emails within 24 hours
-    my %recipients;
+    my @allowed;
     foreach my $rcpt (@$rcpts) {
         my ($domain) = ( defined $rcpt && $rcpt =~ /@(.+?)$/ ) ? ($1) : ();
         unless ($domain) {
@@ -150,20 +150,27 @@ sub work {
             next;
         }
 
-        # Stupid hack to prevent spamming people, check memcache to see if we've sent this
-        # email already to this user
-        my ( $email_md5, $body_md5 ) = ( md5_hex($rcpt), md5_hex($body) );
-        my $key = "email:$email_md5:$body_md5";
+        push @allowed, $rcpt;
+    }
 
-        my $sent = LJ::MemCache::get($key);
-        if ($sent) {
-            $log->debug( 'Duplicate email, skipping to: ', $rcpt );
-            DW::Stats::increment( 'dw.email.sent', 1, [ 'status:duplicate', 'via:smtp' ] );
-        }
-        else {
-            # Store the address we're sending to as well as the key to set in MemCache
-            # when we've successfully sent it (so we don't duplicate later).
-            $recipients{$rcpt} = $key;
+    # Stupid hack to prevent spamming people, check memcache to see if we've sent this
+    # email already to these users
+    my %recipients;
+    if (@allowed) {
+        my $body_md5 = md5_hex($body);
+        my %key_for  = map { $_ => "email:" . md5_hex($_) . ":$body_md5" } @allowed;
+        my $sent     = LJ::MemCache::get_multi( values %key_for ) || {};
+
+        foreach my $rcpt (@allowed) {
+            if ( $sent->{ $key_for{$rcpt} } ) {
+                $log->debug( 'Duplicate email, skipping to: ', $rcpt );
+                DW::Stats::increment( 'dw.email.sent', 1, [ 'status:duplicate', 'via:smtp' ] );
+            }
+            else {
+                # Store the address we're sending to as well as the key to set in MemCache
+                # when we've successfully sent it (so we don't duplicate later).
+                $recipients{$rcpt} = $key_for{$rcpt};
+            }
         }
     }
 
