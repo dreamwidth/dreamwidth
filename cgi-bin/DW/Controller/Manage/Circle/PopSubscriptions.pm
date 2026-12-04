@@ -133,9 +133,8 @@ sub popsubscriptions_handler {
         }
     }
 
-    # now that we have the count for all userids, we sort it and take the most popular 500
-    my @pop = sort { $count{$b} <=> $count{$a} } keys %count;
-    @pop = splice( @pop, 0, 500 );
+    # now that we have the count for all userids, we take the most popular 500
+    my @pop = _most_popular( \%count, 500 );
 
     # now we sort according to personal, community or feed account and only take the top 50 accounts
     # for this we need to lead the user objects
@@ -180,6 +179,25 @@ sub popsubscriptions_handler {
     $rv->{hasresults} = $numberpersonal + $numbercomms + $numberfeeds;
 
     return DW::Template->render_template( 'manage/circle/popsubscriptions.tt', $rv );
+}
+
+# Returns the first $max keys of %$count by descending count. Counts are small
+# positive integers (at most the number of circle members), so bucket the keys
+# by count instead of sorting them all. Keys with equal counts stay in hash
+# order, as the stable sort this replaced left them.
+sub _most_popular {
+    my ( $count, $max ) = @_;
+
+    my @by_count;
+    push @{ $by_count[ $count->{$_} ] }, $_ foreach keys %$count;
+
+    my @top;
+    for ( my $n = $#by_count ; $n > 0 && @top < $max ; $n-- ) {
+        push @top, @{ $by_count[$n] } if $by_count[$n];
+    }
+    splice( @top, $max ) if @top > $max;
+
+    return @top;
 }
 
 1;
