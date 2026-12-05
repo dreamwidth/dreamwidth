@@ -107,7 +107,17 @@ sub DayPage {
         }
     }
 
-    my $dbcr = LJ::get_cluster_reader($u);
+    # Prefer the definitive cluster reader so we can absorb the selected log2
+    # rows onto LJ::Entry singletons without serving deleted entries from a
+    # lagging replica. If the primary is unavailable, or the site configures
+    # the definitive reader to be a replica, verify each candidate through
+    # LJ::get_log2_row instead of absorbing.
+    my $dbcr     = LJ::get_cluster_def_reader($u);
+    my $from_def = !$LJ::DEF_READER_ACTUALLY_SLAVE{ $u->clusterid };
+    unless ($dbcr) {
+        $dbcr     = LJ::get_cluster_reader($u);
+        $from_def = 0;
+    }
     unless ($dbcr) {
         push @{ $opts->{'errors'} }, "Database temporarily unavailable";
         return;
@@ -118,7 +128,7 @@ sub DayPage {
     my $sth =
         $dbcr->prepare( "SELECT jitemid AS itemid, posterid, security, allowmask, "
             . "DATE_FORMAT(eventtime, \"$dateformat\") AS 'alldatepart', anum, "
-            . "DATE_FORMAT(logtime, \"$dateformat\") AS 'system_alldatepart' "
+            . "DATE_FORMAT(logtime, \"$dateformat\") AS 'system_alldatepart', eventtime, logtime "
             . "FROM log2 "
             . "WHERE journalid=$u->{'userid'} AND year=$year AND month=$month AND day=$day $secwhere "
             . "ORDER BY eventtime, logtime LIMIT 2000" );
@@ -141,6 +151,16 @@ ENTRY:
 
         my $ditemid   = $itemid * 256 + $anum;
         my $entry_obj = LJ::Entry->new( $u, ditemid => $ditemid );
+        if ($from_def) {
+
+            # keep the row on the entry, so that it isn't fetched again entry by entry
+            $entry_obj->absorb_row(%$item);
+        }
+        else {
+            next ENTRY
+                unless $entry_obj->valid
+                && ( $viewall || $entry_obj->visible_to( $remote, $viewsome ) );
+        }
 
         # don't show posts from suspended users or suspended posts
         next ENTRY if $entry_obj && $entry_obj->poster->is_suspended && !$viewsome;
