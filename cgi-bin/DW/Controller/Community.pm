@@ -177,8 +177,7 @@ sub list_handler {
         my $mod_queue         = $cu->get_mod_queue_count;
         my $should_show_queue = $cu->has_moderated_posting || $mod_queue;
         $comm_representation->{show_mod_queue_count} = $should_show_queue;
-        $comm_representation->{mod_queue_count}      = $cu->get_mod_queue_count
-            if $should_show_queue;
+        $comm_representation->{mod_queue_count}      = $mod_queue if $should_show_queue;
     }
 
     my @sorted_communities = sort { $a cmp $b }
