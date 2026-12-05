@@ -95,6 +95,18 @@ sub MonthPage {
     }
     LJ::load_userids_multiple( [ map { $_, \$pu{$_} } keys %pu ], [$u] );
 
+    # Load the props of the entries that may be shown, and the text of those
+    # that will be shown, in batches rather than one entry at a time. Each
+    # entry still loads its row as before: the rows selected above come from
+    # a reader that may lag behind.
+    my @entries = map { LJ::Entry->new( $u, ditemid => $_->{jitemid} * 256 + $_->{anum} ) }
+        grep {
+        my $pu = $pu{ $_->{posterid} };
+        $pu && ( $viewsome || !$pu->is_suspended )
+        } @items;
+    LJ::Entry->preload_props( \@entries );
+    LJ::Entry->preload_text( [ grep { !$_->is_suspended_for($remote) } @entries ] );
+
     my %day_entries;    # <day> -> [ Entry+ ]
 
     my $opt_text_subjects = S2::get_property_value( $ctx, "page_month_textsubjects" );

@@ -221,7 +221,9 @@ sub FriendsPage {
     my $hiddenentries = 0;
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_reading') );
 
-ENTRY:
+    # filter out suspended posters first, batch-load rows and props for the
+    # remaining entries' suspension checks, then load text only for visible entries
+    my @candidates;
     foreach my $item (@items) {
         my ( $friendid, $posterid, $itemid, $anum ) =
             map { $item->{$_} } qw(ownerid posterid itemid anum);
@@ -236,11 +238,28 @@ ENTRY:
         # get the poster user
         my $po = $posters{$posterid} || $friends{$posterid};
 
-        # don't allow posts from suspended users or suspended posts
-        if ( $po->is_suspended || ( $entry_obj && $entry_obj->is_suspended_for($remote) ) ) {
+        if ( $po->is_suspended ) {
             $hiddenentries++;    # Remember how many we've skipped for later
-            next ENTRY;
+            next;
         }
+        push @candidates, $entry_obj;
+    }
+
+    LJ::Entry->preload_rows( \@candidates );
+    LJ::Entry->preload_props( \@candidates );
+
+    my @visible;
+    foreach my $entry_obj (@candidates) {
+        if ( $entry_obj && $entry_obj->is_suspended_for($remote) ) {
+            $hiddenentries++;    # Remember how many we've skipped for later
+            next;
+        }
+        push @visible, $entry_obj;
+    }
+
+    LJ::Entry->preload_text( \@visible );
+
+    foreach my $entry_obj (@visible) {
 
         # reading page might need placeholder images
         $opts->{cleanhtml_extra} = {
