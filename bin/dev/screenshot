@@ -13,15 +13,25 @@
 #   --size WxH     viewport, width x height (default: 1280x1400)
 #   --restart      restart Starman first -- needed after adding/changing a route
 #                  (a running Starman won't pick up a new controller)
+#   --allow-error  exit 0 even if the page returns HTTP 400 or above
+#
+# Exit status (the PNG is still written for 2 and 3):
+#   0      captured; HTTP status below 400 or --allow-error (and logged in,
+#          with --user)
+#   2      the page returned HTTP 400 or above (and no --allow-error)
+#   3      --user was given but the capture is not logged in
+#   1      usage or setup error
 #
 # Examples:
 #   bin/dev/screenshot /login
-#   bin/dev/screenshot --user shotuser --password s3cret /manage/tags
+#   bin/dev/screenshot --user test_user --password dreamwidth /manage/tags
 #
 # On first run it installs Google Chrome (Google's signed apt repo) and
 # puppeteer-core into /opt/dw-screenshot; later runs reuse them.
 
 set -eu
+# Any setup failure exits 1, so exit codes 2 and 3 only ever describe a capture.
+trap 'exit 1' ERR
 
 DEPDIR=/opt/dw-screenshot
 PORT=8080
@@ -31,6 +41,7 @@ SIZE=1280x1400
 LOGIN_USER=""
 PASSWORD="${DW_SCREENSHOT_PASSWORD:-}"
 RESTART=0
+ALLOW_ERROR=0
 TARGET=""
 
 while [ $# -gt 0 ]; do
@@ -40,7 +51,8 @@ while [ $# -gt 0 ]; do
         --out)      OUT="$2";        shift 2 ;;
         --size)     SIZE="$2";       shift 2 ;;
         --restart)  RESTART=1;       shift ;;
-        -h|--help)  sed -n '3,28p' "$0"; exit 0 ;;
+        --allow-error) ALLOW_ERROR=1; shift ;;
+        -h|--help)  sed -n '3,30p' "$0"; exit 0 ;;
         -*)         echo "unknown option: $1" >&2; exit 1 ;;
         *)          TARGET="$1";     shift ;;
     esac
@@ -97,10 +109,19 @@ if [ -n "$LOGIN_USER" ]; then
     LOGGEDIN=$(awk '/ljloggedin/{print $NF}' "$JAR" || true)
     rm -f "$JAR"
     if [ -z "$MASTER" ]; then
-        echo "[screenshot] warning: login as '$LOGIN_USER' set no session (wrong password?)" >&2
+        echo "[screenshot] error: login as '$LOGIN_USER' set no session (wrong password?)" >&2
     fi
 fi
 
-# 5. Capture
-node "$LJHOME/bin/dev/screenshot.js" "$TARGET" "$OUT" "$SIZE" "$MASTER" "$LOGGEDIN"
-echo "$OUT"
+# 5. Capture. screenshot.js writes the PNG, then exits 2 for an HTTP error
+# status or 3 if --user was given but the page is not logged in.
+EXPECT_LOGIN=0
+if [ -n "$LOGIN_USER" ]; then EXPECT_LOGIN=1; fi
+RC=0
+node "$LJHOME/bin/dev/screenshot.js" "$TARGET" "$OUT" "$SIZE" "$MASTER" "$LOGGEDIN" \
+    "$ALLOW_ERROR" "$EXPECT_LOGIN" || RC=$?
+case "$RC" in
+    0 | 2 | 3) echo "$OUT" ;;
+    *) RC=1 ;;
+esac
+exit "$RC"

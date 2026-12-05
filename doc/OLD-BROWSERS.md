@@ -114,7 +114,7 @@ await wd("DELETE", "");
   so autosave can't write it back:
   ```bash
   perl -e 'require "$ENV{LJHOME}/cgi-bin/ljlib.pl";
-    my $u = LJ::load_user("shotuser"); $u->set_prop(entry_draft => ""); $u->clear_prop("draft_properties");'
+    my $u = LJ::load_user("test_user"); $u->set_prop(entry_draft => ""); $u->clear_prop("draft_properties");'
   ```
 - **Check `document.hasFocus()`** if focus behaviour looks wrong. It is false in a headless window.
 - **Set form values from script** when a key sequence is awkward. Set the element's `value`, then dispatch a
