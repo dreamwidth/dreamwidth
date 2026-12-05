@@ -2411,12 +2411,17 @@ sub Page {
     unless ( $u->prop('customtext_url') ) {
         $u->set_prop( 'customtext_url', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_url} );
     }
-    if (   !defined $u->prop('customtext_title')
-        || $u->prop('customtext_title') eq ''
-        || $u->prop('customtext_title') eq "Custom Text" )
+    if (
+        !$u->prop('customtext_title_blank')
+        && (   !defined $u->prop('customtext_title')
+            || $u->prop('customtext_title') eq ''
+            || $u->prop('customtext_title') eq "Custom Text" )
+        )
     {
         $u->set_prop( 'customtext_title', $opts->{ctx}->[S2::PROPS]->{text_module_customtext} );
     }
+    my $customtext_title = $u->prop('customtext_title_blank') ? '' : $u->prop('customtext_title')
+        // '';
 
     my $r = DW::Request->get;
     my $p = {
@@ -2443,7 +2448,7 @@ sub Page {
             memories => "$LJ::SITEROOT/tools/memories?user=$u->{user}",
         },
         'linklist'            => $linklist,
-        'customtext_title'    => escape_prop_value_ret( $u->prop('customtext_title'), 'plain' ),
+        'customtext_title'    => escape_prop_value_ret( $customtext_title, 'plain' ),
         'customtext_url'      => escape_prop_value_ret( $u->prop('customtext_url'), 'plain' ),
         'customtext_content'  => escape_prop_value_ret( $u->prop('customtext_content'), 'html' ),
         'views_order'         => [ 'recent', 'archive', 'read', 'tags', 'memories', 'userinfo' ],
