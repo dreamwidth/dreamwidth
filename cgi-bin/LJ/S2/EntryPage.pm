@@ -45,7 +45,7 @@ sub EntryPage {
             $remote->view_priv_check( $u, $get->{viewall} );
     }
 
-    my ( $entry, $s2entry ) = EntryPage_entry( $u, $remote, $opts );
+    my ( $entry, $s2entry, $tag_map ) = EntryPage_entry( $u, $remote, $opts );
     return if $opts->{'suspendeduser'};
     return if $opts->{'suspendedentry'};
     return if $opts->{'readonlyremote'};
@@ -149,7 +149,6 @@ sub EntryPage {
             $og .= qq{<meta property="article:author" content="$author_url"/>\n};
         }
 
-        my $tag_map = $entry->tag_map;
         if ($tag_map) {
             for my $tagname ( values %$tag_map ) {
                 $og .= qq{<meta property="article:tag" content="} . LJ::ehtml($tagname) . qq{"/>\n};
@@ -664,9 +663,10 @@ sub EntryPage_entry {
     my $subject = LJ::CleanHTML::quote_html( $entry->subject_html, $get->{nohtml} );
     my $event   = LJ::CleanHTML::quote_html( $entry->event_html,   $get->{nohtml} );
 
-    # load tags
+    # load tags; EntryPage uses them again for its OpenGraph tags
     my @taglist;
-    $event .= TagList( $entry->tag_map, $u, $itemid, $opts, \@taglist );
+    my $tag_map = $entry->tag_map;
+    $event .= TagList( $tag_map, $u, $itemid, $opts, \@taglist );
 
     if ( $entry->security eq "public" ) {
         $LJ::REQ_GLOBAL{'text_of_first_public_post'} = $event;
@@ -702,7 +702,7 @@ sub EntryPage_entry {
         }
     );
 
-    return ( $entry, $s2entry );
+    return ( $entry, $s2entry, $tag_map );
 }
 
 1;
