@@ -17,7 +17,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 197;
+use Test::More tests => 198;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
