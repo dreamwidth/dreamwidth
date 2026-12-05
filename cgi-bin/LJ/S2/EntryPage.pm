@@ -219,6 +219,7 @@ sub EntryPage {
     }
 
     my ( $last_talkid, $last_jid ) = LJ::get_lastcomment();
+    my $entry_logtime_unix = @comments ? $entry->logtime_unix : undef;
 
     my $convert_comments = sub {
         my ( $self, $destlist, $srclist, $depth ) = @_;
@@ -246,7 +247,7 @@ sub EntryPage {
             my $datetime = DateTime_unix( $com->{'datepost_unix'} );
             my $datetime_remote =
                 $tz_remote ? DateTime_tz( $com->{'datepost_unix'}, $tz_remote ) : undef;
-            my $seconds_since_entry = $com->{'datepost_unix'} - $entry->logtime_unix;
+            my $seconds_since_entry = $com->{'datepost_unix'} - $entry_logtime_unix;
             my $datetime_poster     = DateTime_tz( $com->{'datepost_unix'}, $pu );
 
             my $threadroot_url;
