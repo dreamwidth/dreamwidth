@@ -39,7 +39,7 @@ our %regex_choices = (
     api  => []
 );
 our %api_endpoints;         # ver => { string => hash }
-our %api_rest_endpoints;    # ver => { string => hash }
+our %api_rest_endpoints;    # ver => [ hash, ... ] in registration order
 
 our $T_TESTING_ERRORS;
 
@@ -169,12 +169,11 @@ sub get_call_opts {
         if ($endpoints_for_version) {
 
             # check for a match for each regex in this version
-            foreach my $regex ( keys %{$endpoints_for_version} ) {
+            foreach my $call_def ( @{$endpoints_for_version} ) {
 
                 # this actually checks the regex and, if there's a match,
                 # populates the @args with matched groups
-                if ( ( my @args = $uri =~ $regex ) ) {
-                    my $call_def = $endpoints_for_version->{$regex};
+                if ( ( my @args = $uri =~ $call_def->{regex} ) ) {
                     $call_opts->init_call_opts( $call_def, \@args );
                     return $call_opts;
                 }
@@ -632,6 +631,7 @@ sub register_api_rest_endpoint {
     my $hash = _apply_defaults(
         \%opts,
         {
+            regex  => qr/$string/,
             class  => $controller_class,
             sub    => $sub,
             format => 'json',
@@ -645,8 +645,13 @@ sub register_api_rest_endpoint {
     croak 'register_api_version requires all versions >= 1'
         if grep { $_ <= 0 } @$vers;
 
-    # Now register this string at all versions that they gave us.
-    $api_rest_endpoints{$_}->{$string} = $hash foreach @$vers;
+    # Now register this string at all versions that they gave us. Registering
+    # the same string again replaces the earlier endpoint.
+    foreach my $ver (@$vers) {
+        my $endpoints = $api_rest_endpoints{$ver} ||= [];
+        my ($i) = grep { $endpoints->[$_]->{regex} eq $hash->{regex} } 0 .. $#$endpoints;
+        $endpoints->[ $i // scalar @$endpoints ] = $hash;
+    }
 }
 
 # internal helper for speed construction ...
