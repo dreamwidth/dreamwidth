@@ -221,6 +221,16 @@ sub FriendsPage {
     my $hiddenentries = 0;
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_reading') );
 
+    # load the slugs (for entry links) of all listed entries at once
+    {
+        my @entries;
+        foreach my $item (@items) {
+            my $fr = $friends{ $item->{ownerid} } or next;
+            push @entries, LJ::Entry->new( $fr, ditemid => $item->{itemid} * 256 + $item->{anum} );
+        }
+        LJ::Entry->preload_slugs( \@entries );
+    }
+
 ENTRY:
     foreach my $item (@items) {
         my ( $friendid, $posterid, $itemid, $anum ) =

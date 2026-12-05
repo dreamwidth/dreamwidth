@@ -220,6 +220,10 @@ sub RecentPage {
         }
     }
 
+    # load the slugs (for entry links) of all listed entries at once
+    LJ::Entry->preload_slugs(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items ] );
+
     my $lastdate  = "";
     my $itemnum   = 0;
     my $lastentry = undef;

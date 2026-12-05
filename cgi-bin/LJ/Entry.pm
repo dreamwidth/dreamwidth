@@ -595,6 +595,56 @@ sub slug {
     return $self->{slug} = $slug;
 }
 
+# class method: load the slugs of many entries, possibly from several
+# journals, with one memcache round trip, instead of one per entry in slug.
+# Entries missing from memcache are loaded with one query per journal and
+# added to memcache; add, not set, so that a slug saved by another request
+# after the query is not overwritten.
+sub preload_slugs {
+    my ( $class, $entlist ) = @_;
+
+    my %seen;
+    my @need = grep { !$_->{_loaded_slug} && !$seen{$_}++ } @$entlist;
+    return unless @need;
+
+    my $memkey = sub {
+        my ( $jid, $jitemid ) = ( $_[0]->{u}->id, $_[0]->{jitemid} );
+        return [ $jid, "logslug:$jid:$jitemid" ];
+    };
+    my $mem = LJ::MemCache::get_multi( map { $memkey->($_) } @need ) || {};
+
+    my %miss;
+    foreach my $en (@need) {
+        my $mc = $mem->{ $memkey->($en)->[1] };
+        if ( defined $mc ) {
+            $en->{slug}         = $mc;
+            $en->{_loaded_slug} = 1;
+            next;
+        }
+        push @{ $miss{ $en->{u}->id } }, $en;
+    }
+
+    foreach my $entries ( values %miss ) {
+        my $u    = $entries->[0]{u};
+        my $in   = join( ',', map { '?' } @$entries );
+        my $sql  = "SELECT jitemid, slug FROM logslugs WHERE journalid = ? AND jitemid IN ($in)";
+        my $rows = eval {
+            $u->selectall_arrayref( $sql, undef, $u->id, map { $_->{jitemid} } @$entries );
+        };
+
+        # on a database error, leave these entries to slug, which reports it
+        next if !$rows || $u->err;
+
+        my %slugs = map { $_->[0] => $_->[1] } @$rows;
+        foreach my $en (@$entries) {
+            my $slug = $slugs{ $en->{jitemid} } // '';
+            LJ::MemCache::add( $memkey->($en), $slug );
+            $en->{slug}         = $slug;
+            $en->{_loaded_slug} = 1;
+        }
+    }
+}
+
 sub prop {
     my ( $self, $prop ) = @_;
     $self->_load_props unless $self->{_loaded_props};
