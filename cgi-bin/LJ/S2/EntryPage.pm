@@ -22,6 +22,7 @@ use DW;
 use lib DW->home . "/src/s2";
 use S2;
 use LJ::JSON;
+use LJ::Userpic;
 
 sub EntryPage {
     my ( $u, $remote, $opts ) = @_;
@@ -210,6 +211,19 @@ sub EntryPage {
     my @comments;
     if ( $p->{'entry'}->{'comments'}->{'enabled'} ) {
         @comments = LJ::Talk::load_comments( $u, $remote, "L", $itemid, $copts );
+    }
+
+    # The alt and title text of a comment's icon use the icon's description,
+    # which loads its poster's icon list. Fetch the lists of all the posters
+    # whose icons are shown with one memcache lookup, not one per poster.
+    if ( ( S2::get_property_value( $opts->{ctx}, 'userpics_position' ) // '' ) ne 'none' ) {
+        my @posters;
+        my @todo = @comments;
+        while ( my $com = shift @todo ) {
+            push @todo,    @{ $com->{children} || [] };
+            push @posters, $com->{upost} if defined $com->{picid} && $userpic{ $com->{picid} };
+        }
+        LJ::Userpic->preload_user_userpics( \@posters );
     }
 
     my $tz_remote;

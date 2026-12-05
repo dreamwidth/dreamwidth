@@ -639,8 +639,17 @@ sub get_cache {
         return [ map { LJ::Userpic->instance( $u, $_ ) } @{ $u->{_userpicids} } ];
     }
 
-    my $memkey = $class->memkey($u);
-    my $memval = LJ::MemCache::get($memkey);
+    # use the memcache data that preload_user_userpics fetched, if any, unless
+    # memcache reads are turned off (LJ::DB::no_cache)
+    my $memval;
+    my $cache = DW::Cache->request;
+    if ( $cache->has( 'userpic2', $u->id ) ) {
+        $memval = $cache->get( 'userpic2', $u->id ) unless $LJ::MemCache::GET_DISABLED;
+        $cache->remove( 'userpic2', $u->id );
+    }
+    else {
+        $memval = LJ::MemCache::get( $class->memkey($u) );
+    }
 
     # nothing found in cache, return undef
     return undef unless $memval;
@@ -657,6 +666,31 @@ sub get_cache {
 
     # return arrayref of LJ::Userpic instances
     return \@ret;
+}
+
+# Fetches the memcache data behind load_user_userpics for an arrayref of
+# users with one get_multi, instead of one get per user. The data is kept raw
+# for the request; get_cache uses it, as it would its own memcache get, only
+# if and when it is called for that user. Users missing from memcache are left
+# for load_user_userpics to load as before.
+sub preload_user_userpics {
+    my ( $class, $users ) = @_;
+    my $cache = DW::Cache->request;
+
+    my %need;
+    foreach my $u (@$users) {
+        next unless LJ::isu($u);
+        next if $u->is_expunged || $u->is_suspended;    # get never loads their icons
+        next if $u->{_userpicids} || $cache->has( 'userpic2', $u->id );
+        $need{ $u->id } = $u;
+    }
+    return unless %need;
+
+    my $mem = LJ::MemCache::get_multi( map { $class->memkey($_) } values %need ) || {};
+    foreach my $userid ( keys %need ) {
+        my $memval = $mem->{"userpic2:$userid"} or next;
+        $cache->set( 'userpic2', $userid, $memval );
+    }
 }
 
 # $class->memkey( $u )
@@ -1000,6 +1034,7 @@ sub delete_cache {
     LJ::MemCache::delete($memkey);
 
     delete $u->{_userpicids};
+    DW::Cache->request->remove( 'userpic2', $u->{'userid'} );
 
     # clear process cache
     $LJ::CACHE_USERPIC_INFO{ $u->{'userid'} } = undef;
