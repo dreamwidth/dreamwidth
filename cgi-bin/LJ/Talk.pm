@@ -1211,8 +1211,9 @@ sub load_comments {
     my @ids_to_preload = @posts_to_load;
     push @ids_to_preload, @subjects_to_load;
     my @to_preload = ();
+    my %preloaded;    # jtalkid -> LJ::Comment
     foreach my $jtalkid (@ids_to_preload) {
-        push @to_preload, LJ::Comment->new( $u, jtalkid => $jtalkid );
+        push @to_preload, $preloaded{$jtalkid} = LJ::Comment->new( $u, jtalkid => $jtalkid );
     }
     LJ::Comment->preload_props( $u, @to_preload );
 
@@ -1240,14 +1241,12 @@ sub load_comments {
         $users_to_load{ $posts->{$talkid}->{'posterid'} } ||= 0.5;    # only care about username
     }
 
-    # load meta-data
-    {
-        my %props;
-        LJ::load_talk_props2( $u->{'userid'}, \@posts_to_load, \%props );
-        foreach ( keys %props ) {
-            next unless $posts->{$_}->{'_show'};
-            $posts->{$_}->{'props'} = $props{$_};
-        }
+    # load meta-data, reusing the props preloaded above; copy them so that
+    # changes to the page data do not reach the comment singletons
+    foreach my $talkid (@posts_to_load) {
+        next unless $posts->{$talkid}->{'_show'};
+        my $props = $preloaded{$talkid}->props;
+        $posts->{$talkid}->{'props'} = {%$props} if %$props;
     }
 
     foreach (@posts_to_load) {
