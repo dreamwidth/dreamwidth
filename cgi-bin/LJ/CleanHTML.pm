@@ -41,6 +41,7 @@ sub mangle_email_address {
 #        'mode' => 'allow',
 #        'deny' => [qw(marquee)],
 #        'remove' => [qw()],
+#        'nonesting' => [qw(big)], # drop these tags (and their end tags) when one is already open
 #        'maximgwidth' => 100,
 #        'maximgheight' => 100,
 #        'keepcomments' => 1,
@@ -122,7 +123,6 @@ sub clean {
     my $auto_links  = !( $extractlinks || $opts->{noautolinks} );
 
     $auto_links  = 0 if $formatting ne 'html';
-    $cut         = 0 if $nodwtags;
     $at_mentions = 0 if $nodwtags;
 
     my $blocked_links =
@@ -163,6 +163,12 @@ sub clean {
     }
 
     $action{'script'} = "eat";
+
+    # Tags that can't be nested: a second <big> inside an open <big> is dropped,
+    # since stacked <big> tags grow the text without limit. %nested_dropped
+    # counts the dropped ones so their end tags are dropped too.
+    my %nonesting = map { $_ => 1 } @{ $opts->{nonesting} || [] };
+    my %nested_dropped;
 
     # if removing sizes, remove heading tags
     if ($remove_sizes) {
@@ -206,7 +212,8 @@ sub clean {
     # Create the HTML parser we'll use to navigate the text from here on out.
     # It numbers the tokens it hands out (1, 2, 3 ... in source order), so we can
     # say exactly which token a report or a lookup is about.
-    my $p = LJ::CleanHTML::NumberedTokens->new($data);
+    my $p = LJ::CleanHTML::NumberedTokens->new( $data,
+        start => "'S',tagname,attr,attrseq,text,token0" );
 
     # Set up state variables:
     my @canonical_urls;    # extracted links
@@ -258,7 +265,7 @@ sub clean {
 
     };
 
-    my $htmlcleaner = HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url );
+    my $htmlcleaner;    # built on first use; only meta and link tags need it
 
     my $eating_ljuser_span = 0;     # bool, if we're eating an ljuser span
     my $ljuser_text_node   = "";    # the last text node we saw while eating ljuser tags
@@ -497,9 +504,9 @@ TOKEN:
             }
 
             # do some quick checking to see if this is an email address/URL, and if so, just
-            # escape it and ignore it
+            # escape it and ignore it. token0 is the original tag name without attributes.
             if ( $tag =~ m!(?:\@|://)! ) {
-                $newdata .= LJ::ehtml("<$tag>");
+                $newdata .= LJ::ehtml("<$token->[5]>");
                 next;
             }
 
@@ -535,6 +542,16 @@ TOKEN:
                 next;
             }
 
+            if ( $nonesting{$tag} ) {
+                if ( $opencount{$tag} ) {
+                    $nested_dropped{$tag}++;
+                    next TOKEN;
+                }
+
+                # nothing of this tag is open any more, so no dropped end tags are pending
+                $nested_dropped{$tag} = 0;
+            }
+
             # force this specific instance of the tag to be allowed (for conditional)
             my $force_allow = 0;
 
@@ -561,16 +578,18 @@ TOKEN:
                 }
             }
 
-            # try to call HTMLCleaner's element-specific cleaner on this open tag
+            # try to call HTMLCleaner's element-specific cleaner on this open tag;
+            # the cleaner is built outside the eval, so a failure there still
+            # aborts clean
+            my $cleantag = $tag;
+            $cleantag =~ s/^.*://s;
+            $cleantag =~ s/[^\w]//g;
+            my $code = HTMLCleaner->can("CLEAN_$cleantag");
+            $htmlcleaner //= HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url )
+                if $code;
             my $clean_res = eval {
-                my $cleantag = $tag;
-                $cleantag =~ s/^.*://s;
-                $cleantag =~ s/[^\w]//g;
-                no strict 'subs';
-                my $meth = "CLEAN_$cleantag";
-                my $seq  = $token->[3];               # attribute names, listref
-                my $code = $htmlcleaner->can($meth)
-                    or return 1;
+                return 1 unless $code;
+                my $seq = $token->[3];    # attribute names, listref
                 return $code->( $htmlcleaner, $seq, $attr );
             };
             next if !$@ && !$clean_res;
@@ -1162,6 +1181,12 @@ TOKEN:
                 $disable_user_conversion = 0;
             }
 
+            # this closes a nested tag that we dropped, so drop it too
+            if ( $nested_dropped{$tag} ) {
+                $nested_dropped{$tag}--;
+                next TOKEN;
+            }
+
             my $allow;
             if ( $tag eq "lj-raw" && !$nodwtags ) {
                 $opencount{$tag}--;
@@ -1581,8 +1606,11 @@ sub ExpandLJURL {
     return "$LJ::SITEROOT/$uri";
 }
 
+# Subjects may contain strikeout (s, del). clean() closes any allowed tag left
+# open and drops stray closing tags, so misclosed markup cannot spill out of the
+# permalink anchor that archive views (e.g. month view) wrap around a subject.
 my $subject_eat    = [qw[ head title style layer iframe applet object xml param base ]];
-my $subject_allow  = [qw[a b i u em strong cite]];
+my $subject_allow  = [qw[a b i u em strong cite s del]];
 my $subject_remove = [qw[bgsound embed object caption link font noscript]];
 
 sub clean_subject {
@@ -1804,7 +1832,7 @@ sub get_okay_comment_tags {
 # ref: scalarref of text to clean, gets cleaned in-place
 # opts:  either a hashref of opts:
 #         - preformatted:  if true, don't insert breaks and auto-linkify
-#         - anon_comment:  don't linkify things, and prevent <a> tags
+#         - anon_comment:  don't linkify things, prevent <a> tags, and don't let <big> nest
 #       or, opts can just be a boolean scalar, which implies the performatted tag
 sub clean_comment {
     my ( $ref, $opts ) = @_;
@@ -1855,6 +1883,7 @@ sub clean_comment {
             textonly           => $opts->{textonly} ? 1 : 0,
             remove_positioning => 1,
             remove_abs_sizes   => $opts->{anon_comment},
+            nonesting          => $opts->{anon_comment} ? [qw( big )] : [],
         }
     );
 }
@@ -2021,18 +2050,11 @@ sub format_text_token {
     # placeholders that can survive the next few escaping steps. We'll
     # restore the URLs later as links.
     if ( $ctx->{auto_format} && $ctx->{auto_links} && !$ctx->{in_link} ) {
-        my $match = sub {
-            my $str = shift;
-            if ( $str =~ /^(.*?)(&(#39|quot|lt|gt)(;.*)?)$/ ) {
-                $url{ ++$urlcount } = $1;
-                return "&url$urlcount;$1&urlend;$2";
-            }
-            else {
-                $url{ ++$urlcount } = $str;
-                return "&url$urlcount;$str&urlend;";
-            }
+        my $placeholder = sub {
+            $url{ ++$urlcount } = $_[0];
+            return "&url$urlcount;$_[0]&urlend;";
         };
-        $text =~ s!(https?://[^\s\'\"\<\>]+[a-zA-Z0-9_/&=\-])! $match->( $1 ); !ge;
+        $text = LJ::auto_link_urls( $text, $placeholder );
     }
 
     # escape tags in text tokens.  shouldn't belong here!
@@ -2181,6 +2203,9 @@ sub convert_user_mentions {
     my $usertag = sub {
         my ( $orig, $user, $site ) = ( $_[0], $_[1], $_[2] || $LJ::DOMAIN );
 
+        # A fediverse handle is text, not two separate user mentions.
+        return $orig if index( $orig, '@', 1 ) >= 0;
+
         # atproto sites use FQDNs as usernames, so if the final segment of $site
         # refers to one, the rest of $site is actually a part of the username.
         my ( $atuser, $atsitename ) = split /\.([^.]+)$/, ( $orig =~ tr/@//dr );
@@ -2192,19 +2217,18 @@ sub convert_user_mentions {
         return $link->( $user, $site );
     };
 
-    # First pass is just to look for an edge case where an unescaped
-    # username that needs to be converted is the first item in the string.
-    $$ref =~ s!^(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?)(?=$|\W)!$usertag->($1, $2, $3)!mge;
+    # Consume a complete fediverse handle so neither component is converted.
+    my $mention = qr/(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?(?:\@[\w\-\.]+)?)/;
 
-    # Second pass is to look for all other occurrences of unescaped usernames.
+    # A negative lookbehind also matches at the start of the string.
     # If we find an escaped username, remove the escape sequence and continue.
     # We also have to look for (and explicitly ignore) Markdown-supported escape
     # sequences here, to avoid parsing edge cases like '\\@foo' incorrectly
     # (note that's two user-supplied backslashes).  That's why the (\\.) case is
     # actually (\\.) and not (\\\@).
-    $$ref =~ s!(\\.)|(?<=[^\w/])(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?)(?=$|\W)!
+    $$ref =~ s{(\\.)|(?<![\w/])$mention(?=$|\W)}{
         defined($1) ? ( $1 eq '\@' ? '@' : $1 ) : $usertag->($2, $3, $4)
-        !mge;
+        }mge;
 }
 
 # Keys available in opts hashref:

@@ -28,6 +28,7 @@ the same terms as Perl itself. For a copy of the license, please reference
 'perldoc perlartistic' or 'perldoc perlgpl'.
 """
 
+import hashlib
 import http.client
 import json
 import os
@@ -109,12 +110,13 @@ auto_merged = None
 dry_merged = 0
 
 
-def api(method, path, data=None):
+def api(method, path, data=None, read=False):
+    """A REST call. GETs, and other calls marked `read` (GraphQL queries), are retried."""
     for delay in (*RETRY_DELAYS, None):
         try:
             return request(method, path, data)
         except Exception as e:
-            if method != "GET" or delay is None or not transient(e):
+            if (method != "GET" and not read) or delay is None or not transient(e):
                 raise
             print(f"  GitHub API {method} {path.split('?')[0]} failed ({e}); retrying in {delay}s")
             time.sleep(delay)
@@ -141,6 +143,13 @@ def paged(path, key=None):
         if len(items) < 100:
             return out
         page += 1
+
+
+def graphql(query, **variables):
+    got = api("POST", "/graphql", {"query": query, "variables": variables}, read=True)
+    if got.get("errors"):
+        raise RuntimeError(f"GraphQL: {got['errors'][0].get('message')}")
+    return got["data"]
 
 
 def now():
@@ -230,6 +239,67 @@ def commands(pr, since, fixes_done=(), go_since=None):
               and parse_time(r["submitted_at"]) > go_since):
             go.append(who)
     return list(dict.fromkeys(go)), hold, changes, list(dict.fromkeys(fixing))
+
+
+# The same windows triage reads, so the key below is built from the same comments.
+REQUESTERS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      author { login }
+      reviews(last: 50) { nodes { author { login } state body submittedAt lastEditedAt } }
+      comments(last: 100) { nodes { author { login } body createdAt lastEditedAt databaseId } }
+      reviewThreads(last: 50) { nodes { path line originalLine
+        comments(last: 100) { nodes { author { login } body createdAt publishedAt lastEditedAt
+          databaseId } } } }
+    }
+  }
+}"""
+
+
+def requester_key(pr, requesters):
+    """A hash of the comments, review bodies and inline comments on the diff `requesters` (people
+    who asked for the change and aren't maintainers) have written on the PR, from a GraphQL `pr`
+    node; None if there are none. An inline comment's `where` isn't in the key: it moves as
+    commits land.
+
+    Triage judges whether these ask to hold the merge and records the key of the comments it judged
+    in the state line. This must build exactly the same key as triage's `requester_comments` and
+    `requester_key`; both are tested against the same fixture and hash."""
+    def login(node):
+        return ((node or {}).get("author") or {}).get("login")
+    who = set(requesters) - {login(pr)}
+    found = [{"id": f"comment-{c.get('databaseId')}", "by": login(c),
+              "at": max(c["createdAt"], c.get("lastEditedAt") or ""),
+              "body": (c.get("body") or "").strip()} for c in pr["comments"]["nodes"]]
+    found += [{"id": f"review-{r.get('submittedAt')}", "by": login(r),
+               "at": max(r.get("submittedAt") or "", r.get("lastEditedAt") or ""),
+               "state": r.get("state"), "body": (r.get("body") or "").strip()}
+              for r in pr["reviews"]["nodes"]]
+    # An inline comment's createdAt is when it was drafted; a review can publish it much later.
+    found += [{"id": f"inline-{c.get('databaseId')}", "by": login(c),
+               "at": max(c.get("publishedAt") or c["createdAt"], c.get("lastEditedAt") or ""),
+               "where": f"{t.get('path')}:{t.get('line') or t.get('originalLine')}",
+               "body": (c.get("body") or "").strip()}
+              for t in pr["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]]
+    comments = sorted((c for c in found if c["by"] in who
+                       and (c["body"] or c.get("state") == "CHANGES_REQUESTED")),
+                      key=lambda c: c["at"])
+    if not comments:
+        return None
+    raw = json.dumps([[c["id"], c["by"], c["at"], c.get("state"), c["body"]] for c in comments])
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def unread_requesters(number, state):
+    """Whether people who asked for the change have commented since triage judged their comments.
+    A state line without `requesters` comes from before triage recorded them: nothing to check."""
+    if not state.get("requesters"):
+        return False
+    owner, name = REPO.split("/")
+    got = graphql(REQUESTERS_QUERY, owner=owner, name=name, number=number)
+    pr = got["repository"]["pullRequest"]
+    return requester_key(pr, state["requesters"]) != state.get("requester_key")
 
 
 def ci_state(sha, ignore, required):
@@ -416,9 +486,8 @@ def decide(number, final_check=False):
                                          state.get("fix_failed_at"))
 
     def label(name):
-        # The final check re-runs this function; label once. A state from before triage sent its
-        # label has none, and then triage's own labels stand.
-        if not final_check and name:
+        # A state from before triage sent its label has none, and then triage's own labels stand.
+        if name:
             set_label(pr, name)
     print(f"  gates_ok={state['gates_ok']} needs_approval={state['needs_approval']} "
           f"ready={state['ready']} go={go} hold={hold} changes_requested={changes} fixing={fixing}")
@@ -438,7 +507,6 @@ def decide(number, final_check=False):
         label(state.get("label"))
         return set_next(comment, state["next"])
     if go:
-        label("bw: merging")
         reason = f"{', '.join(go)} approved it"
     elif state["ready"] and state.get("ready_since") and AUTO_MERGE:
         label(state.get("label"))
@@ -459,6 +527,10 @@ def decide(number, final_check=False):
 
     # Everything triage checked has passed. Re-check what can have changed since.
     problems = []
+    # First: text starting with the CI wait is kept by triage, and this part would then go stale.
+    if unread_requesters(number, state):
+        problems.append(f"{', '.join(state['requesters'])} (who asked for this) commented since "
+                        "my last check, and I read their comments before merging")
     if pr["draft"]:
         problems.append("it's a draft")
     ci = ci_state(state["head"], set(state.get("ignore_checks") or []),
@@ -473,6 +545,7 @@ def decide(number, final_check=False):
     if pr.get("mergeable") is False:
         problems.append("it has merge conflicts")
     if problems:
+        label(state.get("label"))
         return set_next(comment, f"**Not merged yet: {'; '.join(problems)}.** "
                                  f"I'll merge it once that's sorted.\n\n{FOOTER}")
     if waiting:
@@ -488,6 +561,7 @@ def decide(number, final_check=False):
     if decide(number, final_check=True) != "ok":
         return
     set_next(comment, f"**Merging: {reason}.**")
+    label("bw: merging")
     # Once a sweep has counted this hour's merges, each merge it asks for counts from the moment
     # it's asked for: one GitHub may have made counts even when its answer was lost.
     counted = auto_merged is not None
@@ -510,6 +584,7 @@ def decide(number, final_check=False):
             other = merge_commit(number)
             if other is not None:
                 return finish_merge(number, comment, other)
+            label(state.get("label"))
             return set_next(comment, f"**Merge failed.** GitHub said: {error_detail(e)}\n\n{FOOTER}")
         sha = None
         print(f"  merge answered {e.code}; checking whether it merged")

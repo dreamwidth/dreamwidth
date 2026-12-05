@@ -907,6 +907,36 @@ sub preload_props {
     }
 }
 
+# des: Class method. Fills the named userprops on many users from memcache in
+#      one round trip, as the memcache-hit path of preload_props would. Props
+#      that miss stay unloaded, so the next ->prop call loads them as usual.
+# args: arrayref of users, propname+
+sub preload_props_from_memcache {
+    my ( $class, $users, @props ) = @_;
+    return unless @LJ::MEMCACHE_SERVERS && $users && @props;
+
+    my %want;    # memkey => [ $u, $propname ]
+    foreach my $u (@$users) {
+        next unless LJ::isu($u) && !$u->is_expunged;
+        my $uid = $u->userid + 0 or next;
+        foreach my $name (@props) {
+            next if exists $u->{$name};
+            my $p = LJ::get_prop( "user", $name );
+            die "Invalid userprop $name passed to preload_props_from_memcache." unless $p;
+            $want{"uprop:$uid:$p->{id}"} = [ $u, $name ];
+        }
+    }
+    return unless %want;
+
+    my $mem =
+        LJ::MemCache::get_multi( map { [ $want{$_}->[0]->userid, $_ ] } sort keys %want ) || {};
+    foreach my $key ( keys %$mem ) {
+        next unless $want{$key} && defined $mem->{$key};
+        my ( $u, $name ) = @{ $want{$key} };
+        $u->{$name} = $mem->{$key};
+    }
+}
+
 # class method.  returns remote (logged in) user object.  or undef if
 # no session is active.
 sub remote {

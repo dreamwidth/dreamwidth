@@ -772,7 +772,8 @@ sub get_talk_data {
             $r->{'talkid'},        $r->{'parenttalkid'}, $r->{'posterid'},
             $r->{'datepost_unix'}, ord( $r->{'state'} ) );
 
-        $rp_ourcount++ if $r->{'state'} eq "A";
+        # comments are counted if they're 'A'pproved or 'F'rozen
+        $rp_ourcount++ if $r->{'state'} eq "A" || $r->{'state'} eq "F";
     }
     LJ::MemCache::set( $memkey, $memval );
     $lock->release;    # release before the separately-locked replycount fixup

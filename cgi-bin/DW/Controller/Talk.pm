@@ -1,6 +1,7 @@
 package DW::Controller::Talk;
 
 use strict;
+use LJ::Comment;
 use LJ::JSON;
 use DW::Controller;
 use DW::Auth::Login;
@@ -11,8 +12,12 @@ use DW::Formats;
 
 DW::Routing->register_string( '/talkpost_do', \&talkpost_do_handler, app => 1 );
 DW::Routing->register_string( '/talkmulti',   \&talkmulti_handler,   app => 1 );
-DW::Routing->register_string( '/talkscreen',  \&talkscreen_handler,  app => 1 );
-DW::Routing->register_string( '/delcomment',  \&delcomment_handler,  app => 1 );
+
+# no_cache: these pages carry a per-user form_auth token in their confirmation
+# forms, so shared caches must not store them (the pre-TT BML pages also set
+# nocache=>1).
+DW::Routing->register_string( '/talkscreen', \&talkscreen_handler, app => 1, no_cache => 1 );
+DW::Routing->register_string( '/delcomment', \&delcomment_handler, app => 1, no_cache => 1 );
 DW::Routing->register_rpc(
     "delcomment", \&delcomment_handler,
     format  => 'json',
@@ -1301,6 +1306,8 @@ sub talkscreen_handler {
     else {
         return error_ml('error.unknownmode');
     }
+
+    $vars->{threadlink} = LJ::Comment->new( $u, jtalkid => $qtalkid )->url if $vars->{done};
 
     return DW::Template->render_template( 'talkscreen.tt', $vars );
 }

@@ -79,6 +79,25 @@ test("polls, embeds, and tables the editor can't model are kept as raw blocks", 
     assertSurvives('<iframe src="http://example.com/v"></iframe>');
 });
 
+test("a posted poll's placeholder doesn't swallow what follows it", () => {
+    // Compared as exact text: normalized() would parse <poll-1> the same
+    // mistaken way and hide the problem.
+    const html = '<p>before</p><poll-35778>\n\n<cut text="more"><p>hidden</p></cut><p>after</p>';
+    const doc = importHTML(schema, html);
+    assert.equal(doc.child(1).type.name, "html_block");
+    assert.equal(doc.child(1).textContent, "<poll-35778>");
+    assert.equal(doc.child(2).type.name, "cut");
+    assert.equal(
+        exportHTML(schema, doc),
+        '<p>before</p>\n\n<poll-35778>\n\n<cut text="more"><p>hidden</p></cut>\n\n<p>after</p>'
+    );
+
+    // The old spelling, and a placeholder inside a preserved chunk.
+    assert.match(roundTrip("<lj-poll-2><p>x</p>"), /^<lj-poll-2>\n\n<p>x<\/p>$/);
+    const table = "<table><caption>c</caption><tbody><tr><td><poll-3></td></tr></tbody></table>";
+    assert.equal(roundTrip(table), table);
+});
+
 test("elements the schema has no model for are kept", () => {
     assertSurvives("<dl><dt>term</dt><dd>def</dd></dl>");
     assertSurvives("<p>x<wbr>y</p>");
@@ -197,4 +216,13 @@ test("nested identical generic elements are not merged into one", () => {
 test("nested equal generic elements are detected whatever the attribute order", () => {
     // Same two attributes, written in a different order: still equal marks.
     assertSurvives('<p><span class="x" style="color: red;">a <span style="color: red;" class="x">b</span></span></p>');
+});
+
+test("a blank paragraph saves as a blank line the page shows", () => {
+    // <p></p> takes no room on the page, though the editor shows a line.
+    const out = roundTrip("<p>one</p><p></p><p>two</p>");
+    assert.equal(out, "<p>one</p>\n\n<p><br></p>\n\n<p>two</p>");
+    const doc = importHTML(schema, out);
+    assert.equal(doc.child(1).content.size, 0);
+    assert.equal(roundTrip(out), out);
 });

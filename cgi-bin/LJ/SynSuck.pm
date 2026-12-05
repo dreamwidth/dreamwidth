@@ -38,10 +38,6 @@ sub update_feed {
     return delay( $userid, 120, "non_statusvis_v" )
         unless $su->is_visible;
 
-    # we're a child process now, need to invalidate caches and
-    # get a new database handle
-    LJ::start_request();
-
     my $resp = get_content($urow) or return 0;
     return process_content( $urow, $resp );
 }
@@ -69,13 +65,17 @@ sub readership {
 
     my $cutoff  = time() - $LJ::SYNSUCK_INACTIVE_READER_DAYS * 86400;
     my $readers = LJ::load_userids(@probe);
-    foreach my $id (@probe) {
-        my $ru = $readers->{$id} or next;
-        next if $ru->is_inactive;
+    my @visible = grep { $_ && !$_->is_inactive } map { $readers->{$_} } @probe;
+
+    # one memcache round trip for all of them; misses are loaded one by one
+    my $cached = LJ::User->cached_timeactive_multi(@visible);
+
+    foreach my $ru (@visible) {
+        my $active = $cached->{ $ru->userid } // $ru->get_timeactive;
 
         # no clustertrack2 row means they've never logged in since the account
         # was created, so creation time is the best "last active" we have
-        my $active = $ru->get_timeactive || $ru->timecreate;
+        $active ||= $ru->timecreate;
         return 'active' if $active && $active >= $cutoff;
     }
 
@@ -122,8 +122,11 @@ sub delay {
 
     my $dbh = LJ::get_db_writer();
 
+    # 'reset' discards the stored failcount, so only read it for the others
     my $failcount =
-        $dbh->selectrow_array( "SELECT failcount FROM syndicated WHERE userid=?", undef, $userid )
+        $backoff eq 'reset'
+        ? 0
+        : $dbh->selectrow_array( "SELECT failcount FROM syndicated WHERE userid=?", undef, $userid )
         || 0;
 
     if ( $backoff eq 'reset' ) {
@@ -312,9 +315,12 @@ sub parse_items_from_feed {
 
     # If the feed appears to be datestamped, resort chronologically,
     # from earliest to latest - oldest entries are posted first, below.
-    my $timesort = sub { LJ::mysqldate_to_time( $_[0]->{time} ) };
-    @items = sort { $timesort->($a) <=> $timesort->($b) } @items
-        if $items[0]->{time};
+    # Work out each item's time once, not on every comparison (and not at
+    # all for a single item, which the comparator never saw).
+    if ( @items > 1 && $items[0]->{time} ) {
+        my @times = map { LJ::mysqldate_to_time( $_->{time} ) } @items;
+        @items = @items[ sort { $times[$a] <=> $times[$b] } 0 .. $#items ];
+    }
 
     # take most recent 20
     splice( @items, 0, @items - $num ) if @items > $num;

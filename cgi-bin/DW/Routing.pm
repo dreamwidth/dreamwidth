@@ -78,10 +78,25 @@ This method should be directly returned by the caller if defined.
 =cut
 
 sub call {
-    my $class     = shift;
-    my $call_opts = $class->get_call_opts(@_);
+    my ( $class, %opts ) = @_;
 
+    # A journal page on a user subdomain looks for a user route twice for the
+    # same path: in app.psgi, then in DW::Controller::Journal->render. For a
+    # call with only a username and a path, whether a route matches depends
+    # only on the path, so remember those misses for the rest of the request.
+    my $r = DW::Request->get;
+    my ( $misses, $miss_key );
+    if ( $r && $opts{username} && !grep { $_ ne 'username' && $_ ne 'uri' } keys %opts ) {
+        $misses = $r->pnote('routing_misses');
+        $r->pnote( routing_misses => $misses = {} ) unless $misses;
+        $miss_key = $opts{uri} || $r->uri;
+        return undef if $misses->{$miss_key};
+    }
+
+    my $call_opts = $class->get_call_opts(%opts);
     return $class->call_hash($call_opts) if defined $call_opts;
+
+    $misses->{$miss_key} = 1 if $misses;
     return undef;
 }
 

@@ -35,7 +35,8 @@ import { tableEditing } from "prosemirror-tables";
 
 import { schema } from "./schema.js";
 import { importHTML, exportHTML } from "./serialize.js";
-import { buildNodeViews } from "./nodeviews.js";
+import { buildNodeViews, activeHtmlBlock, cutChips } from "./nodeviews.js";
+import { cutJoins } from "./commands.js";
 import { mentionsPlugin } from "./mentions.js";
 import { buildInputRules } from "./inputrules.js";
 import { buildKeymap } from "./keymap.js";
@@ -53,12 +54,12 @@ const DEFAULT_STRINGS = {
     blockParagraph: "Paragraph",
     blockHeading: "Heading",
     blockCode: "Code block",
-    blockHtml: "HTML block",
+    blockHtml: "HTML snippet",
     bold: "Bold",
     italic: "Italic",
     underline: "Underline",
     strike: "Strikethrough",
-    codeMark: "Code",
+    codeMark: "Monospace",
     link: "Link",
     image: "Image",
     user: "User or community",
@@ -100,10 +101,15 @@ const DEFAULT_STRINGS = {
     tableHeaderRow: "Toggle header row",
     tableHeaderCol: "Toggle header column",
     tableDelete: "Delete table",
-    cutEdit: "Edit",
     cutCaption: "Cut text",
     cutDefault: "Read more",
-    htmlBlockLabel: "HTML (kept as-is)",
+    htmlBlockLabel: "HTML snippet \u00b7 added to your entry as-is",
+    htmlBlockPlaceholder:
+        "Paste HTML here, such as an embed code. To show code as text, use Code block instead.",
+    pollLabel: "Poll",
+    pollPosted: "Poll #[[id]]",
+    pollView: "View poll",
+    pollEditHTML: "Edit HTML",
     cancel: "Cancel",
     ok: "OK",
     linkTitle: "Add link",
@@ -128,8 +134,9 @@ const instances = {};
 // Formats whose source the server auto-formats. Casual HTML turns newlines
 // into <br /> and links bare URLs, and it and Markdown turn @name into a user
 // tag. rte1 does none of that, so converting one of these to rich text has to
-// do it up front (see serialize.js), and converting back has to leave no source
-// newlines for the server to turn into extra line breaks. (The retired rte0
+// do it up front (see serialize.js), and converting back has to leave only
+// the newlines meant as line breaks, since the server turns every one into
+// a <br />. (The retired rte0
 // format is converted by the server before the editor ever sees it.)
 const CASUAL_FORMATS = { html_casual1: 1, html_casual0: 1 };
 const MENTION_FORMATS = { html_casual1: 1, markdown0: 1 };
@@ -177,6 +184,10 @@ export function mount(id, opts) {
         canEmbed: !!opts.canEmbed,
     });
 
+    // The text area is as tall as the text box it replaces, if that's on
+    // the page to measure; otherwise the stylesheet's height.
+    const boxHeight = textarea.offsetHeight;
+
     const wrapper = document.createElement("div");
     wrapper.className = "dw-editor";
     wrapper.appendChild(toolbar.dom);
@@ -201,6 +212,9 @@ export function mount(id, opts) {
             trailingNode(),
             pastePlugin(),
             tableEditing(),
+            activeHtmlBlock(),
+            cutJoins(schema),
+            cutChips(strings),
         ],
     });
 
@@ -250,8 +264,15 @@ export function mount(id, opts) {
                 if (opts.onInput) opts.onInput();
             }
         },
+        handleDOMEvents: {
+            focus: () => {
+                noNativeTableControls();
+                return false;
+            },
+        },
     });
     toolbar.update(instance.view);
+    if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
 
     // If the imported entry already ends in a cut (or other non-paragraph
     // block), seed the trailing paragraph now -- the plugin above only runs on
@@ -285,8 +306,23 @@ export function mount(id, opts) {
     return instance;
 }
 
+// Older Gecko browsers (Pale Moon, SeaMonkey, Firefox before 63) put their
+// own resize handles and row/column buttons on a table in an editable area.
+// Those change the DOM behind the editor's back, take the clicks meant for
+// the cells, and draw the buttons wherever the page's positioning lands them.
+// The setting belongs to the document's editor, which exists once something
+// editable has focus, so it is turned off then. Other browsers ignore it.
+function noNativeTableControls() {
+    try {
+        document.execCommand("enableObjectResizing", false, "false");
+        document.execCommand("enableInlineTableEditing", false, "false");
+    } catch (e) {
+        // Not supported: there is nothing to turn off.
+    }
+}
+
 // opts.toFormat: the format the entry is switching to. Leaving for casual HTML
-// needs newline-free output (see exportHTML), which unedited source may not
+// needs source written for it (see exportHTML), which unedited source may not
 // have, so that always rewrites the textarea. Any other destination reads the
 // same explicit HTML, so unedited text is left exactly as it was.
 export function unmount(id, opts) {

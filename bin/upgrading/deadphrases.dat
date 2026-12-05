@@ -3786,6 +3786,7 @@ general widget.support.submit.text_submit
 general widget.support.submit.yourmail
 general widget.support.submit.yourname
 general /support/submit.tt.help.text
+general /support/append_request.tt.bounced.success
 
 general /admin/supportcat/category.tt.field.allow_screened.label
 general /admin/supportcat/category.tt.field.basepoints.label
@@ -4921,3 +4922,7 @@ general fcklang.userprompt.user
 general /entry/image-dialog.tt.insertimage.alt.body
 general /entry/image-dialog.tt.insertimage.alt.faqlink
 general /admin/statushistory.tt.txt.truncated
+general /entry/form.tt.rte.cut.edit
+general /shop/account.tt.error.premiumconvert.postdate
+general /shop/account.tt.giftfor.deliverydate
+general /shop/renames.tt.giftfor.deliverydate

@@ -261,8 +261,8 @@ sub memadd_handler {
 
     # the template wraps the account switcher in its own form so it can carry
     # the entry identification along; controller()'s authas_form can't do that
-    $rv->{authas_html} =
-        LJ::make_authas_select( $remote, { authas => $memoryu->user, foundation => 1 } );
+    $rv->{authas_html} = LJ::make_authas_select( $remote,
+        { authas => $memoryu->user, foundation => 1, list => $rv->{authas_list} } );
 
     return error_ml('error.utf8') unless LJ::text_in($post);
 
