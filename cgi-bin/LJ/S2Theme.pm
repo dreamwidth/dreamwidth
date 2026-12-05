@@ -507,9 +507,17 @@ sub new {
     $self->{name} = LJ::Lang::ml( 's2theme.themename.default', { themeid => "#$themeid" } )
         unless $self->{name};
 
-    # get the coreid by first checking the user layers and then the public layers for the layout
-    my $pub     = LJ::S2::get_public_layers();
-    my $userlay = $opts{user} ? LJ::S2::get_layers_of_user( $opts{user} ) : "";
+    # get the coreid by first checking the user layers and then the public layers for the layout.
+    # layer ids are unique, so a public layout can't be a different layer of the user's: skip them
+    # unless %LJ::S2LID_REMAP is populated (get_layers_of_user repairs remapped user layer parents).
+    # (compare s2lid: the public layers hash also holds uniq aliases and autovivified entries)
+    my $pub = LJ::S2::get_public_layers();
+    my $is_public =
+        $pub->{ $self->{b2lid} } && ( $pub->{ $self->{b2lid} }->{s2lid} // 0 ) == $self->{b2lid};
+    my $userlay =
+        $opts{user} && ( !$is_public || %LJ::S2LID_REMAP )
+        ? LJ::S2::get_layers_of_user( $opts{user} )
+        : "";
     if ($using_layer_info) {
         my $layout_layer = LJ::S2::load_layer( $self->{b2lid} );
         $self->{coreid} = $layout_layer->{b2lid};

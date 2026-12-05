@@ -331,8 +331,15 @@ sub get_layout_name {
     my $layoutid = shift;
     my %opts     = @_;
 
-    my $pub     = LJ::S2::get_public_layers();
-    my $userlay = $opts{user} ? LJ::S2::get_layers_of_user( $opts{user} ) : "";
+    # layer ids are unique, so a public layout can't be a different layer of the user's: skip them
+    # unless %LJ::S2LID_REMAP is populated (get_layers_of_user repairs remapped user layer parents).
+    # (compare s2lid: the public layers hash also holds uniq aliases and autovivified entries)
+    my $pub       = LJ::S2::get_public_layers();
+    my $is_public = $pub->{$layoutid} && ( $pub->{$layoutid}->{s2lid} // 0 ) == $layoutid;
+    my $userlay =
+        $opts{user} && ( !$is_public || %LJ::S2LID_REMAP )
+        ? LJ::S2::get_layers_of_user( $opts{user} )
+        : "";
 
     my $layout_name;
     $layout_name = $pub->{$layoutid}->{name} if $pub->{$layoutid} && $pub->{$layoutid}->{name};
