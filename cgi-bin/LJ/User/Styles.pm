@@ -874,7 +874,72 @@ sub make_journal {
 
         my $mj;
 
-        eval { $mj = LJ::S2::make_journal( $u, $styleid, $view, $remote, $opts ); };
+        eval {
+            # Skip the new batch on conditional read/network requests so an
+            # If-Modified-Since 304 in FriendsPage never triggers extra cache
+            # misses or cluster reads (e.g. exclude_from_own_stats).
+            my $is_conditional_read =
+                   ( $view eq 'read' || $view eq 'network' )
+                && $opts->{header}
+                && $opts->{header}->{'If-Modified-Since'};
+            if ( $view ne 'res' && !$is_conditional_read ) {
+
+                # Rendering an S2 journal page reads these journal and viewer props
+                # one at a time, so batch them here after all early returns (vhost
+                # errors, tag redirects, suspended/deleted checks, feeds, stylesheets).
+                # FriendsPage's own batch, which runs after its If-Modified-Since 304
+                # check, still loads opt_imageundef, opt_cut_disable_reading,
+                # opt_imagelinks, opt_stylemine and opt_nctalklinks for the reading
+                # page; opt_nctalklinks also stays in RecentPage so Page() active-entry
+                # URLs are unchanged.
+                my $style_u      = $opts->{style_u} || $u;
+                my @style_props  = qw( use_journalstyle_entry_page use_journalstyle_icons_page );
+                my @page_u_props = qw( customtext_title customtext_url customtext_content );
+                push @page_u_props, @style_props if $style_u == $u;
+                push @page_u_props, qw( control_strip_display control_strip_color )
+                    unless $remote;
+                push @page_u_props, qw( init_bdate opt_usermsg )
+                    if $view ne 'icons';
+                push @page_u_props, qw( opt_tagpermissions opt_logcommentips )
+                    if $view eq 'lastn' || $view eq 'day' || $view eq 'entry' || $view eq 'reply';
+                push @page_u_props, 'sticky_entry' if $eff_view eq 'lastn';
+
+                my @page_remote_props;
+                if ($remote) {
+                    @page_remote_props = qw( timezone timeformat_24 exclude_from_own_stats );
+                    push @page_remote_props, @style_props
+                        if $style_u == $remote && $style_u != $u;
+                    if ( $view ne 'icons' ) {
+                        push @page_remote_props, qw( control_strip_display control_strip_color
+                            opt_ctxpopup opt_shortcuts opt_shortcuts_touch init_bdate );
+                    }
+                    if ( $view eq 'lastn' || $view eq 'day' ) {
+                        push @page_remote_props, qw( opt_stylemine opt_cut_disable_journal
+                            opt_no_quickreply comment_editor );
+                    }
+                    elsif ( $view eq 'entry' || $view eq 'reply' ) {
+                        push @page_remote_props, qw( opt_viewjournalstyle
+                            opt_no_quickreply comment_editor );
+                    }
+
+                    # on your own journal the viewer is usually the same object
+                    if ( $remote == $u ) {
+                        push @page_u_props, @page_remote_props;
+                        @page_remote_props = ();
+                    }
+                }
+
+                # The batch only saves round trips. If it fails (say a user's
+                # cluster is down), leave each prop to load when it is first
+                # read, as before, so props this view never reads can't break it.
+                eval { $u->preload_props(@page_u_props) };
+                eval { $remote->preload_props(@page_remote_props) } if @page_remote_props;
+                eval { $style_u->preload_props(@style_props) }
+                    if $style_u != $u && ( !$remote || $style_u != $remote );
+            }
+
+            $mj = LJ::S2::make_journal( $u, $styleid, $view, $remote, $opts );
+        };
         if ($@) {
             if ( $remote && $remote->show_raw_errors ) {
                 my $r = DW::Request->get;
