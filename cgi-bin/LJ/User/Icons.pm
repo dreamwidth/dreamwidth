@@ -477,10 +477,8 @@ Return the number of userpics.
 =cut
 
 sub get_userpic_count {
-    my $u     = shift or return undef;
-    my $count = scalar LJ::Userpic->load_user_userpics($u);
-
-    return $count;
+    my $u = shift or return undef;
+    return LJ::Userpic->count_user_userpics($u);
 }
 
 =head3 C<< $u->get_userpic_info( $opts ) >>
