@@ -648,12 +648,15 @@ sub get_talk_data {
 
     my $memkey  = [ $u->{'userid'}, "talk2:$u->{'userid'}:$nodetype:$nodeid" ];
     my $lockkey = $memkey->[1];
-    my $packed  = LJ::MemCache::get($memkey);
 
     # we check the replycount in memcache, the value we count, and then fix it up
     # if it seems necessary.
     my $rp_memkey = $nodetype eq "L" ? [ $u->{'userid'}, "rp:$u->{'userid'}:$nodeid" ] : undef;
-    my $rp_count = $rp_memkey ? LJ::MemCache::get($rp_memkey) : 0;
+
+    # both keys hash on the journal's userid, so fetch them in one request
+    my $mem      = LJ::MemCache::get_multi( $memkey, $rp_memkey // () ) || {};
+    my $packed   = $mem->{ $memkey->[1] };
+    my $rp_count = $rp_memkey ? $mem->{ $rp_memkey->[1] } : 0;
     $rp_count ||=
         0;   # avoid warnings, FIXME how can LJ::MemCache::get return undef or sg that is not undef?
 
