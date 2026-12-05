@@ -1027,6 +1027,7 @@ sub delete_cache {
 
     # clear process cache
     $LJ::CACHE_USERPIC_INFO{ $u->{'userid'} } = undef;
+    DW::Cache->request->remove( 'upicinf', $u->{'userid'} );
 }
 
 # delete this userpic
