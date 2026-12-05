@@ -81,10 +81,9 @@ sub edit_handler {
         if (@all_circle_userids) {
             my ( @person_userids, @comm_userids, @feed_userids );
 
-            # get sorted arrays
-            foreach
-                my $uid ( sort { $us->{$a}->display_name cmp $us->{$b}->display_name } keys %$us )
-            {
+            # get sorted arrays, finding each display name once
+            my %display_name = map { $_ => $us->{$_}->display_name } keys %$us;
+            foreach my $uid ( sort { $display_name{$a} cmp $display_name{$b} } keys %$us ) {
                 next if $is_banned{$uid} && !$view_banned;
 
                 my $other_u = $us->{$uid};
