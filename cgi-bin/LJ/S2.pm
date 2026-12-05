@@ -73,6 +73,14 @@ sub make_journal {
 
     $u->{'_s2styleid'} = ( $styleid && $styleid =~ /^\d+$/ ) ? $styleid + 0 : 0;
 
+    my $style_u = $opts->{style_u} || $u;
+    my $cap_u   = $opts->{'checkremote'} ? $remote : $u;
+
+    # If this page is known to render as a siteview without consulting the
+    # journal style, don't build the journal style's context only to discard it.
+    my $known_siteviews = siteviews_without_context( $view, $style_u, $cap_u );
+    $styleid = "siteviews" if $known_siteviews;
+
     # try to get an S2 context
     my $ctx =
         s2_context( $styleid, use_modtime => $use_modtime, u => $u, style_u => $opts->{style_u} );
@@ -91,15 +99,17 @@ sub make_journal {
 
     # let layouts disable EntryPage / ReplyPage, using the siteviews version
     # instead.  We may also have explicitly asked to use siteviews by the caller
-    my $style_u = $opts->{style_u} || $u;
-
     if (
-        !LJ::S2::use_journalstyle_entry_page( $style_u, $ctx )
-        && ( $view eq "entry" || $view eq "reply" )    # reply / entry page
-        || !LJ::S2::use_journalstyle_icons_page( $style_u, $ctx ) && ( $view eq "icons" )    # icons
-        || (
-            ( $view eq "entry" || $view eq "reply" )    # make sure capability supports it
-            && !LJ::get_cap( ( $opts->{'checkremote'} ? $remote : $u ), "s2view$view" )
+        !$known_siteviews
+        && (
+            !LJ::S2::use_journalstyle_entry_page( $style_u, $ctx )
+            && ( $view eq "entry" || $view eq "reply" )    # reply / entry page
+            || !LJ::S2::use_journalstyle_icons_page( $style_u, $ctx )
+            && ( $view eq "icons" )                        # icons
+            || (
+                ( $view eq "entry" || $view eq "reply" )    # make sure capability supports it
+                && !LJ::get_cap( $cap_u, "s2view$view" )
+            )
         )
         )
     {
@@ -1815,36 +1825,55 @@ sub get_journal_day_counts {
 
 sub use_journalstyle_entry_page {
     my ( $u, $ctx ) = @_;
-    return 0 if !$u || $u->is_syndicated;    # see sitefeeds/layout.s2
-    my $userprop = $u->prop('use_journalstyle_entry_page');
-
-    my $reparse_userprop = sub {
-
-        # We can't use a regular boolean for this, because "false"
-        # userprops are deleted, and it would always fall back to
-        # the style's previous setting in the negative case.
-        # So let's store this as 'Y' or 'N' and then reparse
-        # it to return the expected boolean value.
-
-        my $val = $userprop;
-        return 1 if $val && $val eq 'Y';
-        return 0 if $val && $val eq 'N';
-        return undef;    # unexpected or undefined value
-    };
-
-    my $reparsed;
-    $reparsed = $reparse_userprop->() if defined $userprop;
-    return $reparsed if defined $reparsed;
+    my $stored = stored_journalstyle_entry_page($u);
+    return $stored if defined $stored;
 
     # if the userprop isn't defined, or we got an unexpected value
     # check the current style for the legacy S2 prop, and then
     # set the userprop going forward
     $ctx ||= LJ::S2::s2_context( $u->{s2_style} ) or return undef;
     my $ctxval = $ctx->[S2::PROPS]->{use_journalstyle_entry_page};
-    $userprop = $ctxval ? 'Y' : 'N';
 
-    $u->set_prop( 'use_journalstyle_entry_page', $userprop );
-    return $reparse_userprop->();
+    $u->set_prop( 'use_journalstyle_entry_page', $ctxval ? 'Y' : 'N' );
+    return $ctxval ? 1 : 0;
+}
+
+# The part of use_journalstyle_entry_page that doesn't need a style context:
+# returns 1 or 0, or undef when the journal style has to decide.
+sub stored_journalstyle_entry_page {
+    my ($u) = @_;
+    return 0 if !$u || $u->is_syndicated;    # see sitefeeds/layout.s2
+
+    # We can't use a regular boolean for this, because "false"
+    # userprops are deleted, and it would always fall back to
+    # the style's previous setting in the negative case.
+    # So let's store this as 'Y' or 'N' and then reparse
+    # it to return the expected boolean value.
+    my $userprop = $u->prop('use_journalstyle_entry_page');
+    return 1 if $userprop && $userprop eq 'Y';
+    return 0 if $userprop && $userprop eq 'N';
+    return undef;    # unexpected or undefined value
+}
+
+# Returns true if a page in this view is sure to render as a siteview,
+# deciding as make_journal does but without the journal style's context.
+# Returns false whenever the answer depends on that context.
+sub siteviews_without_context {
+    my ( $view, $style_u, $cap_u ) = @_;
+    my $is_entry = $view eq "entry" || $view eq "reply";
+    return 0 unless $is_entry || $view eq "icons";
+
+    # make_journal asks use_journalstyle_entry_page for every view, and while
+    # the userprop is unset that stores it from the journal style's context.
+    my $entry_style = stored_journalstyle_entry_page($style_u);
+    return 0 unless defined $entry_style;
+
+    if ($is_entry) {
+        return !$entry_style || !LJ::get_cap( $cap_u, "s2view$view" );
+    }
+
+    # use_journalstyle_icons_page only reads the context once these pass
+    return !$style_u || $style_u->is_syndicated || !$style_u->prop('use_journalstyle_icons_page');
 }
 
 sub tracking_popup_js {
