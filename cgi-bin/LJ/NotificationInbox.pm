@@ -779,8 +779,15 @@ sub mark_all_read {
         @items = $self->unread_items;
     }
 
-    # Mark read
-    $_->mark_read foreach @items;
+    # Mark read, 500 per UPDATE, each expiring the unread count, so a failure
+    # leaves the count right for the chunks already stored; a folder can list
+    # an item twice (circle lists AddedToCircle and Birthday items again as
+    # encircled and birthday items)
+    my %seen;
+    my @unread = grep { !$_->read && !$seen{ $_->qid }++ } @items;
+    while ( my @chunk = splice( @unread, 0, 500 ) ) {
+        $chunk[0]->_set_state( 'R', @chunk[ 1 .. $#chunk ] );
+    }
     return @items;
 }
 

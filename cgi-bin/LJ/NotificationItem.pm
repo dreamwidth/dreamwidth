@@ -215,14 +215,17 @@ sub mark_unread {
     $self->_set_state('N');
 }
 
-# sets the state of this item
+# sets the state of this item, and of any more items of the same user passed
+# after the state, with one UPDATE
 sub _set_state {
-    my ( $self, $state ) = @_;
+    my ( $self, $state, @more ) = @_;
 
-    $self->owner->do( "UPDATE notifyqueue SET state=? WHERE userid=? AND qid=?",
-        undef, $state, $self->owner->id, $self->qid )
+    my @items = ( $self, @more );
+    my $qids  = join( ',', map { '?' } @items );
+    $self->owner->do( "UPDATE notifyqueue SET state=? WHERE userid=? AND qid IN ($qids)",
+        undef, $state, $self->owner->id, map { $_->qid } @items )
         or die $self->owner->errstr;
-    $self->{state} = $state;
+    $_->{state} = $state foreach @items;
 
     # expire unread cache
     my $userid = $self->u->id;
