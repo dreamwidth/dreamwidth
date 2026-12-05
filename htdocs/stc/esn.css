@@ -272,6 +272,11 @@ span.Pages input {
     max-width: 80%;
 }
 
+/* Use the dialog's text color, not a site skin's form label color. */
+.track-dialog label {
+    color: inherit;
+}
+
 .trackdialog .track_title, .ippu .track_title {
     font-weight: bold;
     margin: 4px;
