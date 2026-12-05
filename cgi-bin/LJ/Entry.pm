@@ -58,6 +58,8 @@ LJ::Entry
 #    posterid:   if _loaded_row
 #    comments:   arrayref of comment objects on this entry
 #    talkdata:   hash of raw comment data for this entry
+#    _preloaded_logtags: { jitemid => { kwid => tag } } from preload_tags,
+#                        removed by take_preloaded_logtags
 
 #    userpic
 
@@ -506,6 +508,46 @@ sub tags {
     return () unless $entry_taginfo;
 
     return values %$entry_taginfo;
+}
+
+# maximum number of entries whose tags preload_tags fetches at once
+our $PRELOAD_TAGS_BATCH = 100;
+
+# class method: load the tags of many entries, possibly from several journals,
+# with one LJ::Tags::get_logtagsmulti call per batch, instead of one
+# LJ::Tags::get_logtags call per entry.  take_preloaded_logtags returns them
+# once; after that, or if loading failed, callers load the tags themselves.
+sub preload_tags {
+    my ( $class, $entlist ) = @_;
+
+    # get_logtagsmulti fails for every entry if one journal has no cluster
+    my %seen;
+    my @need = grep { !$_->{_preloaded_logtags} && $_->{u}{clusterid} && !$seen{$_}++ } @$entlist;
+
+    while ( my @batch = splice( @need, 0, $PRELOAD_TAGS_BATCH ) ) {
+        my %idsbycluster;
+        push @{ $idsbycluster{ $_->{u}{clusterid} } }, [ $_->{u}{userid} + 0, $_->{jitemid} + 0 ]
+            foreach @batch;
+
+        my $tags = LJ::Tags::get_logtagsmulti( \%idsbycluster );
+        next unless $tags && ref $tags eq 'HASH';
+
+        # same shape as LJ::Tags::get_logtags( $u, $jitemid ); entries whose
+        # journal's tag list did not load are left for get_logtags to retry
+        foreach my $en (@batch) {
+            next unless DW::Cache->request->get( 'usertags', $en->{u}{userid} );
+            my $jitemid = $en->{jitemid} + 0;
+            $en->{_preloaded_logtags} = { $jitemid => $tags->{"$en->{u}{userid} $jitemid"} };
+        }
+    }
+}
+
+# returns what LJ::Tags::get_logtags( $journal, $jitemid ) would for this
+# entry, if preload_tags loaded it, and forgets it so that later lookups
+# see any tag changes; otherwise returns undef
+sub take_preloaded_logtags {
+    my $self = $_[0];
+    return delete $self->{_preloaded_logtags};
 }
 
 # returns true if loaded, zero if not.

@@ -2278,8 +2278,8 @@ sub Entry_from_entryobj {
     # override used moodtheme if necessary
     my $moodthemeid = $u->prop('opt_forcemoodtheme') eq 'Y' ? $u->moodtheme : $poster->moodtheme;
 
-    # tags loading and sorting
-    my $tags    = LJ::Tags::get_logtags( $journal, $jitemid );
+    # tags loading and sorting; the page may have loaded them already
+    my $tags    = $entry_obj->take_preloaded_logtags // LJ::Tags::get_logtags( $journal, $jitemid );
     my $taglist = [];
     $text .= TagList( $tags->{$jitemid}, $journal, $jitemid, $opts, $taglist );
     my $tagnav;
