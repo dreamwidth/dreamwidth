@@ -171,7 +171,11 @@ sub _settings_for_category {
     my ( $u, $category ) = @_;
     my @settings;
     for my $class ( @{ $category->{settings} } ) {
-        next unless eval "use $class; 1";
+
+        # require a file rather than compiling "use $class" on every view;
+        # require returns at once for a class that is already loaded
+        ( my $file = "$class.pm" ) =~ s{::}{/}g;
+        next unless eval { require $file; 1 };
         push @settings, $class if $class->should_render($u);
     }
     return @settings;
