@@ -190,6 +190,13 @@ sub RecentPage {
 
     die $err if $err;
 
+    # load rows and props in batches for the suspension checks below, then
+    # load text only for entries that will render
+    my @all_entries =
+        map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items;
+    LJ::Entry->preload_rows( \@all_entries );
+    LJ::Entry->preload_props( \@all_entries );
+
     # Prepare sticky entries for S2.
     # Only show sticky entry on first page of Recent Entries.
     # Do not show stickies unless they have the relevant permissions.
@@ -198,50 +205,57 @@ sub RecentPage {
     # On skip pages show sticky entries in place.
     my $show_sticky_entries =
         $skip == 0 && !$opts->{securityfilter} && !$opts->{tagids} && !$posteru_filter;
+    my @visible_stickies;
     if ($show_sticky_entries) {
         foreach my $sticky_entry ( $u->sticky_entries ) {
 
             # only show if visible to user
-            if ( $sticky_entry && $sticky_entry->visible_to( $remote, $get->{viewall} ) ) {
-
-                # create S2 entry object and show first on page
-                my $entry = Entry_from_entryobj( $u, $sticky_entry, $opts );
-
-                # sticky entry specific things
-                my $sticky_icon = Image_std('sticky-entry');
-                $entry->{_type}             = 'StickyEntry';
-                $entry->{sticky_entry_icon} = $sticky_icon;
-
-                # show on top of page
-                push @{ $p->{entries} }, $entry;
-            }
+            push @visible_stickies, $sticky_entry
+                if $sticky_entry && $sticky_entry->visible_to( $remote, $get->{viewall} );
         }
     }
 
-    my $lastdate  = "";
-    my $itemnum   = 0;
-    my $lastentry = undef;
-
-    $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
-
+    my $itemnum        = 0;
     my $sticky_entries = { map { $_ => 1 } $u->sticky_entry_active_ids };
+    my @visible_entries;
 
 ENTRY:
-    foreach my $item (@items) {
-        my ( $posterid, $itemid, $anum ) =
-            map { $item->{$_} } qw(posterid itemid anum);
+    foreach my $entry_obj (@all_entries) {
 
         # need to increment before possibly doing a next, so that the skiplinks will work
         $itemnum++;
 
-        my $ditemid = $itemid * 256 + $anum;
-        next if $itemnum > 0 && $show_sticky_entries && $sticky_entries->{$ditemid};
-
-        my $entry_obj = LJ::Entry->new( $u, ditemid => $ditemid );
+        next if $itemnum > 0 && $show_sticky_entries && $sticky_entries->{ $entry_obj->ditemid };
 
 # don't show posts from suspended users or suspended posts unless the user doing the viewing says to (and is allowed)
         next ENTRY if $entry_obj && $entry_obj->poster->is_suspended && !$viewsome;
         next ENTRY if $entry_obj && $entry_obj->is_suspended_for($remote);
+
+        push @visible_entries, $entry_obj;
+    }
+
+    LJ::Entry->preload_text( [ @visible_stickies, @visible_entries ] );
+
+    foreach my $sticky_entry (@visible_stickies) {
+
+        # create S2 entry object and show first on page
+        my $entry = Entry_from_entryobj( $u, $sticky_entry, $opts );
+
+        # sticky entry specific things
+        my $sticky_icon = Image_std('sticky-entry');
+        $entry->{_type}             = 'StickyEntry';
+        $entry->{sticky_entry_icon} = $sticky_icon;
+
+        # show on top of page
+        push @{ $p->{entries} }, $entry;
+    }
+
+    my $lastdate  = "";
+    my $lastentry = undef;
+
+    $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
+
+    foreach my $entry_obj (@visible_entries) {
 
         # create S2 entry, journal posted to is $u
         my $entry = $lastentry = Entry_from_entryobj( $u, $entry_obj, $opts );

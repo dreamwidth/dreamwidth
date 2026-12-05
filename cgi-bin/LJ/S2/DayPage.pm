@@ -127,17 +127,26 @@ sub DayPage {
 
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
 
-ENTRY:
-    foreach my $item (@items) {
-        my ( $posterid, $itemid, $anum ) =
-            map { $item->{$_} } qw(posterid itemid anum);
+    # load rows and props in batches for the suspension checks below, then
+    # load text only for entries that will render
+    my @entries = map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items;
+    LJ::Entry->preload_rows( \@entries );
+    LJ::Entry->preload_props( \@entries );
 
-        my $ditemid   = $itemid * 256 + $anum;
-        my $entry_obj = LJ::Entry->new( $u, ditemid => $ditemid );
+    my @visible;
+ENTRY:
+    foreach my $entry_obj (@entries) {
 
         # don't show posts from suspended users or suspended posts
         next ENTRY if $entry_obj && $entry_obj->poster->is_suspended && !$viewsome;
         next ENTRY if $entry_obj && $entry_obj->is_suspended_for($remote);
+
+        push @visible, $entry_obj;
+    }
+
+    LJ::Entry->preload_text( \@visible );
+
+    foreach my $entry_obj (@visible) {
 
         # create S2 Entry object
         my $entry = Entry_from_entryobj( $u, $entry_obj, $opts );
