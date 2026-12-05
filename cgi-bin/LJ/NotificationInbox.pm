@@ -22,6 +22,7 @@ use Carp qw(croak);
 use Log::Log4perl;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
+use DW::Cache;
 use DW::Stats;
 use LJ::NotificationItem;
 use LJ::Event;
@@ -263,6 +264,16 @@ sub count {
 sub unread_count {
     my $self = shift;
 
+    # the site skin, nav menu and control strip all ask for this on one page
+    my $memo = DW::Cache->request->get( 'inbox_unread_count', $self->{uid} );
+    return $memo if defined $memo;
+
+    return DW::Cache->request->set( 'inbox_unread_count', $self->{uid}, $self->_unread_count );
+}
+
+sub _unread_count {
+    my $self = shift;
+
     # cached unread count
     my $unread = LJ::MemCache::get( $self->_unread_memkey );
 
@@ -413,6 +424,7 @@ sub expire_cache {
 
     LJ::MemCache::delete( $self->_memkey );
     LJ::MemCache::delete( $self->_unread_memkey );
+    DW::Cache->request->remove( 'inbox_unread_count', $self->{uid} );
 }
 
 # FIXME: make this faster
