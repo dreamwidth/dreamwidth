@@ -886,11 +886,13 @@ sub preview_comment_args {
     my $cleansubject = $comment->{subject};
     LJ::CleanHTML::clean_subject( \$cleansubject );
 
-    my $cleanbody = $comment->{body};
+    my $cleanbody    = $comment->{body};
+    my $anon_comment = LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal );
     LJ::CleanHTML::clean_comment(
         \$cleanbody,
         {
-            anon_comment => LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal ),
+            anon_comment => $anon_comment,
+            nocss        => $anon_comment,
             preformatted => $comment->{preformat},
             admin_post   => $comment->{admin_post},
             editor       => $comment->{editor},

@@ -1,8 +1,9 @@
 # t/plack-talkpost.t
 #
 # Tests for comment posting previews through /talkpost_do: a preview reflects
-# the entry and parent as the commenter would see them, and the unscreen-parent
-# option follows the same permission check as the form control that offers it.
+# the entry and parent as the commenter would see them and cleans the comment as
+# publishing it would, and the unscreen-parent option follows the same permission
+# check as the form control that offers it.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -132,6 +133,28 @@ with_fake_memcache {
         @unscreened = ();
         $talkpost->( $owner, $public, $screened, unscreen_parent => 1 );
         ok( scalar @unscreened, 'unscreen-parent option works with permission' );
+
+        # 3. A preview strips what publishing would: an anonymous comment gets
+        #    no inline styles, while a user's keeps them.
+        my $styled    = '<p style="color: red">STYLED_TOKEN</p>';
+        my $published = $public->t_enter_comment( body => $styled, editor => 'rte1' )->body_html;
+        unlike( $published, qr/color/, 'a published anonymous comment has no inline style' );
+
+        for my $viewer ( undef, $stranger ) {
+            my $res = $talkpost->(
+                $viewer, $public, undef,
+                submitpreview => 1,
+                body          => $styled,
+                prop_editor   => 'rte1',
+            );
+            my ($shown) = $res->content =~ m!(<p[^>]*>STYLED_TOKEN</p>)!;
+            if ($viewer) {
+                like( $shown, qr/color/, "a user's preview keeps the inline style" );
+            }
+            else {
+                is( $shown, $published, 'an anonymous preview matches the published comment' );
+            }
+        }
     };
 };
 
