@@ -170,36 +170,49 @@ function isLayout(node) {
 }
 
 // The visible text of clipboard HTML, as written: a line to each block, empty
-// if the block is, and a line break for each <br>. Not read through the schema,
-// which holds some elements as something other than their text and collapses
-// white space. Nothing in a template's content gets loaded.
+// if the block is, and a line break for each <br>. Line breaks made that way
+// are dropped before the first text and after the last, so markup with no text
+// gives "". Not read through the schema, which holds some elements as something
+// other than their text and collapses white space. Nothing in a template's
+// content gets loaded.
 function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    const lines = [];
-    let line = null; // the one being gathered, if any
-    const add = (text) => {
-        line = (line || "") + text;
+    let out = "";
+    let from = null; // where the first text begins
+    let to = 0; // where the last one ends
+    let lines = 0; // how many have ended
+    let open = false; // whether one is being gathered
+    const add = (str) => {
+        if (!open && lines) out += "\n";
+        open = true;
+        out += str;
     };
     const endLine = () => {
-        if (line !== null) lines.push(line);
-        line = null;
+        if (open) lines++;
+        open = false;
     };
     const walk = (parent) =>
         parent.childNodes.forEach((node) => {
-            if (node.nodeType == 3 && !isLayout(node)) add(node.data);
+            if (node.nodeType == 3 && !isLayout(node)) {
+                add(node.data);
+                if (from === null) from = out.length - node.data.length;
+                to = out.length;
+            }
             if (node.nodeType != 1 || UNSEEN.has(node.localName)) return;
             if (node.localName == "br") return add("\n");
             if (!BLOCK_LEVEL.has(node.localName)) return walk(node);
             endLine();
-            const before = lines.length;
+            const before = lines;
             walk(node);
             endLine();
-            if (lines.length == before) lines.push("");
+            if (lines == before) {
+                add("");
+                endLine();
+            }
         });
     walk(tpl.content);
-    endLine();
-    return lines.join("\n");
+    return from === null ? "" : out.slice(from, to);
 }
 
 // Put a dropped slice where ProseMirror would have: at the nearest place to the

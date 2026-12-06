@@ -18472,19 +18472,29 @@ var DWEditor = (() => {
   function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    const lines = [];
-    let line = null;
-    const add = (text) => {
-      line = (line || "") + text;
+    let out = "";
+    let from2 = null;
+    let to = 0;
+    let lines = 0;
+    let open = false;
+    const add = (str) => {
+      if (!open && lines)
+        out += "\n";
+      open = true;
+      out += str;
     };
     const endLine = () => {
-      if (line !== null)
-        lines.push(line);
-      line = null;
+      if (open)
+        lines++;
+      open = false;
     };
     const walk2 = (parent) => parent.childNodes.forEach((node) => {
-      if (node.nodeType == 3 && !isLayout(node))
+      if (node.nodeType == 3 && !isLayout(node)) {
         add(node.data);
+        if (from2 === null)
+          from2 = out.length - node.data.length;
+        to = out.length;
+      }
       if (node.nodeType != 1 || UNSEEN.has(node.localName))
         return;
       if (node.localName == "br")
@@ -18492,15 +18502,16 @@ var DWEditor = (() => {
       if (!BLOCK_LEVEL.has(node.localName))
         return walk2(node);
       endLine();
-      const before = lines.length;
+      const before = lines;
       walk2(node);
       endLine();
-      if (lines.length == before)
-        lines.push("");
+      if (lines == before) {
+        add("");
+        endLine();
+      }
     });
     walk2(tpl.content);
-    endLine();
-    return lines.join("\n");
+    return from2 === null ? "" : out.slice(from2, to);
   }
   function insertDrop(view, event, slice2, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });

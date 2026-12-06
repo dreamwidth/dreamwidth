@@ -433,6 +433,9 @@ test("a paste with no plain text stays inside the HTML block, as its text", () =
     const cases = [
         ["<p>one</p>\n<p>two</p>", "one\ntwo"],
         ["<p>a</p><p></p><p>b</p>", "a\n\nb"],
+        ["<p></p><p>middle</p><p></p>", "middle"],
+        // nothing to read, so the selection stays as it was
+        ['<p><img src="one.png"></p><p><img src="two.png"></p>', "source"],
         ['<p><user name="person">Visible username</user> after</p>', "Visible username after"],
         ['<p data-pm-slice="1 1 []">one    two</p>', "one    two"],
         // as a word processor sends it
