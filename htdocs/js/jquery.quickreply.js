@@ -186,6 +186,18 @@ jQuery(function($) {
             e.stopPropagation();
 
             var sent = replyState();
+            function unchanged() {
+                return JSON.stringify(replyState()) === JSON.stringify(sent);
+            }
+
+            // The form can be moved to another reply before the answer comes,
+            // so where the answer belongs is settled now.
+            var $container = $("#qrdiv").parent();
+            var $links = $("[data-quickreply-target='" + $container.data("quickreply-container") + "']");
+            var $readLink = $links.find(".entry-readlink a");
+            function formIsHere() {
+                return $("#qrdiv").parent()[0] === $container[0];
+            }
 
             $("#submitpost").ajaxtip() // init
             .ajaxtip( "load", {
@@ -198,25 +210,24 @@ jQuery(function($) {
 
                     success: function( data, status, jqxhr ) {
                         if ( data.error ) {
-                            if ( data.error === "Client error: Message looks like spam" ) {
+                            if ( data.error === "Client error: Message looks like spam" && unchanged() ) {
                                 // It just wants a captcha; disable ajax and take the long way around.
                                 $form.data("stayOnPage", false).submit();
                             } else {
                                 // Go bother grandma cuz mom don't care.
-                                $("#submitpost").ajaxtip( "error", data.error );
+                                var $at = formIsHere() ? $("#submitpost") : $links.first();
+                                $at.ajaxtip().ajaxtip( "error", data.error );
                             }
                         } else {
-                            var $container = $("#qrdiv").parent();
-                            var $readLink = $("[data-quickreply-target='" + $container.data("quickreply-container") + "'] .entry-readlink a");
                             $container
                                 .slideUp(function() {
-                                    // reset form. With rich text on either side of
-                                    // the post, only if the form still holds exactly
-                                    // what was posted: the editor can't be refilled
-                                    // by undo once reset.
-                                    var now = replyState();
-                                    var rich = sent[4] === "rte1" || now[4] === "rte1";
-                                    if ( !rich || JSON.stringify(now) === JSON.stringify(sent) ) {
+                                    // reset form, unless it's on another reply by
+                                    // now. With rich text on either side of the
+                                    // post, only if it still holds exactly what was
+                                    // posted: the editor can't be refilled by undo
+                                    // once reset.
+                                    var rich = sent[4] === "rte1" || replyState()[4] === "rte1";
+                                    if ( formIsHere() && ( !rich || unchanged() ) ) {
                                         $("#subject").val("");
                                         if ( window.DWEditor ) DWEditor.reset("body");
                                         $("#body").val("");
