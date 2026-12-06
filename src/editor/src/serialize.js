@@ -831,6 +831,15 @@ function walk(parent) {
 const URL_RE = /(https?:\/\/[^\s'"<>]+[a-zA-Z0-9_/&=-])/g;
 const MENTION_RE = /(^|[^\w/])@([\w-]+)(?:\.([\w.-]*[\w-]))?(?=$|\W)/gm;
 
+// Bluesky's full handle contains dots of its own. Match the site suffix
+// separately, using the same handle syntax as DW::External::Site::Atproto.
+const BLUESKY_MENTION_RE =
+    /^(?<username>(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?)\.(?<site>bsky(?:\.app)?)$/;
+
+export function splitBlueskyMention(query) {
+    return BLUESKY_MENTION_RE.exec(query.toLowerCase())?.groups;
+}
+
 function userPlaceholder(name, site) {
     const el = document.createElement("dw-user");
     el.setAttribute("name", name);
@@ -843,12 +852,14 @@ function mentionsIn(text, sites, out) {
     let m;
     MENTION_RE.lastIndex = 0;
     while ((m = MENTION_RE.exec(text))) {
-        const site = m[3] ? m[3].toLowerCase() : "";
-        // An unknown site means the server leaves it as literal text.
-        if (site && !(sites && sites.indexOf(site) >= 0)) continue;
         const start = m.index + m[1].length;
+        const bluesky = splitBlueskyMention(text.slice(start + 1, MENTION_RE.lastIndex));
+        const name = bluesky ? bluesky.username : m[2];
+        const site = bluesky ? bluesky.site : (m[3] || "").toLowerCase();
+        // Only convert mentions for sites the editor knows about.
+        if (site && !sites?.includes(site)) continue;
         if (start > last) out.push(document.createTextNode(text.slice(last, start)));
-        out.push(userPlaceholder(m[2], site));
+        out.push(userPlaceholder(name, site));
         last = m.index + m[0].length;
     }
     if (last < text.length) out.push(document.createTextNode(text.slice(last)));

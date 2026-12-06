@@ -67,14 +67,15 @@ my $rte_user_icons = do {
     );
 
     # Key by every recognized domain *and* alias (twitter, x, fb, ...) so the
-    # editor's @user.site autocomplete accepts exactly what markdown does, and
-    # each alias shows its canonical site's head icon. Probing the badge needs a
-    # user object, which atproto sites refuse for a dummy handle; fall back to
-    # the generic icon there so the domain is still offered for autocomplete.
+    # editor's @user.site autocomplete knows the same sites as Markdown, and
+    # each alias shows its canonical site's head icon. Some sites (such as
+    # Bluesky) require a fully qualified handle to construct the badge's user.
     my %site_icons;
     foreach my $domain ( DW::External::Site->get_domains ) {
         my $icon;
-        if ( my $eu = DW::External::User->new( user => "example", site => $domain ) ) {
+        my $eu = DW::External::User->new( user => "example", site => $domain )
+            || DW::External::User->new( user => "example.invalid", site => $domain );
+        if ($eu) {
             if ( my $badge = eval { $eu->site->badge_image($eu) } ) {
                 $icon = {
                     url    => LJ::CleanHTML::https_url( $badge->{url} ),

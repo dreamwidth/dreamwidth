@@ -77,3 +77,33 @@ test("the table menu's header items act on the first row and column, wherever th
         textarea.remove();
     }
 });
+
+test("selecting a Bluesky mention saves the complete handle and site", () => {
+    const textarea = document.createElement("textarea");
+    textarea.id = "bluesky-mention-test";
+    document.body.appendChild(textarea);
+    const { view } = mount(textarea.id, {
+        icons: { sites: { bsky: {}, "bsky.app": {}, "bsky.social": {} } },
+    });
+    // jsdom has no layout for anchoring the suggestions to the cursor.
+    view.coordsAtPos = () => ({ left: 0, bottom: 0 });
+    view.focus();
+
+    try {
+        for (const [typed, handle, site] of [
+            ["@dreamwidth.org.bsky", "dreamwidth.org", "bsky"],
+            ["@dreamwidth.org.bsky.app", "dreamwidth.org", "bsky.app"],
+            ["@writer.bsky.social", "writer", "bsky.social"],
+            ["@long-name-on-a-custom-domain.example.org.bsky", "long-name-on-a-custom-domain.example.org", "bsky"],
+        ]) {
+            view.dispatch(view.state.tr.insertText(typed, 1, view.state.doc.content.size - 1));
+            const suggestion = document.querySelector(".dw-editor-mention-active");
+            assert.ok(suggestion, typed);
+            suggestion.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+            assert.ok(getHTML(textarea.id).includes(`<user name="${handle}" site="${site}">`), typed);
+        }
+    } finally {
+        unmount(textarea.id);
+        textarea.remove();
+    }
+});
