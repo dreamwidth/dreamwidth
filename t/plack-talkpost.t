@@ -134,6 +134,14 @@ with_fake_memcache {
         $talkpost->( $owner, $public, $screened, unscreen_parent => 1 );
         ok( scalar @unscreened, 'unscreen-parent option works with permission' );
 
+        # A reply sent back to be corrected still offers it.
+        my $res = $talkpost->( $owner, $public, $screened, body => '' );
+        like(
+            $res->content,
+            qr/name=['"]unscreen_parent['"]/,
+            'the reply form shown with errors offers to unscreen the parent'
+        );
+
         # 3. A preview strips what publishing would: an anonymous comment gets
         #    no inline styles, while a user's keeps them.
         my $styled    = '<p style="color: red">STYLED_TOKEN</p>';

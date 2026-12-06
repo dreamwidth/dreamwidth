@@ -446,7 +446,7 @@ sub talkpost_do_handler {
 
         $sth = $dbcr->prepare(
             "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
-        $sth->execute( $journalu->{userid}, $POST->{itemid} + 0 );
+        $sth->execute( $journalu->{userid}, $parenttalkid );
         $parpost = $sth->fetchrow_hashref;
 
         # yer a reply page, Harry. (keep consistent behavior by loading same
