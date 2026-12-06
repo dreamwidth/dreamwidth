@@ -63,6 +63,19 @@ sub helper_preload {
     eval { $p->DESTROY(); };
 }
 
+# HTML::Parser decodes character references in text and attribute values.
+# Byte input needs utf8_mode, so a reference like &#x1F600; or &eacute; decodes
+# to UTF-8 bytes that match the literal UTF-8 around it; without it the parser
+# emits Latin-1 bytes or wide characters, and an attribute that mixes literal
+# text with references ends up in two encodings. Perl character input already
+# decodes consistently, so it stays in character mode.
+sub _new_html_parser {
+    my ( $class, $data, @args ) = @_;
+    my $parser = $class->new( $data, @args );
+    $parser->utf8_mode( !utf8::is_utf8($$data) );
+    return $parser;
+}
+
 # this treats normal characters and &entities; as single characters
 # also treats UTF-8 chars as single characters
 my $onechar;
@@ -212,8 +225,8 @@ sub clean {
     # Create the HTML parser we'll use to navigate the text from here on out.
     # It numbers the tokens it hands out (1, 2, 3 ... in source order), so we can
     # say exactly which token a report or a lookup is about.
-    my $p = LJ::CleanHTML::NumberedTokens->new( $data,
-        start => "'S',tagname,attr,attrseq,text,token0" );
+    my $p = _new_html_parser( 'LJ::CleanHTML::NumberedTokens',
+        $data, start => "'S',tagname,attr,attrseq,text,token0" );
 
     # Set up state variables:
     my @canonical_urls;    # extracted links
@@ -302,7 +315,7 @@ sub clean {
         $eaten{iframe} = 1;
 
         my $n    = 0;
-        my $scan = LJ::CleanHTML::NumberedTokens->new($data);
+        my $scan = _new_html_parser( 'LJ::CleanHTML::NumberedTokens', $data );
         while ( my $t = $scan->get_token ) {
             $n++;
             next unless $t->[0] eq 'E';
@@ -1457,7 +1470,7 @@ qq{<div style="color: #000; font: 12px Verdana, Arial, Sans-Serif; background-co
 # takes a reference to HTML and a base URL, and modifies HTML in place to use absolute URLs from the given base
 sub resolve_relative_urls {
     my ( $data, $base ) = @_;
-    my $p = HTML::TokeParser->new($data);
+    my $p = _new_html_parser( 'HTML::TokeParser', $data );
 
     # where we look for relative URLs
     my $rel_source = {
