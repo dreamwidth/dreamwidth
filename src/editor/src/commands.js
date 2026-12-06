@@ -146,11 +146,13 @@ export function inList(state, schema) {
 }
 
 // In a list, indent nests the item. Elsewhere it adds a step of left margin
-// to each block (a margin in some other unit is left as it is).
-export function indent(schema) {
+// to each block (a margin in some other unit is left as it is). noMargins()
+// is true where margins can't be used (comments, whose cleaner strips them).
+export function indent(schema, noMargins) {
     const sink = sinkListItem(schema.nodes.list_item);
     return (state, dispatch) => {
         if (inList(state, schema)) return sink(state, dispatch);
+        if (noMargins && noMargins()) return false;
         return updateBlockStyle(state, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             return px == null ? undefined : px + INDENT_STEP + "px";
@@ -161,16 +163,17 @@ export function indent(schema) {
 // The reverse: un-nest a list item, take a step of margin off, or failing
 // both, lift the block out of whatever wraps it (a quote, ...) -- but never out
 // of a cut tag, which would put its hidden text on show.
-export function outdent(schema) {
+export function outdent(schema, noMargins) {
     const liftItem = liftListItem(schema.nodes.list_item);
-    return (state, dispatch) => {
-        if (inList(state, schema)) return liftItem(state, dispatch);
-        const unindented = updateBlockStyle(state, dispatch, "margin-left", (current) => {
+    const unmargin = (state, dispatch) =>
+        updateBlockStyle(state, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             if (!px) return undefined;
             return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;
         });
-        if (unindented) return true;
+    return (state, dispatch) => {
+        if (inList(state, schema)) return liftItem(state, dispatch);
+        if (!(noMargins && noMargins()) && unmargin(state, dispatch)) return true;
         const { $from, $to } = state.selection;
         const range = $from.blockRange($to);
         if (range && range.parent.type == schema.nodes.cut) return false;

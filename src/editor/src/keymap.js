@@ -27,7 +27,13 @@ function tabCommand(schema, direction, listCommand) {
     };
 }
 
-export function buildKeymap(schema, commands) {
+export function buildKeymap(schema, commands, noMargins) {
+    // Where margins can't be used, indent and outdent often have nothing to
+    // do. The key is still taken: left alone, Cmd-[ goes back a page, away
+    // from what's being written.
+    const takeKey = (command) => (state, dispatch, view) =>
+        command(state, dispatch, view) || !!(noMargins && noMargins());
+
     const keys = {
         "Mod-z": undo,
         "Shift-Mod-z": redo,
@@ -41,8 +47,8 @@ export function buildKeymap(schema, commands) {
         "Mod-k": commands.editLink,
 
         Enter: chainCommands(exitCodeOnBlankLine(schema), splitListItem(schema.nodes.list_item)),
-        "Mod-[": outdent(schema),
-        "Mod-]": indent(schema),
+        "Mod-[": takeKey(outdent(schema, noMargins)),
+        "Mod-]": takeKey(indent(schema, noMargins)),
         // Tab nests a list item and otherwise moves between table cells --
         // whichever the cursor is nearer to, so moving off the last cell of a
         // table never falls through to the list around it.

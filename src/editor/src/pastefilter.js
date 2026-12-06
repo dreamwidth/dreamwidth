@@ -1,0 +1,353 @@
+// src/editor/src/pastefilter.js
+//
+// What may come into a comment from somewhere else. The comment cleaner shows
+// a tag it doesn't allow as literal text, so content pasted or dropped into the
+// comment editor loses such tags and keeps their contents. For anonymous
+// commenters the cleaner also eats tables and <font> along with everything in
+// them, so those are flattened to their text first.
+//
+// Only newly arriving content is filtered. A comment being edited or
+// redisplayed is imported exactly as an entry is (serialize.js).
+//
+// A "settings" object is { profile, allowedTags }: the editor profile, and the
+// Set of tags the comment cleaner allows (null if the page didn't say).
+//
+// Authors:
+//     Mark Smith <mark@qq.is>
+//
+// Copyright (c) 2026 by Dreamwidth Studios, LLC.
+//
+// This program is free software; you may redistribute it and/or modify it under
+// the same terms as Perl itself.  For a copy of the license, please reference
+// 'perldoc perlartistic' or 'perldoc perlgpl'.
+
+import { Fragment, Slice } from "prosemirror-model";
+import {
+    importHTML,
+    balanceUserTags,
+    balancePollTags,
+    restoreUserTags,
+    isBlockish,
+} from "./serialize.js";
+
+// Removed with everything in them: the cleaner would escape or eat them, or
+// (head, title, ...) their text was never part of what was copied.
+const DROPPED_TAGS = new Set([
+    "poll",
+    "lj-poll",
+    "site-embed",
+    "lj-embed",
+    "iframe",
+    "object",
+    "embed",
+    "script",
+    "style",
+    "noscript",
+    "title",
+    "head",
+    "template",
+]);
+
+// Block elements that aren't allowed in comments become <div>, which a paste
+// reads as a paragraph break, so their text doesn't run together.
+const BLOCK_ALIASES = new Set([
+    "article",
+    "aside",
+    "dialog",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "main",
+    "nav",
+    "section",
+]);
+
+// Dreamwidth's user tag, and the elements the editor's own clipboard uses.
+const ALWAYS_KEPT = new Set(["user", "dw-user", "dw-html-block", "dw-raw-inline"]);
+
+const TABLE_TAGS = new Set([
+    "table",
+    "caption",
+    "colgroup",
+    "col",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+]);
+
+const TABLE_NODES = new Set(["table", "table_row", "table_cell", "table_header"]);
+
+// Markup in an HTML block that an anonymous comment would lose the text of.
+const EATEN_FOR_ANON = /<(?:table|caption|tr|td|th|font)(?=[\s/>])/i;
+
+export function isCommentProfile(profile) {
+    return profile == "comment" || profile == "anon";
+}
+
+function allows(settings, tag) {
+    if (settings.profile == "anon" && (TABLE_TAGS.has(tag) || tag == "font")) return false;
+    return ALWAYS_KEPT.has(tag) || !settings.allowedTags || settings.allowedTags.has(tag);
+}
+
+function unwrap(el) {
+    el.replaceWith(...el.childNodes);
+}
+
+// A table cell's (or caption's) content as blocks: runs of text and inline
+// elements are each given a paragraph.
+function asBlocks(source) {
+    const doc = source.ownerDocument;
+    const blocks = doc.createDocumentFragment();
+    let run = [];
+    const endRun = () => {
+        if (run.some((n) => n.nodeType == 1 || (n.nodeType == 3 && /\S/.test(n.data)))) {
+            const p = doc.createElement("p");
+            run.forEach((n) => p.appendChild(n));
+            blocks.appendChild(p);
+        }
+        run = [];
+    };
+    Array.from(source.childNodes).forEach((child) => {
+        if (child.nodeType == 1 && isBlockish(child)) {
+            endRun();
+            blocks.appendChild(child);
+        } else {
+            run.push(child);
+        }
+    });
+    endRun();
+    return blocks;
+}
+
+// Replace every table with its text in reading order: the caption, then each
+// cell. Innermost tables first, so a cell's own tables are already text.
+function flattenTables(root) {
+    Array.from(root.querySelectorAll("table"))
+        .reverse()
+        .forEach((table) => {
+            const out = table.ownerDocument.createDocumentFragment();
+            Array.from(table.children)
+                .filter((el) => el.localName == "caption")
+                .forEach((caption) => out.appendChild(asBlocks(caption)));
+            Array.from(table.rows).forEach((row) =>
+                Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
+            );
+            table.replaceWith(out);
+        });
+
+    // Table parts that came without their table.
+    Array.from(root.querySelectorAll(Array.from(TABLE_TAGS).join(",")))
+        .reverse()
+        .forEach((el) => {
+            const tag = el.localName;
+            if (tag == "td" || tag == "th" || tag == "caption") el.replaceWith(asBlocks(el));
+            else unwrap(el);
+        });
+}
+
+// The editor's own clipboard records the nodes around what was copied, and
+// pasting rebuilds them. Forget that where it would rebuild something this
+// profile can't hold.
+function dropSliceContext(root, settings) {
+    root.querySelectorAll("[data-pm-slice]").forEach((el) => {
+        const m = /^\d+ \d+(?: (-\d+))? (.*)/.exec(el.getAttribute("data-pm-slice") || "");
+        if (!m) return;
+        let context = [];
+        try {
+            context = JSON.parse(m[2]);
+        } catch (e) {
+            // no context to rebuild
+        }
+        const rebuilds = context.some(
+            (name) => name == "cut" || (settings.profile == "anon" && TABLE_NODES.has(name))
+        );
+        // m[1]: table wrappers added around copied cells, which go when
+        // tables are flattened.
+        if (rebuilds || (settings.profile == "anon" && m[1])) el.removeAttribute("data-pm-slice");
+    });
+}
+
+// Pasted (or dropped-in) HTML, before the editor parses it.
+export function filterPastedHTML(html, settings) {
+    const source = balanceUserTags(
+        String(html)
+            // A posted poll's placeholder is never closed.
+            .replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, "")
+            // Self-closing syntax means nothing to the parser: it would take
+            // everything after one of these for its contents.
+            .replace(
+                /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
+                "<$1$2></$1>"
+            )
+    );
+
+    const tpl = document.createElement("template");
+    tpl.innerHTML = source;
+    const root = tpl.content;
+    dropSliceContext(root, settings);
+
+    // Deepest first, so unwrapping an element never loses track of its children.
+    Array.from(root.querySelectorAll("*"))
+        .reverse()
+        .forEach((el) => {
+            const tag = el.localName;
+            if (DROPPED_TAGS.has(tag)) return el.remove();
+            if (tag == "cut" || tag == "lj-cut") return unwrap(el);
+            // Anonymous tables are flattened below, as a whole.
+            if (allows(settings, tag) || (settings.profile == "anon" && TABLE_TAGS.has(tag))) return;
+            if (BLOCK_ALIASES.has(tag)) {
+                const div = el.ownerDocument.createElement("div");
+                const slice = el.getAttribute("data-pm-slice");
+                if (slice) div.setAttribute("data-pm-slice", slice);
+                while (el.firstChild) div.appendChild(el.firstChild);
+                return el.replaceWith(div);
+            }
+            unwrap(el);
+        });
+
+    if (settings.profile == "anon") flattenTables(root);
+    return tpl.innerHTML;
+}
+
+// The literal HTML of an HTML block, with tables and <font> taken out.
+function flattenMarkup(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = balanceUserTags(balancePollTags(html.replace(/<\/?(?:lj-)?cut\b[^>]*>/gi, "")));
+    Array.from(tpl.content.querySelectorAll("font")).reverse().forEach(unwrap);
+    flattenTables(tpl.content);
+    return restoreUserTags(tpl.innerHTML);
+}
+
+// The inline content of a document, for putting where only inline content goes.
+function inlineContent(doc) {
+    const out = [];
+    doc.descendants((node) => {
+        if (!node.isTextblock) return true;
+        if (out.length) out.push(doc.type.schema.nodes.hard_break.create());
+        node.content.forEach((child) => out.push(child));
+        return false;
+    });
+    return out;
+}
+
+function nodesOf(fragment) {
+    const nodes = [];
+    fragment.forEach((node) => nodes.push(node));
+    return nodes;
+}
+
+// openStart/openEnd count how deeply the first and last nodes are open, as in
+// a Slice; the result says what they are once wrappers are taken away.
+function filterFragment(fragment, openStart, openEnd, settings, reimported) {
+    const nodes = [];
+    let start = 0;
+    let end = 0;
+    let changed = false;
+    fragment.forEach((child, offset, index) => {
+        const first = index == 0;
+        const last = index == fragment.childCount - 1;
+        const result = filterNode(
+            child,
+            first ? openStart : 0,
+            last ? openEnd : 0,
+            settings,
+            reimported
+        );
+        if (first) start = result.openStart;
+        if (last) end = result.openEnd;
+        if (result.changed) changed = true;
+        nodes.push(...result.nodes);
+    });
+    return {
+        content: changed ? Fragment.from(nodes) : fragment,
+        openStart: start,
+        openEnd: end,
+        changed,
+    };
+}
+
+function filterNode(node, openStart, openEnd, settings, reimported) {
+    const schema = node.type.schema;
+    const name = node.type.name;
+    const marks = node.marks.filter(
+        (mark) =>
+            (mark.type != schema.marks.html_mark && mark.type != schema.marks.html_mark_inner) ||
+            allows(settings, mark.attrs.tag)
+    );
+    const marksChanged = marks.length != node.marks.length;
+    const result = (nodes, start, end, changed) => ({
+        nodes,
+        openStart: start,
+        openEnd: end,
+        changed,
+    });
+
+    if (node.isText)
+        return result([marksChanged ? node.mark(marks) : node], 0, 0, marksChanged);
+
+    // reimported: this is what an HTML block was just turned into, so there
+    // is nothing more to flatten (and no looping on a "<table" in a script).
+    if (settings.profile == "anon" && !reimported && (name == "html_block" || name == "html_inline")) {
+        const html = name == "html_block" ? node.textContent : node.attrs.html;
+        if (EATEN_FOR_ANON.test(html)) {
+            const doc = importHTML(schema, flattenMarkup(html));
+            const inner = filterFragment(doc.content, 0, 0, settings, true);
+            if (name == "html_inline") return result(inlineContent(doc), 0, 0, true);
+            const nodes = nodesOf(inner.content);
+            return result(
+                nodes,
+                openStart && nodes[0].isTextblock ? 1 : 0,
+                openEnd && nodes[nodes.length - 1].isTextblock ? 1 : 0,
+                true
+            );
+        }
+    }
+
+    const inner = filterFragment(
+        node.content,
+        Math.max(0, openStart - 1),
+        Math.max(0, openEnd - 1),
+        settings,
+        reimported
+    );
+
+    const unwrapped =
+        name == "cut" ||
+        (settings.profile == "anon" && TABLE_NODES.has(name)) ||
+        (name == "html_container" && !allows(settings, node.attrs.tag));
+    if (unwrapped)
+        return result(
+            nodesOf(inner.content),
+            openStart ? inner.openStart : 0,
+            openEnd ? inner.openEnd : 0,
+            true
+        );
+
+    let copy = node;
+    if (name == "html_textblock" && !allows(settings, node.attrs.tag))
+        copy = schema.nodes.paragraph.create(null, inner.content, marks);
+    else {
+        if (inner.changed) copy = node.copy(inner.content);
+        if (marksChanged) copy = copy.mark(marks);
+    }
+    return result(
+        [copy],
+        inner.changed && openStart ? 1 + inner.openStart : openStart,
+        inner.changed && openEnd ? 1 + inner.openEnd : openEnd,
+        copy !== node
+    );
+}
+
+// The parsed form of the same rules. It also catches what the HTML pass can't:
+// nodes copied within the editor, which pasting rebuilds from its own records,
+// and slices dragged without going through HTML at all.
+export function filterSlice(slice, settings) {
+    const result = filterFragment(slice.content, slice.openStart, slice.openEnd, settings, false);
+    return result.changed ? new Slice(result.content, result.openStart, result.openEnd) : slice;
+}

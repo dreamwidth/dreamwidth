@@ -1,7 +1,7 @@
 # dw-editor
 
 The Dreamwidth rich text editor: a small, dependency-light WYSIWYG editor for
-the entry form, built directly on [ProseMirror](https://prosemirror.net/)
+the entry and comment forms, built directly on [ProseMirror](https://prosemirror.net/)
 (no framework, no wrapper library).
 
 It edits a document that serializes to plain HTML plus Dreamwidth's special
@@ -16,7 +16,8 @@ editor's output is untrusted input like any other.
 |---|---|
 | `src/schema.js` | Document schema, including DW-specific nodes (`cut`, `user`, `html_block`), tables (`prosemirror-tables`), the `text_style` mark (color, highlight, size), and the generic pieces that carry unmodeled markup (`extra` attributes, `html_textblock`, `html_container`, `html_mark`, `html_inline`) |
 | `src/serialize.js` | HTML import/export: `<user>` tag balancing, the import pre-pass that preserves unknown markup, casual-HTML/Markdown conversion, raw-HTML block capture |
-| `src/paste.js` | Pasted poll/embed markup becomes an HTML block; `insertRawBlock` |
+| `src/paste.js` | Entries: pasted poll/embed markup becomes an HTML block. Comments: paste, drop and clipboard handling; `insertRawBlock` |
+| `src/pastefilter.js` | Cuts pasted or dropped content down to what a comment can hold |
 | `src/nodeviews.js` | In-editor rendering for cut tags, user mentions, and HTML blocks |
 | `src/mentions.js` | `@username` autocomplete (circle-scoped; see `/__rpc_general?mode=list_circle`) |
 | `src/menu.js` | Toolbar |
@@ -25,12 +26,33 @@ editor's output is untrusted input like any other.
 | `src/dialogs.js` | Link/image/user/table insertion dialogs (native `<dialog>`) |
 | `src/inputrules.js` | Markdown-style typing shortcuts (`**bold**`, `# heading`, `- list`, ...) |
 | `src/keymap.js` | Keyboard shortcuts |
-| `src/index.js` | Public API: `DWEditor.mount/unmount/isActive/getHTML/flush/isDirty/insertImage/insertHTMLBlock/focus` |
+| `src/index.js` | Public API: `DWEditor.mount/unmount/isActive/getHTML/flush/isDirty/insertImage/insertHTMLBlock/focus/setProfile/reset/appendQuote` |
 
 The page-side glue that swaps the editor in and out based on the format
 `<select>` lives in `htdocs/js/pages/entry/editor.js`; the editor styles live
 in `htdocs/scss/components/dw-editor.scss` (compiled to
 `htdocs/stc/css/components/dw-editor.css` by `bin/build-static.sh`).
+
+## Comments
+
+`mount(..., { profile })` takes `entry` (the default), `comment` or `anon`:
+
+- `comment`: no cut, poll or embed buttons, and indent never uses margins
+  (the comment cleaner strips them).
+- `anon`: also no color, size, alignment or table controls, and images are
+  shown as their address and never loaded.
+
+`allowedTags` is the comment cleaner's list, used on pasted content only; an
+existing comment is imported the same way an entry is. `setProfile` changes
+profile without touching the document or undo history, for when the poster
+picks a different identity.
+
+`htdocs/js/pages/comment/editor.js` is the glue for quick reply and the reply
+page. It downloads the editor only once rich text is wanted; its settings come
+from `DW::RichText::comment_config`.
+
+All parsing and serialization happens in inert documents: an `<img>` built in
+the page is fetched even if it is never shown.
 
 ## Existing entries are never rewritten behind your back
 

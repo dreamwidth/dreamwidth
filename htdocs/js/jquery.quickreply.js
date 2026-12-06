@@ -96,7 +96,9 @@ function update(data,widget) {
     // display: inline is to keep the whole container from getting kicked sideways by a float.
     $("#qrdiv").show().css("display", "inline").appendTo(widget);
     widget.show();
-    $("#body").focus();
+    // Not jQuery's focus(), which skips a hidden box: the rich text editor
+    // hides it and takes over its focus().
+    $("#body")[0].focus();
 
     previous = {
         subject: data.subject,
@@ -167,12 +169,23 @@ jQuery(function($) {
         }
     }
 
+    // Where the reply is going, and what it says, as of now.
+    function replyState() {
+        // the rich text editor writes to the textarea after a pause in typing
+        if ( window.DWEditor ) DWEditor.flush("body");
+
+        return ["#journal", "#itemid", "#parenttalkid", "#dtid", "#prop_editor", "#body"]
+            .map(function(selector) { return $(selector).val(); });
+    }
+
     $("#qrform").submit(function(e) {
         var $form = $(this);
 
         if ($form.data("stayOnPage")) {
             e.preventDefault();
             e.stopPropagation();
+
+            var sent = replyState();
 
             $("#submitpost").ajaxtip() // init
             .ajaxtip( "load", {
@@ -197,9 +210,17 @@ jQuery(function($) {
                             var $readLink = $("[data-quickreply-target='" + $container.data("quickreply-container") + "'] .entry-readlink a");
                             $container
                                 .slideUp(function() {
-                                    // reset form
-                                    $("#subject").val("");
-                                    $("#body").val("");
+                                    // reset form. With rich text on either side of
+                                    // the post, only if the form still holds exactly
+                                    // what was posted: the editor can't be refilled
+                                    // by undo once reset.
+                                    var now = replyState();
+                                    var rich = sent[4] === "rte1" || now[4] === "rte1";
+                                    if ( !rich || JSON.stringify(now) === JSON.stringify(sent) ) {
+                                        $("#subject").val("");
+                                        if ( window.DWEditor ) DWEditor.reset("body");
+                                        $("#body").val("");
+                                    }
                                     var $iconSelect = $("#prop_picture_keyword");
                                     if ( $iconSelect.length > 0 ) {
                                         $iconSelect.get(0).selectedIndex = 0;

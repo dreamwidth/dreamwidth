@@ -42,8 +42,7 @@ is( $u->comment_editor, $DW::Formats::default_format,
 is( $u->raw_prop('comment_editor'), 'rte0', '...without rewriting the stored value' );
 
 stored( comment_editor => 'rte1' );
-is( $u->comment_editor, $DW::Formats::default_format,
-    'an rte1 comment preference is read as the default format' );
+is( $u->comment_editor,             'rte1', 'an rte1 comment preference is used as stored' );
 is( $u->raw_prop('comment_editor'), 'rte1', '...without rewriting the stored value' );
 
 stored( comment_editor => 'markdown0' );

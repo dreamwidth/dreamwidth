@@ -29,6 +29,7 @@ use DW::Captcha;
 use DW::EmailPost::Comment;
 use DW::Formats;
 use DW::Locker;
+use DW::RichText;
 use Time::HiRes ();
 use LJ::Utils;
 use LJ::Comment;
@@ -1572,6 +1573,7 @@ sub talkform {
         create_link          => '',
         subjecticon_ids      => \@subjecticon_ids,
         editors              => $editors,
+        rte_config           => DW::RichText::comment_config($remote),
 
         foundation_beta => !LJ::BetaFeatures->user_in_beta( $remote => "nos2foundation" ),
 
@@ -1893,10 +1895,12 @@ sub init_s2journal_js {
 
     # load for everywhere that displays entry and/or comment text.
     # quick-reply.css is for both reply forms. (TODO: rename that.)
+    # pages/comment/editor.js puts the rich text editor on either reply form.
     LJ::need_res(
         { group => "all" }, qw(
             js/jquery/jquery.ui.widget.js
             js/jquery.replyforms.js
+            js/pages/comment/editor.js
             stc/css/components/quick-reply.css
             stc/css/components/icon-select.css
             js/jquery.poll.js

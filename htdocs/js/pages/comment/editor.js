@@ -1,0 +1,248 @@
+/* htdocs/js/pages/comment/editor.js
+ *
+ * Glue between the comment forms (quick reply and the reply page's talkform) and
+ * the rich text editor (DWEditor, the ProseMirror bundle in
+ * js/vendor/dw-editor.js). Mounts the editor over the form's text box whenever
+ * the format select is on 'rte1', and unmounts it (writing the HTML back into
+ * the box) for any other format.
+ *
+ * The editor and its stylesheet are only downloaded once rich text is wanted.
+ * Until they arrive the old format stays selected with the old text in the box,
+ * so whatever is posted in the meantime still means what it says.
+ *
+ * Who the comment is from picks the toolbar: anonymous commenters get the
+ * smaller one.
+ *
+ * Authors:
+ *     Mark Smith <mark@qq.is>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is free software; you may redistribute it and/or modify it under
+ * the same terms as Perl itself.  For a copy of the license, please reference
+ * 'perldoc perlartistic' or 'perldoc perlgpl'.
+ */
+
+(function () {
+    var loads = {};         // url -> promise of that script or stylesheet
+    var loaded = false;     // both are here
+
+    function loadOnce(url, element) {
+        if (!loads[url]) {
+            loads[url] = new Promise(function (resolve, reject) {
+                var el = element(url);
+                el.onload = resolve;
+                el.onerror = function () {
+                    el.parentNode.removeChild(el);
+                    delete loads[url];      // so that it can be tried again
+                    reject(new Error('could not load ' + url));
+                };
+                document.head.appendChild(el);
+            });
+        }
+        return loads[url];
+    }
+
+    function loadEditor(conf) {
+        return Promise.all([
+            loadOnce(conf.js, function (url) {
+                var script = document.createElement('script');
+                script.src = url;
+                return script;
+            }),
+            loadOnce(conf.css, function (url) {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = url;
+                return link;
+            })
+        ]).then(function () {
+            if (!window.DWEditor) throw new Error('no editor');
+            loaded = true;
+        });
+    }
+
+    // marker: the element in a comment form holding the editor's settings.
+    function setup(marker) {
+        var form = marker.closest('form');
+        var textarea = form && form.querySelector('textarea[name="body"]');
+        var select = form && form.querySelector('select[name="prop_editor"]');
+        if (!textarea || !select) return;
+
+        var conf = JSON.parse(marker.dataset.dwCommentEditor);
+        var id = textarea.id;
+        var lastFormat = select.value;
+        var pending = null;         // { cancel: function } while loading
+        var mountedValue = null;    // the box's text when the editor took over
+
+        // Radio buttons where there's a choice, a hidden field where not.
+        function usertype() {
+            var field = form.querySelector('input[name="usertype"]:checked') ||
+                form.querySelector('input[type="hidden"][name="usertype"]');
+            return field ? field.value : '';
+        }
+
+        function profile() {
+            return usertype() == 'anonymous' ? 'anon' : 'comment';
+        }
+
+        // Whose bare URLs the server links in casual HTML. It doesn't for
+        // anonymous commenters, nor for OpenID ones without access to the
+        // journal, which can't be known before posting.
+        function autolink() {
+            var type = usertype();
+            return type == 'user' || (type == 'cookieuser' && !conf.openid);
+        }
+
+        function isActive() {
+            return !!window.DWEditor && DWEditor.isActive(id);
+        }
+
+        function mount(fromFormat) {
+            var hadFocus = document.activeElement == textarea;
+            mountedValue = textarea.value;
+            DWEditor.mount(id, {
+                textarea: textarea,
+                profile: profile(),
+                allowedTags: conf.allowedTags,
+                circleUrl: conf.circleUrl,
+                strings: conf.strings,
+                icons: conf.icons,
+                fromFormat: fromFormat,
+                autolink: autolink()
+            });
+
+            // Anything that focuses the text box (opening quick reply, closing
+            // the icon browser) means the editor now.
+            textarea.focus = function () {
+                DWEditor.focus(id);
+                textarea.previousElementSibling.scrollIntoView({ block: 'nearest' });
+            };
+            if (hadFocus) textarea.focus();
+        }
+
+        function unmount(toFormat) {
+            delete textarea.focus;
+            DWEditor.unmount(id, { toFormat: toFormat });
+        }
+
+        // Cover the text box and keep it read-only until the editor arrives.
+        // switching: the poster just picked rich text, so the select still
+        // shows what they had; otherwise the form came up in rich text.
+        function loadThenMount(fromFormat, switching) {
+            var host = textarea.parentNode;
+            var layer = document.createElement('div');
+            layer.className = 'dw-editor-busy';
+            layer.setAttribute('role', 'status');
+            var label = document.createElement('span');
+            label.textContent = conf.strings.converting;
+            var cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.textContent = conf.strings.cancel;
+            layer.appendChild(label);
+            layer.appendChild(cancel);
+            host.classList.add('dw-editor-busy-host');
+            host.appendChild(layer);
+            textarea.readOnly = true;
+
+            var attempt = {
+                cancel: function () {
+                    if (pending != attempt) return;
+                    pending = null;
+                    layer.parentNode.removeChild(layer);
+                    host.classList.remove('dw-editor-busy-host');
+                    textarea.readOnly = false;
+                }
+            };
+            pending = attempt;
+            cancel.addEventListener('click', attempt.cancel);
+
+            loadEditor(conf).then(function () {
+                if (pending != attempt) return;     // cancelled meanwhile
+                attempt.cancel();
+                if (switching) {
+                    select.value = 'rte1';
+                    lastFormat = 'rte1';
+                }
+                mount(fromFormat);
+            }, function () {
+                if (pending != attempt) return;
+                attempt.cancel();
+                // The format and text stay as they are. Rich text is HTML, so
+                // a form that came up in it can still be edited and posted.
+                window.alert(conf.strings.convertFailed);
+            });
+        }
+
+        select.addEventListener('change', function (event) {
+            var format = select.value;
+            var prev = lastFormat;
+
+            // Whatever was loading is no longer what was asked for.
+            if (pending) pending.cancel();
+            if (format == prev) return;
+
+            if (format != 'rte1') {
+                lastFormat = format;
+                if (isActive()) unmount(format);
+                return;
+            }
+
+            // An empty box has no Markdown to lose, so there's nothing to ask.
+            if (prev == 'markdown0' && /\S/.test(textarea.value) &&
+                !window.confirm(conf.strings.markdownConfirm)) {
+                select.value = prev;
+                event.stopImmediatePropagation();
+                return;
+            }
+
+            if (loaded) {
+                lastFormat = format;
+                mount(prev);
+            } else {
+                select.value = prev;
+                loadThenMount(prev, true);
+            }
+        });
+
+        Array.prototype.forEach.call(
+            form.querySelectorAll('input[name="usertype"]'),
+            function (input) {
+                input.addEventListener('change', function () {
+                    if (window.DWEditor) DWEditor.setProfile(id, profile());
+                });
+            }
+        );
+
+        // Coming back to the page, the browser may refill the form's fields
+        // after the editor has already read them, without saying so.
+        window.addEventListener('pageshow', function () {
+            if (isActive()) {
+                DWEditor.setProfile(id, profile());
+                if (!DWEditor.isDirty(id) && textarea.value != mountedValue) {
+                    unmount();
+                    lastFormat = select.value;
+                    if (lastFormat == 'rte1') mount(lastFormat);
+                }
+            } else if (!pending && select.value != lastFormat) {
+                lastFormat = select.value;
+                if (lastFormat == 'rte1') loadThenMount(lastFormat);
+            }
+        });
+
+        if (lastFormat == 'rte1') loadThenMount(lastFormat);
+    }
+
+    function init() {
+        Array.prototype.forEach.call(
+            document.querySelectorAll('[data-dw-comment-editor]'),
+            setup
+        );
+    }
+
+    if (document.readyState == 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();

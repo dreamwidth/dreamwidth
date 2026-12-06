@@ -1,8 +1,8 @@
 // src/editor/src/nodeviews.js
 //
-// In-editor rendering for the Dreamwidth-specific nodes. These control only
-// what the editor shows while writing; the stored markup comes from the
-// schema's toDOM via serialize.js.
+// In-editor rendering for the Dreamwidth-specific nodes (and, for anonymous
+// commenters, images). These control only what the editor shows while writing;
+// the stored markup comes from the schema's toDOM via serialize.js.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -15,6 +15,7 @@
 
 import { Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
+import { safeForView } from "./schema.js";
 
 // <cut>: a bordered region whose header holds the cut's link text, editable
 // in place.
@@ -316,15 +317,41 @@ export class HtmlInlineView {
     }
 }
 
+// An anonymous comment shows an image as a link, so the editor does the same:
+// the address as plain text. No <img> is made, so nothing is fetched.
+export class ImageLinkView {
+    constructor(node, strings) {
+        this.strings = strings;
+        this.dom = document.createElement("span");
+        this.dom.className = "dw-editor-image-link";
+        this.dom.contentEditable = "false";
+        this.render(node);
+    }
+
+    render(node) {
+        const src = node.attrs.src;
+        this.dom.textContent = safeForView(src) ? src : this.strings.image;
+        this.dom.title = node.attrs.alt || "";
+    }
+
+    update(node) {
+        if (node.type.name != "image") return false;
+        this.render(node);
+        return true;
+    }
+}
+
 export function buildNodeViews(options) {
     const strings = options.strings;
     const icons = options.icons;
-    return {
+    const views = {
         cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
         user: (node) => new UserView(node, icons),
         html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
         html_inline: (node) => new HtmlInlineView(node),
     };
+    if (options.profile == "anon") views.image = (node) => new ImageLinkView(node, strings);
+    return views;
 }
 
 // A cut that starts partway through a paragraph: its link text goes where the

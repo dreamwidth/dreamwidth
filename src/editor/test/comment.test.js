@@ -1,0 +1,480 @@
+// src/editor/test/comment.test.js
+//
+// The comment editor profiles: what's on the toolbar, what pasting and dropping
+// may bring in, indenting without margins, switching who the comment is from,
+// anonymous images, quoting and resetting.
+//
+// Authors:
+//     Mark Smith <mark@qq.is>
+//
+// Copyright (c) 2026 by Dreamwidth Studios, LLC.
+//
+// This program is free software; you may redistribute it and/or modify it under
+// the same terms as Perl itself.  For a copy of the license, please reference
+// 'perldoc perlartistic' or 'perldoc perlgpl'.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { NodeSelection, TextSelection } from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
+import { normalized } from "./helpers.js";
+
+// jsdom has no layout; scrolling the selection into view needs these.
+window.Range.prototype.getClientRects = () => [];
+window.Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0 });
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+
+const { mount, unmount, getHTML, flush, setProfile, appendQuote, reset, isDirty } = await import(
+    "../src/index.js"
+);
+
+// Copied from LJ::CleanHTML::get_okay_comment_tags, as the page supplies it.
+const ALLOWED = (
+    "table tr td th tbody tfoot thead colgroup caption col a sub sup xmp bdo q span " +
+    "b i u tt s strike big small font abbr acronym cite code dfn em kbd samp strong var del ins " +
+    "h1 h2 h3 h4 h5 h6 div blockquote address pre center ul ol li dl dt dd area map form " +
+    "textarea img br hr p col summary details ruby rt rp"
+).split(" ");
+
+let count = 0;
+
+// Mount an editor over a fresh textarea, run body, and clean up.
+function withEditor(profile, value, body, opts) {
+    const textarea = document.createElement("textarea");
+    textarea.id = "comment-test-" + ++count;
+    textarea.value = value;
+    document.body.appendChild(textarea);
+    const instance = mount(
+        textarea.id,
+        Object.assign({ profile, allowedTags: ALLOWED, fromFormat: "rte1" }, opts)
+    );
+    try {
+        return body({ id: textarea.id, textarea, view: instance.view, wrapper: instance.wrapper });
+    } finally {
+        unmount(textarea.id);
+        textarea.remove();
+    }
+}
+
+const noClipboard = { clipboardData: null };
+
+function paste(view, html) {
+    view.pasteHTML(html, noClipboard);
+}
+
+function select(view, from, to) {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+}
+
+// The position just inside the first text node matching text.
+function posOf(view, text) {
+    let at = null;
+    view.state.doc.descendants((node, pos) => {
+        if (at == null && node.isText && node.text.indexOf(text) >= 0)
+            at = pos + node.text.indexOf(text);
+    });
+    assert.notEqual(at, null, "no text " + text);
+    return at;
+}
+
+// What the editor puts on the clipboard for its selection.
+function copied(view) {
+    return view.serializeForClipboard(view.state.selection.content()).dom.innerHTML;
+}
+
+const COMMANDS = [
+    "undo",
+    "redo",
+    "strong",
+    "em",
+    "underline",
+    "strike",
+    "code",
+    "text-color",
+    "highlight",
+    "remove-color",
+    "link",
+    "image",
+    "user",
+    "embed",
+    "poll",
+    "bullet-list",
+    "ordered-list",
+    "blockquote",
+    "cut",
+    "hr",
+    "outdent",
+    "indent",
+];
+
+function toolbarCommands(wrapper) {
+    const found = COMMANDS.filter((name) => wrapper.querySelector(".dw-editor-button-" + name));
+    if (wrapper.querySelector(".dw-editor-blockselect")) found.push("block");
+    if (wrapper.querySelector(".dw-editor-sizeselect")) found.push("size");
+    if (wrapper.querySelector(".dw-editor-dropdown-table")) found.push("table");
+    if (wrapper.querySelector(".dw-editor-dropdown-align")) found.push("align");
+    return found.sort();
+}
+
+test("each profile's toolbar is the entry toolbar with buttons taken away", () => {
+    // The page may offer polls and embeds; a comment still has neither.
+    const extras = { pollUrl: "/poll/create", canEmbed: true };
+    const all = [...COMMANDS, "block", "size", "table", "align"].sort();
+    const without = (names) => all.filter((name) => names.indexOf(name) < 0);
+    const noComment = ["embed", "poll", "cut"];
+    const noAnon = ["text-color", "highlight", "remove-color", "size", "align", "table"];
+
+    withEditor("entry", "", ({ wrapper }) => assert.deepEqual(toolbarCommands(wrapper), all), extras);
+    withEditor(
+        "comment",
+        "",
+        ({ wrapper }) => assert.deepEqual(toolbarCommands(wrapper), without(noComment)),
+        extras
+    );
+    withEditor(
+        "anon",
+        "",
+        ({ wrapper }) =>
+            assert.deepEqual(toolbarCommands(wrapper), without([...noComment, ...noAnon])),
+        extras
+    );
+});
+
+const FOREIGN =
+    "<section><mark>hi</mark></section><cut>x</cut><site-embed>embedded</site-embed>" +
+    "<p>after<iframe src='https://example.invalid/'></iframe></p>";
+
+test("pasting into a comment leaves no tags the comment cleaner would show as text", () => {
+    for (const profile of ["comment", "anon"]) {
+        withEditor(profile, "", ({ id, view }) => {
+            paste(view, FOREIGN);
+            const html = getHTML(id);
+            assert.doesNotMatch(html, /<\/?(section|mark|cut|site-embed|iframe)\b/);
+            assert.doesNotMatch(html, /embedded/);
+            assert.match(html, /<p>hi<\/p>\s*<p>x<\/p>/);
+            assert.match(html, /after/);
+        });
+    }
+    // Entries take the same paste as they always have.
+    withEditor("entry", "", ({ id, view }) => {
+        paste(view, FOREIGN);
+        assert.match(getHTML(id), /<cut><p>x<\/p><\/cut>/);
+    });
+});
+
+test("opening a comment and editing it keeps markup that pasting would remove", () => {
+    const stored = "<section><p><mark>kept</mark></p></section><p>other</p>";
+    for (const profile of ["comment", "anon"]) {
+        withEditor(profile, stored, ({ id, textarea, view }) => {
+            flush(id);
+            assert.equal(textarea.value, stored, "an untouched comment isn't rewritten");
+            view.dispatch(view.state.tr.insertText("!", posOf(view, "other")));
+            flush(id);
+            assert.match(textarea.value, /<section><p><mark>kept<\/mark><\/p><\/section>/);
+        });
+    }
+});
+
+const TABLE =
+    "<table><caption>title</caption><thead><tr><th>one</th></tr></thead>" +
+    "<tfoot><tr><td>last</td></tr></tfoot><tbody><tr><td>two<table><tr><td>three</td></tr></table>" +
+    "</td><td><p>four</p></td></tr></tbody></table>";
+
+test("a pasted table keeps its text in reading order for anonymous commenters", () => {
+    withEditor("anon", "", ({ id, view }) => {
+        paste(view, TABLE + "<p><font color='red'>red</font></p>");
+        const html = getHTML(id);
+        assert.doesNotMatch(html, /<\/?(table|tbody|tr|td|th|caption|font)\b/);
+        assert.deepEqual(
+            html.replace(/<[^>]+>/g, " ").trim().split(/\s+/),
+            ["title", "one", "two", "three", "four", "last", "red"]
+        );
+    });
+    withEditor("comment", "", ({ id, view }) => {
+        paste(view, "<table><tbody><tr><td>cell</td></tr></tbody></table>");
+        assert.match(getHTML(id), /<table>.*<td>cell<\/td>/);
+    });
+});
+
+test("text after a legacy user tag or a poll placeholder survives a paste", () => {
+    withEditor("comment", "", ({ id, view }) => {
+        paste(view, "<p>a <lj user=alice site=livejournal.com> b <poll-123> c <lj-poll-45> d</p>");
+        const html = getHTML(id);
+        assert.match(html, /<user name="alice" site="livejournal.com">/);
+        assert.match(html, /a .*b\s+c\s+d/);
+        assert.doesNotMatch(html, /poll/);
+    });
+    withEditor("comment", "", ({ id, view }) => {
+        paste(view, "<p><lj comm=somewhere> tail</p><site-embed id='3' /><p>end</p>");
+        assert.match(getHTML(id), /<user name="somewhere">.*tail.*end/s);
+    });
+});
+
+test("copying out of a cut or table within the editor doesn't rebuild it", () => {
+    const cut = '<cut text="More"><blockquote><p>hidden words</p></blockquote></cut><p>end</p>';
+    withEditor("comment", cut, ({ id, view }) => {
+        const from = posOf(view, "hidden");
+        select(view, from, from + "hidden".length);
+        const html = copied(view);
+        select(view, posOf(view, "end"));
+        paste(view, html);
+        assert.equal(getHTML(id).match(/<cut\b/g).length, 1);
+        assert.match(getHTML(id), /<\/cut>[\s\S]*hidden/);
+    });
+
+    const table =
+        "<table><tbody><tr><td>aa</td><td>bb</td></tr></tbody></table><p>end</p>";
+    withEditor("anon", table, ({ id, view }) => {
+        const cells = [];
+        view.state.doc.descendants((node, pos) => {
+            if (node.type.name == "table_cell") cells.push(pos);
+        });
+        view.dispatch(
+            view.state.tr.setSelection(CellSelection.create(view.state.doc, cells[0], cells[1]))
+        );
+        const html = copied(view);
+        select(view, posOf(view, "end") + 3);
+        paste(view, html);
+        const out = getHTML(id);
+        assert.equal(out.match(/<table\b/g).length, 1, "only the table already there");
+        assert.match(out, /<\/table>[\s\S]*aa[\s\S]*bb/);
+    });
+});
+
+test("poll and embed code pasted as text stays text in a comment", () => {
+    const code = "<poll name='x'></poll>";
+    const event = () => ({
+        clipboardData: { getData: (type) => (type == "text/plain" ? code : "") },
+    });
+    withEditor("comment", "", ({ id, view }) => {
+        view.pasteText(code, event());
+        assert.match(getHTML(id), /&lt;poll name='x'&gt;/);
+    });
+    withEditor("entry", "", ({ id, view }) => {
+        view.pasteText(code, event());
+        assert.match(getHTML(id), /<poll name='x'><\/poll>/);
+    });
+});
+
+// Drag the selection to the end of the document through ProseMirror's own drop
+// handling. ctrlKey is what makes it a copy rather than a move.
+function drop(view, ctrlKey) {
+    const slice = view.state.selection.content();
+    view.dragging = { slice, move: true };
+    view.posAtCoords = () => ({ pos: view.state.doc.content.size - 1, inside: -1 });
+    const event = new window.Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX: 0, clientY: 0 });
+    Object.defineProperty(event, "ctrlKey", { value: ctrlKey });
+    Object.defineProperty(event, "dataTransfer", { value: { getData: () => "" } });
+    view.dom.dispatchEvent(event);
+}
+
+test("dragging within a comment moves content as it is, and filters a copy", () => {
+    const stored =
+        "<table><caption>cap</caption><tbody><tr><td>cell</td></tr></tbody></table><p>end</p>";
+    const selectBlock = (view) =>
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)));
+
+    withEditor("anon", stored, ({ id, view }) => {
+        selectBlock(view);
+        drop(view, true);
+        const out = getHTML(id);
+        assert.equal(out.match(/<table\b/g).length, 1, "the copy is not a table");
+        assert.match(out, /end[\s\S]*cap[\s\S]*cell/);
+    });
+
+    withEditor("anon", stored, ({ id, view }) => {
+        selectBlock(view);
+        drop(view, false);
+        assert.match(getHTML(id), /end[\s\S]*<table><caption>cap<\/caption>/);
+        assert.equal(getHTML(id).match(/<table\b/g).length, 1);
+    });
+});
+
+test("indent and outdent in a comment never touch margins", () => {
+    for (const profile of ["comment", "anon"]) {
+        withEditor(profile, "<p>plain</p>", ({ id, view, wrapper }) => {
+            select(view, posOf(view, "plain"));
+            const indent = wrapper.querySelector(".dw-editor-button-indent");
+            assert.equal(indent.disabled, true);
+            // The key is still taken, so the browser doesn't act on it.
+            const key = new window.KeyboardEvent("keydown", { key: "]", ctrlKey: true });
+            assert.equal(
+                !!view.someProp("handleKeyDown", (f) => f(view, key)),
+                true,
+                "Mod-] is swallowed"
+            );
+            assert.equal(getHTML(id), "<p>plain</p>");
+        });
+    }
+
+    const indented = '<blockquote><p style="margin-left: 40px;">q</p></blockquote>';
+    withEditor("comment", indented, ({ id, view, wrapper }) => {
+        select(view, posOf(view, "q"));
+        wrapper.querySelector(".dw-editor-button-outdent").click();
+        assert.equal(getHTML(id), '<p style="margin-left: 40px;">q</p>', "lifted out of the quote");
+    });
+
+    withEditor("comment", "<ul><li>one</li><li>two</li></ul>", ({ id, view, wrapper }) => {
+        select(view, posOf(view, "two"));
+        wrapper.querySelector(".dw-editor-button-indent").click();
+        assert.equal(
+            normalized(getHTML(id)),
+            normalized("<ul><li>one<ul><li>two</li></ul></li></ul>")
+        );
+    });
+});
+
+const MIXED =
+    '<p><span style="color: #ff0000;">red</span> <img src="https://example.invalid/a.png"></p>' +
+    "<table><tbody><tr><td>cell</td></tr></tbody></table>";
+
+test("switching who the comment is from keeps the document, selection and history", () => {
+    withEditor("comment", MIXED, ({ id, textarea, view, wrapper }) => {
+        setProfile(id, "anon");
+        flush(id);
+        assert.equal(textarea.value, MIXED, "a switch alone rewrites nothing");
+        assert.equal(isDirty(id), false);
+
+        // An empty HTML block too, then a selection to keep.
+        const html_block = view.state.schema.nodes.html_block;
+        view.dispatch(view.state.tr.insert(view.state.doc.content.size, html_block.create()));
+        const from = posOf(view, "cell");
+        select(view, from, from + 3);
+        const doc = view.state.doc;
+        const selection = view.state.selection;
+
+        for (const profile of ["comment", "anon"]) {
+            setProfile(id, profile);
+            assert.ok(view.state.doc.eq(doc));
+            assert.ok(view.state.selection.eq(selection));
+        }
+        assert.equal(wrapper.querySelector(".dw-editor-dropdown-table"), null);
+        assert.equal(view.dom.querySelector("img[src]"), null);
+        setProfile(id, "comment");
+        assert.ok(wrapper.querySelector(".dw-editor-dropdown-table"));
+        assert.ok(view.dom.querySelector('img[src="https://example.invalid/a.png"]'));
+
+        // Paste follows the profile now in force.
+        setProfile(id, "anon");
+        select(view, view.state.doc.content.size - 3);
+        paste(view, "<table><tr><td>new</td></tr></table>");
+        assert.equal(getHTML(id).match(/<table\b/g).length, 1);
+
+        const undo = wrapper.querySelector(".dw-editor-button-undo");
+        assert.equal(undo.disabled, false);
+        while (!undo.disabled) undo.click();
+        assert.equal(view.state.doc.textContent.indexOf("new"), -1);
+    });
+});
+
+test("an anonymous comment's images are shown as their address and saved as images", () => {
+    const stored = '<p>a <img src="https://example.invalid/b.png"></p>';
+    withEditor("anon", stored, ({ id, view }) => {
+        assert.equal(view.dom.querySelector("img[src]"), null);
+        assert.equal(
+            view.dom.querySelector(".dw-editor-image-link").textContent,
+            "https://example.invalid/b.png"
+        );
+
+        // Serializing must not make an <img> in the page's own document,
+        // which would fetch it.
+        const create = document.createElement;
+        const made = [];
+        document.createElement = function (tag) {
+            made.push(String(tag).toLowerCase());
+            return create.apply(this, arguments);
+        };
+        try {
+            view.dispatch(view.state.tr.insertText("!", 1));
+            flush(id);
+            assert.match(getHTML(id), /<img src="https:\/\/example.invalid\/b.png">/);
+            paste(view, '<p><img src="https://example.invalid/c.png"></p>');
+            assert.match(getHTML(id), /c\.png/);
+        } finally {
+            document.createElement = create;
+        }
+        assert.ok(made.indexOf("img") < 0, "no <img> in the page");
+        assert.equal(view.dom.querySelector("img[src]"), null);
+    });
+});
+
+test("with no clipboard HTML, the browser never pastes rich content into the page", () => {
+    withEditor("anon", "<p>x</p>", ({ view, wrapper }) => {
+        const send = (clipboardData) => {
+            const event = new window.Event("paste", { bubbles: true, cancelable: true });
+            Object.defineProperty(event, "clipboardData", { value: clipboardData });
+            view.dom.dispatchEvent(event);
+            return event;
+        };
+        const editable = () => wrapper.querySelectorAll("[contenteditable=true]").length;
+        const before = editable();
+
+        // A clipboard holding only a picture, say.
+        assert.equal(send({ getData: () => "" }).defaultPrevented, true);
+        assert.equal(editable(), before);
+
+        // No clipboard API: the native paste goes into a textarea.
+        assert.equal(send(null).defaultPrevented, false);
+        assert.equal(editable(), before);
+        assert.equal(wrapper.querySelectorAll("textarea").length, 1);
+    });
+});
+
+test("quoting adds the text at the end, as text", () => {
+    withEditor("comment", "<p>mine</p>", ({ id, view }) => {
+        appendQuote(id, "a <b> c");
+        assert.equal(normalized(getHTML(id)), normalized("<p>mine</p><p><q>a &lt;b&gt; c</q></p>"));
+        view.dispatch(view.state.tr.insertText(" reply"));
+        assert.match(getHTML(id), /<\/q> reply<\/p>/);
+
+        appendQuote(id, "first <i>\nsecond");
+        assert.match(
+            getHTML(id),
+            /<blockquote><p>first &lt;i&gt;<br>second<\/p><\/blockquote>$/
+        );
+    });
+});
+
+test("reset empties the editor and its undo history", () => {
+    withEditor("comment", "", ({ id, textarea, view, wrapper }) => {
+        view.dispatch(view.state.tr.insertText("posted"));
+        flush(id);
+        reset(id);
+        assert.equal(textarea.value, "");
+        assert.equal(getHTML(id), "");
+        assert.equal(isDirty(id), false);
+        assert.equal(wrapper.querySelector(".dw-editor-button-undo").disabled, true);
+        view.dispatch(view.state.tr.insertText("next"));
+        flush(id);
+        assert.equal(textarea.value, "<p>next</p>");
+    });
+});
+
+test("casual HTML converts bare URLs only for commenters whose URLs get linked", () => {
+    const casual = "see https://example.com/x\n@alice";
+    const convert = (profile, autolink) =>
+        withEditor(profile, casual, ({ id }) => getHTML(id), {
+            fromFormat: "html_casual1",
+            autolink,
+        });
+
+    const regular = convert("comment", true);
+    assert.match(regular, /<a href="https:\/\/example.com\/x">/);
+    for (const html of [convert("anon", false), convert("comment", false)]) {
+        assert.doesNotMatch(html, /<a /);
+        assert.match(html, /see https:\/\/example.com\/x<br><user name="alice">/);
+    }
+});
+
+test("a commenter without a circle gets no mention suggestions", () => {
+    withEditor("anon", "", () => {
+        assert.equal(document.querySelector(".dw-editor-mentions"), null);
+    });
+    withEditor(
+        "comment",
+        "",
+        () => assert.ok(document.querySelector(".dw-editor-mentions")),
+        { circleUrl: "/circle" }
+    );
+});

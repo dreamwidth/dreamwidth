@@ -20,6 +20,7 @@ var DWEditor = (() => {
   // src/index.js
   var src_exports = {};
   __export(src_exports, {
+    appendQuote: () => appendQuote,
     flush: () => flush,
     focus: () => focus,
     getHTML: () => getHTML,
@@ -28,6 +29,8 @@ var DWEditor = (() => {
     isActive: () => isActive,
     isDirty: () => isDirty,
     mount: () => mount,
+    reset: () => reset,
+    setProfile: () => setProfile,
     unmount: () => unmount
   });
 
@@ -15190,7 +15193,7 @@ var DWEditor = (() => {
     const tpl = document.createElement("template");
     tpl.innerHTML = "<" + marker.getAttribute("data-dw-tag") + marker.getAttribute("data-dw-attrs") + ">";
     const parsed = tpl.content.firstChild;
-    const cut = document.createElement("cut");
+    const cut = marker.ownerDocument.createElement("cut");
     if (parsed && parsed.nodeType == 1)
       Array.from(parsed.attributes).forEach((a) => {
         if (a.name.indexOf("data-dw-") != 0)
@@ -15210,13 +15213,13 @@ var DWEditor = (() => {
         m.remove();
     });
     while (stack.length) {
-      const end = document.createElement("dw-cut-close");
+      const end = root.ownerDocument.createElement("dw-cut-close");
       root.appendChild(end);
       pairs.push([stack.pop(), end]);
     }
     pairs.forEach(([open, close2]) => {
       const cut = cutFromMarker(open);
-      const range = document.createRange();
+      const range = root.ownerDocument.createRange();
       range.setStartAfter(open);
       range.setEndBefore(close2);
       const ancestor = range.commonAncestorContainer;
@@ -15291,7 +15294,7 @@ var DWEditor = (() => {
     const before = run2("previousSibling").reverse();
     const after = run2("nextSibling");
     const wrap2 = (nodes2) => {
-      const p = document.createElement("p");
+      const p = cut.ownerDocument.createElement("p");
       nodes2[0].before(p);
       nodes2.forEach((n) => p.appendChild(n));
       return hasContent(p) ? p : (p.replaceWith(...p.childNodes), null);
@@ -15420,7 +15423,7 @@ var DWEditor = (() => {
     return Array.from(el.querySelectorAll("*")).some(isModeledMark);
   }
   function toPlaceholder(el, placeholderTag, inner) {
-    const placeholder = document.createElement(placeholderTag);
+    const placeholder = el.ownerDocument.createElement(placeholderTag);
     placeholder.setAttribute("data-dw-tag", el.localName);
     if (inner)
       placeholder.setAttribute("data-dw-inner", "1");
@@ -15625,7 +15628,7 @@ var DWEditor = (() => {
       if (inside && hasModeledDescendant(el))
         return replaceRaw(el);
       if (isTextStyleSpan(el)) {
-        const placeholder = document.createElement("dw-style");
+        const placeholder = el.ownerDocument.createElement("dw-style");
         placeholder.setAttribute("data-style", el.getAttribute("style"));
         while (el.firstChild)
           placeholder.appendChild(el.firstChild);
@@ -15785,10 +15788,14 @@ var DWEditor = (() => {
       cell.removeChild(first);
     });
   }
+  var exportDocument = null;
+  function inertDocument() {
+    return exportDocument || (exportDocument = document.implementation.createHTMLDocument(""));
+  }
   function buildSerializer(schema2, rawChunks) {
     const nodes2 = DOMSerializer.nodesFromSchema(schema2);
     const placeholder = (html) => {
-      const el = document.createElement("dw-raw-placeholder");
+      const el = inertDocument().createElement("dw-raw-placeholder");
       el.setAttribute("data-key", String(rawChunks.push(html) - 1));
       return el;
     };
@@ -15895,14 +15902,15 @@ var DWEditor = (() => {
       return "";
     const rawChunks = [];
     const serializer = buildSerializer(schema2, rawChunks);
-    const div = document.createElement("div");
+    const out = inertDocument();
+    const div = out.createElement("div");
     const wasRaw = render.raw;
     render.raw = true;
     try {
       children.forEach((child, i) => {
         if (i && !opts.flatten)
-          div.appendChild(document.createTextNode("\n\n"));
-        div.appendChild(serializer.serializeNode(child, { document }));
+          div.appendChild(out.createTextNode("\n\n"));
+        div.appendChild(serializer.serializeNode(child, { document: out }));
       });
     } finally {
       render.raw = wasRaw;
@@ -16199,15 +16207,38 @@ var DWEditor = (() => {
       return true;
     }
   };
+  var ImageLinkView = class {
+    constructor(node, strings) {
+      this.strings = strings;
+      this.dom = document.createElement("span");
+      this.dom.className = "dw-editor-image-link";
+      this.dom.contentEditable = "false";
+      this.render(node);
+    }
+    render(node) {
+      const src = node.attrs.src;
+      this.dom.textContent = safeForView(src) ? src : this.strings.image;
+      this.dom.title = node.attrs.alt || "";
+    }
+    update(node) {
+      if (node.type.name != "image")
+        return false;
+      this.render(node);
+      return true;
+    }
+  };
   function buildNodeViews2(options) {
     const strings = options.strings;
     const icons = options.icons;
-    return {
+    const views = {
       cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
       user: (node) => new UserView(node, icons),
       html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
       html_inline: (node) => new HtmlInlineView(node)
     };
+    if (options.profile == "anon")
+      views.image = (node) => new ImageLinkView(node, strings);
+    return views;
   }
   function cutChip(view, getPos, strings) {
     const chip = document.createElement("span");
@@ -17118,29 +17149,31 @@ var DWEditor = (() => {
     }
     return false;
   }
-  function indent(schema2) {
+  function indent(schema2, noMargins) {
     const sink = sinkListItem(schema2.nodes.list_item);
     return (state, dispatch) => {
       if (inList(state, schema2))
         return sink(state, dispatch);
+      if (noMargins && noMargins())
+        return false;
       return updateBlockStyle(state, dispatch, "margin-left", (current) => {
         const px = marginPx(current);
         return px == null ? void 0 : px + INDENT_STEP + "px";
       });
     };
   }
-  function outdent(schema2) {
+  function outdent(schema2, noMargins) {
     const liftItem = liftListItem(schema2.nodes.list_item);
+    const unmargin = (state, dispatch) => updateBlockStyle(state, dispatch, "margin-left", (current) => {
+      const px = marginPx(current);
+      if (!px)
+        return void 0;
+      return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;
+    });
     return (state, dispatch) => {
       if (inList(state, schema2))
         return liftItem(state, dispatch);
-      const unindented = updateBlockStyle(state, dispatch, "margin-left", (current) => {
-        const px = marginPx(current);
-        if (!px)
-          return void 0;
-        return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;
-      });
-      if (unindented)
+      if (!(noMargins && noMargins()) && unmargin(state, dispatch))
         return true;
       const { $from, $to } = state.selection;
       const range = $from.blockRange($to);
@@ -17831,7 +17864,8 @@ var DWEditor = (() => {
       return false;
     };
   }
-  function buildKeymap(schema2, commands) {
+  function buildKeymap(schema2, commands, noMargins) {
+    const takeKey = (command) => (state, dispatch, view) => command(state, dispatch, view) || !!(noMargins && noMargins());
     const keys2 = {
       "Mod-z": undo,
       "Shift-Mod-z": redo,
@@ -17843,8 +17877,8 @@ var DWEditor = (() => {
       "Mod-`": toggleMark(schema2.marks.code),
       "Mod-k": commands.editLink,
       Enter: chainCommands(exitCodeOnBlankLine(schema2), splitListItem(schema2.nodes.list_item)),
-      "Mod-[": outdent(schema2),
-      "Mod-]": indent(schema2),
+      "Mod-[": takeKey(outdent(schema2, noMargins)),
+      "Mod-]": takeKey(indent(schema2, noMargins)),
       // Tab nests a list item and otherwise moves between table cells --
       // whichever the cursor is nearer to, so moving off the last cell of a
       // table never falls through to the list around it.
@@ -18039,6 +18073,274 @@ var DWEditor = (() => {
     });
   }
 
+  // src/pastefilter.js
+  var DROPPED_TAGS = /* @__PURE__ */ new Set([
+    "poll",
+    "lj-poll",
+    "site-embed",
+    "lj-embed",
+    "iframe",
+    "object",
+    "embed",
+    "script",
+    "style",
+    "noscript",
+    "title",
+    "head",
+    "template"
+  ]);
+  var BLOCK_ALIASES = /* @__PURE__ */ new Set([
+    "article",
+    "aside",
+    "dialog",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "main",
+    "nav",
+    "section"
+  ]);
+  var ALWAYS_KEPT = /* @__PURE__ */ new Set(["user", "dw-user", "dw-html-block", "dw-raw-inline"]);
+  var TABLE_TAGS = /* @__PURE__ */ new Set([
+    "table",
+    "caption",
+    "colgroup",
+    "col",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th"
+  ]);
+  var TABLE_NODES = /* @__PURE__ */ new Set(["table", "table_row", "table_cell", "table_header"]);
+  var EATEN_FOR_ANON = /<(?:table|caption|tr|td|th|font)(?=[\s/>])/i;
+  function isCommentProfile(profile) {
+    return profile == "comment" || profile == "anon";
+  }
+  function allows(settings, tag) {
+    if (settings.profile == "anon" && (TABLE_TAGS.has(tag) || tag == "font"))
+      return false;
+    return ALWAYS_KEPT.has(tag) || !settings.allowedTags || settings.allowedTags.has(tag);
+  }
+  function unwrap(el) {
+    el.replaceWith(...el.childNodes);
+  }
+  function asBlocks(source) {
+    const doc3 = source.ownerDocument;
+    const blocks = doc3.createDocumentFragment();
+    let run2 = [];
+    const endRun = () => {
+      if (run2.some((n) => n.nodeType == 1 || n.nodeType == 3 && /\S/.test(n.data))) {
+        const p = doc3.createElement("p");
+        run2.forEach((n) => p.appendChild(n));
+        blocks.appendChild(p);
+      }
+      run2 = [];
+    };
+    Array.from(source.childNodes).forEach((child) => {
+      if (child.nodeType == 1 && isBlockish(child)) {
+        endRun();
+        blocks.appendChild(child);
+      } else {
+        run2.push(child);
+      }
+    });
+    endRun();
+    return blocks;
+  }
+  function flattenTables(root) {
+    Array.from(root.querySelectorAll("table")).reverse().forEach((table) => {
+      const out = table.ownerDocument.createDocumentFragment();
+      Array.from(table.children).filter((el) => el.localName == "caption").forEach((caption) => out.appendChild(asBlocks(caption)));
+      Array.from(table.rows).forEach(
+        (row) => Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
+      );
+      table.replaceWith(out);
+    });
+    Array.from(root.querySelectorAll(Array.from(TABLE_TAGS).join(","))).reverse().forEach((el) => {
+      const tag = el.localName;
+      if (tag == "td" || tag == "th" || tag == "caption")
+        el.replaceWith(asBlocks(el));
+      else
+        unwrap(el);
+    });
+  }
+  function dropSliceContext(root, settings) {
+    root.querySelectorAll("[data-pm-slice]").forEach((el) => {
+      const m = /^\d+ \d+(?: (-\d+))? (.*)/.exec(el.getAttribute("data-pm-slice") || "");
+      if (!m)
+        return;
+      let context = [];
+      try {
+        context = JSON.parse(m[2]);
+      } catch (e) {
+      }
+      const rebuilds = context.some(
+        (name) => name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name)
+      );
+      if (rebuilds || settings.profile == "anon" && m[1])
+        el.removeAttribute("data-pm-slice");
+    });
+  }
+  function filterPastedHTML(html, settings) {
+    const source = balanceUserTags(
+      String(html).replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, "").replace(
+        /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
+        "<$1$2></$1>"
+      )
+    );
+    const tpl = document.createElement("template");
+    tpl.innerHTML = source;
+    const root = tpl.content;
+    dropSliceContext(root, settings);
+    Array.from(root.querySelectorAll("*")).reverse().forEach((el) => {
+      const tag = el.localName;
+      if (DROPPED_TAGS.has(tag))
+        return el.remove();
+      if (tag == "cut" || tag == "lj-cut")
+        return unwrap(el);
+      if (allows(settings, tag) || settings.profile == "anon" && TABLE_TAGS.has(tag))
+        return;
+      if (BLOCK_ALIASES.has(tag)) {
+        const div = el.ownerDocument.createElement("div");
+        const slice2 = el.getAttribute("data-pm-slice");
+        if (slice2)
+          div.setAttribute("data-pm-slice", slice2);
+        while (el.firstChild)
+          div.appendChild(el.firstChild);
+        return el.replaceWith(div);
+      }
+      unwrap(el);
+    });
+    if (settings.profile == "anon")
+      flattenTables(root);
+    return tpl.innerHTML;
+  }
+  function flattenMarkup(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = balanceUserTags(balancePollTags(html.replace(/<\/?(?:lj-)?cut\b[^>]*>/gi, "")));
+    Array.from(tpl.content.querySelectorAll("font")).reverse().forEach(unwrap);
+    flattenTables(tpl.content);
+    return restoreUserTags(tpl.innerHTML);
+  }
+  function inlineContent(doc3) {
+    const out = [];
+    doc3.descendants((node) => {
+      if (!node.isTextblock)
+        return true;
+      if (out.length)
+        out.push(doc3.type.schema.nodes.hard_break.create());
+      node.content.forEach((child) => out.push(child));
+      return false;
+    });
+    return out;
+  }
+  function nodesOf(fragment) {
+    const nodes2 = [];
+    fragment.forEach((node) => nodes2.push(node));
+    return nodes2;
+  }
+  function filterFragment(fragment, openStart, openEnd, settings, reimported) {
+    const nodes2 = [];
+    let start = 0;
+    let end = 0;
+    let changed = false;
+    fragment.forEach((child, offset, index) => {
+      const first = index == 0;
+      const last = index == fragment.childCount - 1;
+      const result = filterNode(
+        child,
+        first ? openStart : 0,
+        last ? openEnd : 0,
+        settings,
+        reimported
+      );
+      if (first)
+        start = result.openStart;
+      if (last)
+        end = result.openEnd;
+      if (result.changed)
+        changed = true;
+      nodes2.push(...result.nodes);
+    });
+    return {
+      content: changed ? Fragment.from(nodes2) : fragment,
+      openStart: start,
+      openEnd: end,
+      changed
+    };
+  }
+  function filterNode(node, openStart, openEnd, settings, reimported) {
+    const schema2 = node.type.schema;
+    const name = node.type.name;
+    const marks2 = node.marks.filter(
+      (mark) => mark.type != schema2.marks.html_mark && mark.type != schema2.marks.html_mark_inner || allows(settings, mark.attrs.tag)
+    );
+    const marksChanged = marks2.length != node.marks.length;
+    const result = (nodes2, start, end, changed) => ({
+      nodes: nodes2,
+      openStart: start,
+      openEnd: end,
+      changed
+    });
+    if (node.isText)
+      return result([marksChanged ? node.mark(marks2) : node], 0, 0, marksChanged);
+    if (settings.profile == "anon" && !reimported && (name == "html_block" || name == "html_inline")) {
+      const html = name == "html_block" ? node.textContent : node.attrs.html;
+      if (EATEN_FOR_ANON.test(html)) {
+        const doc3 = importHTML(schema2, flattenMarkup(html));
+        const inner2 = filterFragment(doc3.content, 0, 0, settings, true);
+        if (name == "html_inline")
+          return result(inlineContent(doc3), 0, 0, true);
+        const nodes2 = nodesOf(inner2.content);
+        return result(
+          nodes2,
+          openStart && nodes2[0].isTextblock ? 1 : 0,
+          openEnd && nodes2[nodes2.length - 1].isTextblock ? 1 : 0,
+          true
+        );
+      }
+    }
+    const inner = filterFragment(
+      node.content,
+      Math.max(0, openStart - 1),
+      Math.max(0, openEnd - 1),
+      settings,
+      reimported
+    );
+    const unwrapped = name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name) || name == "html_container" && !allows(settings, node.attrs.tag);
+    if (unwrapped)
+      return result(
+        nodesOf(inner.content),
+        openStart ? inner.openStart : 0,
+        openEnd ? inner.openEnd : 0,
+        true
+      );
+    let copy2 = node;
+    if (name == "html_textblock" && !allows(settings, node.attrs.tag))
+      copy2 = schema2.nodes.paragraph.create(null, inner.content, marks2);
+    else {
+      if (inner.changed)
+        copy2 = node.copy(inner.content);
+      if (marksChanged)
+        copy2 = copy2.mark(marks2);
+    }
+    return result(
+      [copy2],
+      inner.changed && openStart ? 1 + inner.openStart : openStart,
+      inner.changed && openEnd ? 1 + inner.openEnd : openEnd,
+      copy2 !== node
+    );
+  }
+  function filterSlice(slice2, settings) {
+    const result = filterFragment(slice2.content, slice2.openStart, slice2.openEnd, settings, false);
+    return result.changed ? new Slice(result.content, result.openStart, result.openEnd) : slice2;
+  }
+
   // src/paste.js
   function rawBlockTransaction(state, html) {
     const type = state.schema.nodes.html_block;
@@ -18061,11 +18363,80 @@ var DWEditor = (() => {
     view.dispatch(rawBlockTransaction(view.state, html).scrollIntoView());
     view.focus();
   }
-  function pastePlugin() {
+  function offscreenTextarea(view) {
+    const area = view.dom.parentNode.appendChild(document.createElement("textarea"));
+    area.style.cssText = "position: fixed; left: -10000px; top: 10px";
+    return area;
+  }
+  function capturePlainText(view, event) {
+    const area = offscreenTextarea(view);
+    area.focus();
+    setTimeout(() => {
+      const text = area.value;
+      area.remove();
+      view.focus();
+      if (text)
+        view.pasteText(text, event);
+    }, 50);
+  }
+  function copyPlainText(view, event) {
+    const { selection } = view.state;
+    if (selection.empty)
+      return false;
+    const { content } = selection.content();
+    const area = offscreenTextarea(view);
+    area.value = content.textBetween(0, content.size, "\n\n", (leaf) => {
+      if (leaf.type.name == "hard_break")
+        return "\n";
+      return leaf.attrs.src || leaf.attrs.name || "";
+    });
+    view.dom.blur();
+    area.select();
+    const cut = event.type == "cut";
+    setTimeout(() => {
+      area.remove();
+      view.focus();
+      if (cut)
+        view.dispatch(view.state.tr.deleteSelection().setMeta("uiEvent", "cut"));
+    }, 50);
+    return true;
+  }
+  function pastePlugin(settings) {
+    const comment = () => !!settings && isCommentProfile(settings.profile);
+    const copy2 = (view, event) => {
+      if (!comment() || settings.profile != "anon" || event.clipboardData)
+        return false;
+      return copyPlainText(view, event);
+    };
     return new Plugin({
       props: {
+        handleDOMEvents: {
+          // Runs before ProseMirror's own paste handling, whose fallback
+          // lets the browser paste rich content into the page.
+          paste(view, event) {
+            if (!comment())
+              return false;
+            const data = event.clipboardData;
+            if (!data) {
+              capturePlainText(view, event);
+              return true;
+            }
+            const html = data.getData("text/html");
+            const text = data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list");
+            if ((html || text) && !view.composing)
+              return false;
+            event.preventDefault();
+            if (html && !view.state.selection.$from.parent.type.spec.code)
+              view.pasteHTML(html, event);
+            else if (text)
+              view.pasteText(text, event);
+            return true;
+          },
+          copy: copy2,
+          cut: copy2
+        },
         handlePaste(view, event) {
-          if (!event.clipboardData)
+          if (comment() || !event.clipboardData)
             return false;
           if (view.state.selection.$from.parent.type.spec.code)
             return false;
@@ -18073,6 +18444,48 @@ var DWEditor = (() => {
           if (!raw)
             return false;
           insertRawBlock(view, raw);
+          return true;
+        },
+        transformPastedHTML(html) {
+          return comment() ? filterPastedHTML(html, settings) : html;
+        },
+        transformPasted(slice2, view, plain) {
+          if (!comment() || plain)
+            return slice2;
+          if (view && view.dragging && view.dragging.slice == slice2)
+            return slice2;
+          return filterSlice(slice2, settings);
+        },
+        // moved is ProseMirror's decision at the time of the drop. A move
+        // only rearranges the document, so it's left alone; a copy within
+        // the editor is new content like any paste.
+        handleDrop(view, event, slice2, moved) {
+          if (!comment() || moved || !view.dragging)
+            return false;
+          const filtered = filterSlice(slice2, settings);
+          if (filtered === slice2)
+            return false;
+          const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (!coords)
+            return true;
+          if (view.state.doc.resolve(coords.pos).parent.type.spec.code)
+            return false;
+          let at = dropPoint(view.state.doc, coords.pos, filtered);
+          if (at == null)
+            at = coords.pos;
+          const tr = view.state.tr;
+          const { content, openStart, openEnd } = filtered;
+          if (!openStart && !openEnd && content.childCount == 1)
+            tr.replaceRangeWith(at, at, content.firstChild);
+          else
+            tr.replaceRange(at, at, filtered);
+          if (!tr.docChanged)
+            return true;
+          tr.setSelection(
+            TextSelection.between(tr.doc.resolve(at), tr.doc.resolve(tr.mapping.map(at)))
+          );
+          view.focus();
+          view.dispatch(tr.setMeta("uiEvent", "drop"));
           return true;
         }
       }
@@ -18237,6 +18650,9 @@ var DWEditor = (() => {
   }
   function buildToolbar(schema2, strings, pageOptions) {
     const options = pageOptions || {};
+    const comment = isCommentProfile(options.profile);
+    const anon = options.profile == "anon";
+    const noMargins = () => comment;
     const editLink = makeEditLink(schema2, strings);
     const dom = document.createElement("div");
     dom.className = "dw-editor-toolbar";
@@ -18554,26 +18970,28 @@ var DWEditor = (() => {
         active: (state) => markActive(state, spec.mark)
       });
     });
-    group = addGroup();
-    addColorPicker(group, {
-      name: "text-color",
-      title: strings.textColor,
-      html: ICONS.textColor,
-      attr: "color"
-    });
-    addColorPicker(group, {
-      name: "highlight",
-      title: strings.highlight,
-      html: ICONS.highlight,
-      attr: "background"
-    });
-    addButton(group, {
-      name: "remove-color",
-      title: strings.removeColor,
-      html: ICONS.removeColor,
-      command: setTextStyles(schema2, { color: null, background: null })
-    });
-    addFontSize(group);
+    if (!anon) {
+      group = addGroup();
+      addColorPicker(group, {
+        name: "text-color",
+        title: strings.textColor,
+        html: ICONS.textColor,
+        attr: "color"
+      });
+      addColorPicker(group, {
+        name: "highlight",
+        title: strings.highlight,
+        html: ICONS.highlight,
+        attr: "background"
+      });
+      addButton(group, {
+        name: "remove-color",
+        title: strings.removeColor,
+        html: ICONS.removeColor,
+        command: setTextStyles(schema2, { color: null, background: null })
+      });
+      addFontSize(group);
+    }
     group = addGroup();
     addButton(group, {
       name: "link",
@@ -18590,30 +19008,31 @@ var DWEditor = (() => {
       command: makeInsertImage(schema2, strings, options.onImage),
       opensDialog: true
     });
-    addDropdown(group, {
-      name: "table",
-      title: strings.tableMenu,
-      icon: () => ICONS.table,
-      items: [
-        { label: strings.table, command: makeInsertTable(schema2, strings), opensDialog: true },
-        "separator",
-        { label: strings.tableRowBefore, command: addRowBefore },
-        { label: strings.tableRowAfter, command: addRowAfter },
-        { label: strings.tableColBefore, command: addColumnBefore },
-        { label: strings.tableColAfter, command: addColumnAfter },
-        { label: strings.tableDeleteRow, command: deleteRow },
-        { label: strings.tableDeleteCol, command: deleteColumn },
-        "separator",
-        { label: strings.tableMerge, command: mergeCells },
-        { label: strings.tableSplit, command: splitCell },
-        // The table's first row and column, wherever the cursor is in it
-        // (the library's toggleHeaderRow acts on the cursor's own row).
-        { label: strings.tableHeaderRow, command: toggleHeader("row") },
-        { label: strings.tableHeaderCol, command: toggleHeader("column") },
-        "separator",
-        { label: strings.tableDelete, command: deleteTable }
-      ]
-    });
+    if (!anon)
+      addDropdown(group, {
+        name: "table",
+        title: strings.tableMenu,
+        icon: () => ICONS.table,
+        items: [
+          { label: strings.table, command: makeInsertTable(schema2, strings), opensDialog: true },
+          "separator",
+          { label: strings.tableRowBefore, command: addRowBefore },
+          { label: strings.tableRowAfter, command: addRowAfter },
+          { label: strings.tableColBefore, command: addColumnBefore },
+          { label: strings.tableColAfter, command: addColumnAfter },
+          { label: strings.tableDeleteRow, command: deleteRow },
+          { label: strings.tableDeleteCol, command: deleteColumn },
+          "separator",
+          { label: strings.tableMerge, command: mergeCells },
+          { label: strings.tableSplit, command: splitCell },
+          // The table's first row and column, wherever the cursor is in it
+          // (the library's toggleHeaderRow acts on the cursor's own row).
+          { label: strings.tableHeaderRow, command: toggleHeader("row") },
+          { label: strings.tableHeaderCol, command: toggleHeader("column") },
+          "separator",
+          { label: strings.tableDelete, command: deleteTable }
+        ]
+      });
     addButton(group, {
       name: "user",
       title: strings.user,
@@ -18621,7 +19040,7 @@ var DWEditor = (() => {
       command: makeInsertUser(schema2, strings),
       opensDialog: true
     });
-    if (options.canEmbed)
+    if (options.canEmbed && !comment)
       addButton(group, {
         name: "embed",
         title: strings.embed,
@@ -18629,7 +19048,7 @@ var DWEditor = (() => {
         command: makeInsertEmbed(strings),
         opensDialog: true
       });
-    if (options.pollUrl)
+    if (options.pollUrl && !comment)
       addButton(group, {
         name: "poll",
         title: strings.poll,
@@ -18655,12 +19074,13 @@ var DWEditor = (() => {
       html: ICONS.quote,
       command: wrapIn(schema2.nodes.blockquote)
     });
-    addButton(group, {
-      name: "cut",
-      title: strings.cut,
-      html: ICONS.cut,
-      command: insertCut(schema2)
-    });
+    if (!comment)
+      addButton(group, {
+        name: "cut",
+        title: strings.cut,
+        html: ICONS.cut,
+        command: insertCut(schema2)
+      });
     addButton(group, {
       name: "hr",
       title: strings.hr,
@@ -18671,35 +19091,35 @@ var DWEditor = (() => {
       name: "outdent",
       title: strings.outdent,
       html: ICONS.outdent,
-      command: outdent(schema2)
+      command: outdent(schema2, noMargins)
     });
     addButton(group, {
       name: "indent",
       title: strings.indent,
       html: ICONS.indent,
-      command: indent(schema2)
+      command: indent(schema2, noMargins)
     });
-    group = addGroup();
     const alignments = [
       { value: "left", label: strings.alignLeft, icon: ICONS.alignLeft },
       { value: "center", label: strings.alignCenter, icon: ICONS.alignCenter },
       { value: "right", label: strings.alignRight, icon: ICONS.alignRight },
       { value: "justify", label: strings.alignJustify, icon: ICONS.alignJustify }
     ];
-    addDropdown(group, {
-      name: "align",
-      title: strings.alignLabel,
-      icon: (state) => {
-        const current = alignments.find((a) => a.value == blockAlignment(state));
-        return (current || alignments[0]).icon;
-      },
-      items: alignments.map((a) => ({
-        label: a.label,
-        icon: a.icon,
-        command: setAlignment(a.value),
-        checked: (state) => blockAlignment(state) == a.value
-      }))
-    });
+    if (!anon)
+      addDropdown(addGroup(), {
+        name: "align",
+        title: strings.alignLabel,
+        icon: (state) => {
+          const current = alignments.find((a) => a.value == blockAlignment(state));
+          return (current || alignments[0]).icon;
+        },
+        items: alignments.map((a) => ({
+          label: a.label,
+          icon: a.icon,
+          command: setAlignment(a.value),
+          checked: (state) => blockAlignment(state) == a.value
+        }))
+      });
     const wide = window.matchMedia ? window.matchMedia("(min-width: 640px)") : null;
     const more = document.createElement("span");
     more.className = "dw-editor-more";
@@ -18904,11 +19324,11 @@ var DWEditor = (() => {
   var CASUAL_FORMATS = { html_casual1: 1, html_casual0: 1 };
   var MENTION_FORMATS = { html_casual1: 1, markdown0: 1 };
   var NEWLINE_FORMATS = { html_casual1: 1, html_casual0: 1, markdown0: 1 };
-  function casualOptions(fromFormat, sites) {
+  function casualOptions(fromFormat, sites, autolink) {
     if (!NEWLINE_FORMATS[fromFormat])
       return null;
     return {
-      links: !!CASUAL_FORMATS[fromFormat],
+      links: !!CASUAL_FORMATS[fromFormat] && autolink !== false,
       mentions: !!MENTION_FORMATS[fromFormat],
       sites
     };
@@ -18927,20 +19347,28 @@ var DWEditor = (() => {
     if (instances[id])
       return instances[id];
     opts = opts || {};
-    const textarea = document.getElementById(id);
+    const textarea = opts.textarea || document.getElementById(id);
     if (!textarea)
       return null;
     const strings = Object.assign({}, DEFAULT_STRINGS, opts.strings || {});
     const sites = opts.icons && opts.icons.sites ? Object.keys(opts.icons.sites) : [];
-    const casual = casualOptions(opts.fromFormat, sites);
-    const toolbar = buildToolbar(schema, strings, {
+    const casual = casualOptions(opts.fromFormat, sites, opts.autolink);
+    const settings = {
+      profile: opts.profile || "entry",
+      allowedTags: opts.allowedTags ? new Set(opts.allowedTags) : null
+    };
+    const comment = isCommentProfile(settings.profile);
+    const makeToolbar = () => buildToolbar(schema, strings, {
       onImage: opts.onImage,
       pollUrl: opts.pollUrl,
-      canEmbed: !!opts.canEmbed
+      canEmbed: !!opts.canEmbed,
+      profile: settings.profile
     });
+    const makeNodeViews = () => buildNodeViews2({ strings, icons: opts.icons, profile: settings.profile });
+    let toolbar = makeToolbar();
     const boxHeight = textarea.offsetHeight;
     const wrapper = document.createElement("div");
-    wrapper.className = "dw-editor";
+    wrapper.className = "dw-editor" + (comment ? " dw-editor-comment" : "");
     wrapper.appendChild(toolbar.dom);
     textarea.parentNode.insertBefore(wrapper, textarea);
     textarea.style.display = "none";
@@ -18948,19 +19376,22 @@ var DWEditor = (() => {
       doc: importHTML(schema, textarea.value, { casual }),
       plugins: [
         // Mentions first: its handleKeyDown must see Enter/Tab/arrows
-        // before the keymaps do.
-        mentionsPlugin({
-          circleUrl: opts.circleUrl,
-          strings,
-          sites
-        }),
+        // before the keymaps do. A logged-out commenter has no circle to
+        // suggest from.
+        ...comment && !opts.circleUrl ? [] : [
+          mentionsPlugin({
+            circleUrl: opts.circleUrl,
+            strings,
+            sites
+          })
+        ],
         buildInputRules(schema),
-        ...buildKeymap(schema, toolbar.commands),
+        ...buildKeymap(schema, toolbar.commands, () => isCommentProfile(settings.profile)),
         history(),
         dropCursor(),
         gapCursor(),
         trailingNode(),
-        pastePlugin(),
+        pastePlugin(settings),
         tableEditing(),
         activeHtmlBlock(),
         cutJoins(schema),
@@ -18990,11 +19421,32 @@ var DWEditor = (() => {
         textarea.value = exportHTML(schema, instance.view.state.doc, exportOpts);
         instance.stale = false;
       },
-      onSubmit: () => instance.sync()
+      onSubmit: () => instance.sync(),
+      setProfile(profile) {
+        if (profile == settings.profile)
+          return;
+        settings.profile = profile;
+        const next = makeToolbar();
+        toolbar.dom.replaceWith(next.dom);
+        toolbar = next;
+        instance.view.setProps({ nodeViews: makeNodeViews() });
+        toolbar.update(instance.view);
+      },
+      reset() {
+        if (syncTimer)
+          clearTimeout(syncTimer);
+        syncTimer = null;
+        const plugins = instance.view.state.plugins;
+        instance.view.updateState(EditorState.create({ schema, plugins }));
+        textarea.value = "";
+        instance.edited = false;
+        instance.stale = false;
+        toolbar.update(instance.view);
+      }
     };
     instance.view = new EditorView(wrapper, {
       state,
-      nodeViews: buildNodeViews2({ strings, icons: opts.icons }),
+      nodeViews: makeNodeViews(),
       dispatchTransaction(tr) {
         const view = instance.view;
         view.updateState(view.state.apply(tr));
@@ -19099,6 +19551,51 @@ var DWEditor = (() => {
     const instance = instances[id];
     if (instance)
       instance.view.focus();
+  }
+  function setProfile(id, profile) {
+    const instance = instances[id];
+    if (instance)
+      instance.setProfile(profile);
+  }
+  function reset(id) {
+    const instance = instances[id];
+    if (instance)
+      instance.reset();
+  }
+  function appendQuote(id, text) {
+    const instance = instances[id];
+    if (!instance)
+      return false;
+    const view = instance.view;
+    if (!text) {
+      view.focus();
+      return true;
+    }
+    const { paragraph, blockquote, hard_break } = schema.nodes;
+    const lines = String(text).split(/\r\n?|\n/);
+    let nodes2;
+    if (lines.length == 1) {
+      const q = schema.marks.html_mark.create({ tag: "q" });
+      nodes2 = [paragraph.create(null, schema.text(lines[0], [q]))];
+    } else {
+      const inline = [];
+      lines.forEach((line, i) => {
+        if (i)
+          inline.push(hard_break.create());
+        if (line)
+          inline.push(schema.text(line));
+      });
+      nodes2 = [blockquote.create(null, paragraph.create(null, inline)), paragraph.create()];
+    }
+    const { doc: doc3, tr } = view.state;
+    const last = doc3.lastChild;
+    const blank = last.type == paragraph && !last.content.size && !last.attrs.extra;
+    tr.replaceWith(doc3.content.size - (blank ? last.nodeSize : 0), doc3.content.size, nodes2);
+    tr.setSelection(Selection.atEnd(tr.doc));
+    tr.setStoredMarks([]);
+    view.dispatch(tr.scrollIntoView());
+    view.focus();
+    return true;
   }
   function getHTML(id) {
     const instance = instances[id];
