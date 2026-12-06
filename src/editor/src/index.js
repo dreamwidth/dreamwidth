@@ -210,11 +210,12 @@ export function mount(id, opts) {
     // the page to measure; otherwise the stylesheet's height.
     const boxHeight = textarea.offsetHeight;
 
+    // Nothing in the page changes until the editor is built, and the text box
+    // is only hidden once all of that has worked: text the editor can't read
+    // stays where the poster can see it and send it.
     const wrapper = document.createElement("div");
     wrapper.className = "dw-editor" + (comment ? " dw-editor-comment" : "");
     wrapper.appendChild(toolbar.dom);
-    textarea.parentNode.insertBefore(wrapper, textarea);
-    textarea.style.display = "none";
 
     const state = EditorState.create({
         doc: importHTML(schema, textarea.value, { casual: casual }),
@@ -319,18 +320,26 @@ export function mount(id, opts) {
             },
         },
     });
-    toolbar.update(instance.view);
-    if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
+    textarea.parentNode.insertBefore(wrapper, textarea);
+    try {
+        toolbar.update(instance.view);
+        if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
 
-    // If the imported entry already ends in a cut (or other non-paragraph
-    // block), seed the trailing paragraph now -- the plugin above only runs on
-    // edits, so without this you'd be unable to click below it.
-    const seed = appendTrailingParagraph(instance.view.state);
-    if (seed) {
-        seed.setMeta("addToHistory", false);
-        seed.setMeta("dwSeed", true);
-        instance.view.dispatch(seed);
+        // If the imported entry already ends in a cut (or other non-paragraph
+        // block), seed the trailing paragraph now -- the plugin above only runs
+        // on edits, so without this you'd be unable to click below it.
+        const seed = appendTrailingParagraph(instance.view.state);
+        if (seed) {
+            seed.setMeta("addToHistory", false);
+            seed.setMeta("dwSeed", true);
+            instance.view.dispatch(seed);
+        }
+    } catch (e) {
+        instance.view.destroy();
+        wrapper.remove();
+        throw e;
     }
+    textarea.style.display = "none";
 
     // Make sure the textarea is current before the form leaves the page. The
     // submit event covers the buttons; the preview and login-modal paths call

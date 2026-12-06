@@ -6,9 +6,10 @@
 // block instead, which is how polls and embeds are carried.
 //
 // In comments there are no polls or embeds; instead, whatever is pasted or
-// dropped in is cut down to what a comment can hold (pastefilter.js), and the
-// browser is never allowed to put clipboard HTML into the page itself, which
-// would load an anonymous commenter's images.
+// dropped in is cut down to what a comment can hold (pastefilter.js). Rich
+// content is also never allowed into the page by way of the clipboard or a
+// drop, which would load an anonymous commenter's images: where ProseMirror
+// would go through the page, plain text is used instead.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -19,7 +20,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { Plugin, TextSelection } from "prosemirror-state";
+import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
 import { filterPastedHTML, filterSlice, isCommentProfile } from "./pastefilter.js";
@@ -50,14 +51,38 @@ export function insertRawBlock(view, html) {
     view.focus();
 }
 
+// ProseMirror's own test for a clipboard API that is there but doesn't work
+// (old IE, Edge and iOS), on which it ignores event.clipboardData and copies
+// and pastes through the page. It doesn't export the test, so it is repeated
+// here, and like there it is made once.
+const brokenClipboardAPI = (() => {
+    const nav = typeof navigator != "undefined" ? navigator : null;
+    const agent = (nav && nav.userAgent) || "";
+    const edge = /Edge\/(\d+)/.exec(agent);
+    const msie = /MSIE \d/.exec(agent);
+    const trident = /Trident\/(?:[7-9]|\d{2,})\..*rv:(\d+)/.exec(agent);
+    if (msie || trident || edge) {
+        const version = msie ? document.documentMode : trident ? +trident[1] : +edge[1];
+        return version < 15;
+    }
+    const ios =
+        !!nav &&
+        /Apple Computer/.test(nav.vendor) &&
+        (/Mobile\/\w+/.test(agent) || nav.maxTouchPoints > 2);
+    const webkit =
+        typeof document != "undefined" && "webkitFontSmoothing" in document.documentElement.style;
+    const version = webkit ? +(/\bAppleWebKit\/(\d+)/.exec(agent) || [0, 0])[1] : 0;
+    return ios && version < 604;
+})();
+
 function offscreenTextarea(view) {
     const area = view.dom.parentNode.appendChild(document.createElement("textarea"));
     area.style.cssText = "position: fixed; left: -10000px; top: 10px";
     return area;
 }
 
-// With no clipboard API there is only the browser's own paste. Aim it at a
-// textarea, so it arrives as plain text.
+// With no working clipboard API there is only the browser's own paste. Aim it
+// at a textarea, so it arrives as plain text.
 function capturePlainText(view, event) {
     const area = offscreenTextarea(view);
     area.focus();
@@ -78,10 +103,12 @@ function copyPlainText(view, event) {
     const area = offscreenTextarea(view);
     area.value = content.textBetween(0, content.size, "\n\n", (leaf) => {
         if (leaf.type.name == "hard_break") return "\n";
-        return leaf.attrs.src || leaf.attrs.name || "";
+        return leaf.attrs.src || leaf.attrs.name || leaf.attrs.html || "";
     });
     view.dom.blur();
+    area.focus();
     area.select();
+    area.setSelectionRange(0, area.value.length); // iOS ignores select()
     const cut = event.type == "cut";
     setTimeout(() => {
         area.remove();
@@ -91,21 +118,53 @@ function copyPlainText(view, event) {
     return true;
 }
 
+// Put a dropped slice where ProseMirror would have: at the nearest place to the
+// pointer that it fits.
+function insertDrop(view, event, slice) {
+    const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!coords || !slice.content.size) return;
+    let at = dropPoint(view.state.doc, coords.pos, slice);
+    if (at == null) at = coords.pos;
+
+    const tr = view.state.tr;
+    const { content, openStart, openEnd } = slice;
+    const node = !openStart && !openEnd && content.childCount == 1 ? content.firstChild : null;
+    if (node) tr.replaceRangeWith(at, at, node);
+    else tr.replaceRange(at, at, slice);
+    if (!tr.docChanged) return;
+
+    const $at = tr.doc.resolve(at);
+    const selectable = node && NodeSelection.isSelectable(node);
+    if (selectable && $at.nodeAfter && $at.nodeAfter.sameMarkup(node)) {
+        tr.setSelection(new NodeSelection($at));
+    } else {
+        let end = tr.mapping.map(at);
+        tr.mapping.maps[tr.mapping.maps.length - 1].forEach((from, to, newFrom, newTo) => {
+            end = newTo;
+        });
+        tr.setSelection(TextSelection.between($at, tr.doc.resolve(end)));
+    }
+    view.focus();
+    view.dispatch(tr.setMeta("uiEvent", "drop"));
+}
+
 export function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
+    // What ProseMirror itself would use: null means it goes through the page.
+    const clipboard = (event) => (brokenClipboardAPI ? null : event.clipboardData);
     const copy = (view, event) => {
-        if (!comment() || settings.profile != "anon" || event.clipboardData) return false;
+        if (!comment() || clipboard(event)) return false;
         return copyPlainText(view, event);
     };
 
     return new Plugin({
         props: {
             handleDOMEvents: {
-                // Runs before ProseMirror's own paste handling, whose fallback
-                // lets the browser paste rich content into the page.
+                // These run before ProseMirror's own clipboard handling, whose
+                // fallbacks put rich content into the page.
                 paste(view, event) {
                     if (!comment()) return false;
-                    const data = event.clipboardData;
+                    const data = clipboard(event);
                     if (!data) {
                         capturePlainText(view, event);
                         return true;
@@ -126,6 +185,15 @@ export function pastePlugin(settings) {
                 },
                 copy,
                 cut: copy,
+                // Where ProseMirror can't tell where a drop landed, it leaves
+                // it to the browser, which would insert it as it is.
+                drop(view, event) {
+                    if (!comment()) return false;
+                    if (view.posAtCoords({ left: event.clientX, top: event.clientY }))
+                        return false;
+                    event.preventDefault();
+                    return true;
+                },
             },
 
             handlePaste(view, event) {
@@ -151,29 +219,13 @@ export function pastePlugin(settings) {
             },
 
             // moved is ProseMirror's decision at the time of the drop. A move
-            // only rearranges the document, so it's left alone; a copy within
-            // the editor is new content like any paste.
+            // only rearranges the document, so it's left alone. Anything else,
+            // a copy within the editor or a drop from outside, is new content
+            // like any paste, and is always put in here: left to ProseMirror,
+            // it would insert the slice as it was before filtering.
             handleDrop(view, event, slice, moved) {
-                if (!comment() || moved || !view.dragging) return false;
-                const filtered = filterSlice(slice, settings);
-                if (filtered === slice) return false;
-                const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
-                if (!coords) return true;
-                // Into a code or HTML block it's only text.
-                if (view.state.doc.resolve(coords.pos).parent.type.spec.code) return false;
-                let at = dropPoint(view.state.doc, coords.pos, filtered);
-                if (at == null) at = coords.pos;
-                const tr = view.state.tr;
-                const { content, openStart, openEnd } = filtered;
-                if (!openStart && !openEnd && content.childCount == 1)
-                    tr.replaceRangeWith(at, at, content.firstChild);
-                else tr.replaceRange(at, at, filtered);
-                if (!tr.docChanged) return true;
-                tr.setSelection(
-                    TextSelection.between(tr.doc.resolve(at), tr.doc.resolve(tr.mapping.map(at)))
-                );
-                view.focus();
-                view.dispatch(tr.setMeta("uiEvent", "drop"));
+                if (!comment() || moved) return false;
+                insertDrop(view, event, filterSlice(slice, settings));
                 return true;
             },
         },

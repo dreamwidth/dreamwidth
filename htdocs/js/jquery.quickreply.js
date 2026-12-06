@@ -220,11 +220,12 @@ jQuery(function($) {
                                         $("#subject").val("");
                                         if ( window.DWEditor ) DWEditor.reset("body");
                                         $("#body").val("");
-                                    }
-                                    var $iconSelect = $("#prop_picture_keyword");
-                                    if ( $iconSelect.length > 0 ) {
-                                        $iconSelect.get(0).selectedIndex = 0;
-                                        $iconSelect.trigger("change");
+
+                                        var $iconSelect = $("#prop_picture_keyword");
+                                        if ( $iconSelect.length > 0 ) {
+                                            $iconSelect.get(0).selectedIndex = 0;
+                                            $iconSelect.trigger("change");
+                                        }
                                     }
 
                                     // for the 0 -> 1 case, when the link starts out hidden

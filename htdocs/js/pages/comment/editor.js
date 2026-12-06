@@ -98,19 +98,27 @@
             return !!window.DWEditor && DWEditor.isActive(id);
         }
 
+        // False if the editor couldn't be put over this text, which is then
+        // still in the box as it was.
         function mount(fromFormat) {
             var hadFocus = document.activeElement == textarea;
             mountedValue = textarea.value;
-            DWEditor.mount(id, {
-                textarea: textarea,
-                profile: profile(),
-                allowedTags: conf.allowedTags,
-                circleUrl: conf.circleUrl,
-                strings: conf.strings,
-                icons: conf.icons,
-                fromFormat: fromFormat,
-                autolink: autolink()
-            });
+            try {
+                DWEditor.mount(id, {
+                    textarea: textarea,
+                    profile: profile(),
+                    allowedTags: conf.allowedTags,
+                    circleUrl: conf.circleUrl,
+                    strings: conf.strings,
+                    icons: conf.icons,
+                    fromFormat: fromFormat,
+                    autolink: autolink()
+                });
+            } catch (e) {
+                if (window.console) console.error(e);
+                window.alert(conf.strings.convertFailed);
+                return false;
+            }
 
             // Anything that focuses the text box (opening quick reply, closing
             // the icon browser) means the editor now.
@@ -119,6 +127,7 @@
                 textarea.previousElementSibling.scrollIntoView({ block: 'nearest' });
             };
             if (hadFocus) textarea.focus();
+            return true;
         }
 
         function unmount(toFormat) {
@@ -160,11 +169,10 @@
             loadEditor(conf).then(function () {
                 if (pending != attempt) return;     // cancelled meanwhile
                 attempt.cancel();
-                if (switching) {
+                if (mount(fromFormat) && switching) {
                     select.value = 'rte1';
                     lastFormat = 'rte1';
                 }
-                mount(fromFormat);
             }, function () {
                 if (pending != attempt) return;
                 attempt.cancel();
@@ -197,8 +205,12 @@
             }
 
             if (loaded) {
-                lastFormat = format;
-                mount(prev);
+                if (mount(prev)) {
+                    lastFormat = format;
+                } else {
+                    select.value = prev;
+                    event.stopImmediatePropagation();
+                }
             } else {
                 select.value = prev;
                 loadThenMount(prev, true);

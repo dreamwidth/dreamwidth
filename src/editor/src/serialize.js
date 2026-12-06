@@ -154,7 +154,7 @@ export function balanceUserTags(html) {
 // closed (LJ::Poll expands it, matching exactly this spelling). A browser
 // would take it for an element still open and put everything after it inside,
 // so it's swapped for a closed placeholder before parsing.
-export function balancePollTags(html) {
+function balancePollTags(html) {
     return html.replace(
         /<((?:lj-)?poll-\d+)>/g,
         (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'

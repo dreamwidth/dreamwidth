@@ -24,9 +24,8 @@ window.Range.prototype.getClientRects = () => [];
 window.Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0 });
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 
-const { mount, unmount, getHTML, flush, setProfile, appendQuote, reset, isDirty } = await import(
-    "../src/index.js"
-);
+const { mount, unmount, isActive, getHTML, flush, setProfile, appendQuote, reset, isDirty } =
+    await import("../src/index.js");
 
 // Copied from LJ::CleanHTML::get_okay_comment_tags, as the page supplies it.
 const ALLOWED = (
@@ -256,12 +255,14 @@ test("poll and embed code pasted as text stays text in a comment", () => {
     });
 });
 
-// Drag the selection to the end of the document through ProseMirror's own drop
-// handling. ctrlKey is what makes it a copy rather than a move.
-function drop(view, ctrlKey) {
+// Drag the selection to pos (by default the end of the document) through
+// ProseMirror's own drop handling. ctrlKey is what makes it a copy rather than a
+// move.
+function drop(view, ctrlKey, pos) {
     const slice = view.state.selection.content();
     view.dragging = { slice, move: true };
-    view.posAtCoords = () => ({ pos: view.state.doc.content.size - 1, inside: -1 });
+    const at = pos == null ? view.state.doc.content.size - 1 : pos;
+    view.posAtCoords = () => ({ pos: at, inside: -1 });
     const event = new window.Event("drop", { bubbles: true, cancelable: true });
     Object.assign(event, { clientX: 0, clientY: 0 });
     Object.defineProperty(event, "ctrlKey", { value: ctrlKey });
@@ -289,6 +290,82 @@ test("dragging within a comment moves content as it is, and filters a copy", () 
         assert.match(getHTML(id), /end[\s\S]*<table><caption>cap<\/caption>/);
         assert.equal(getHTML(id).match(/<table\b/g).length, 1);
     });
+});
+
+test("a drag-copy dropped over an HTML block brings only what a comment can hold", () => {
+    const stored =
+        "<table><tbody><tr><td>cell</td></tr></tbody></table><p>mid</p>" +
+        "<table><caption>raw</caption><tbody><tr><td>block</td></tr></tbody></table>";
+    withEditor("anon", stored, ({ id, view }) => {
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)));
+        // over the source of the second table, which is an HTML block
+        drop(view, true, posOf(view, "raw"));
+        const out = getHTML(id);
+        assert.equal(out.match(/<table\b/g).length, 2, "only the tables already there");
+        assert.equal(out.match(/cell/g).length, 2, "the copy's text arrived");
+    });
+});
+
+test("a copied HTML snippet is cut down like anything else pasted", () => {
+    const snippet =
+        '<table><caption>cap</caption><tbody><tr><td><site-embed id="2"></site-embed>' +
+        "<section>kept</section></td></tr></tbody></table>";
+    const copyBlock = (view) => {
+        let at = null;
+        view.state.doc.forEach((node, pos) => {
+            if (node.type.name == "html_block") at = pos;
+        });
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)));
+        const html = copied(view);
+        select(view, view.state.doc.content.size - 1);
+        paste(view, html);
+    };
+
+    for (const profile of ["comment", "anon"]) {
+        withEditor(profile, snippet + "<p>end</p>", ({ id, view }) => {
+            copyBlock(view);
+            const out = getHTML(id);
+            assert.equal(out.match(/<site-embed\b/g).length, 1, "only the original embed");
+            assert.equal(out.match(/<section\b/g).length, 1, "only the original section");
+            assert.equal(out.match(/kept/g).length, 2);
+            assert.ok(out.startsWith(snippet), "the original is untouched: " + out);
+            const tables = profile == "anon" ? 1 : 2;
+            assert.equal(out.match(/<table\b/g).length, tables);
+        });
+    }
+
+    // A snippet that is nothing but an embed pastes as nothing.
+    withEditor("comment", '<site-embed id="3"></site-embed><p>end</p>', ({ id, view }) => {
+        copyBlock(view);
+        assert.equal(getHTML(id).match(/<site-embed\b/g).length, 1);
+    });
+
+    // A snippet with nothing to remove is copied exactly as written.
+    const plain = "<table><caption>c</caption><tr><td>d</td></tr></table>";
+    withEditor("comment", plain, ({ id, view }) => {
+        copyBlock(view);
+        assert.equal(getHTML(id).match(/<table><caption>c<\/caption>/g).length, 2);
+    });
+});
+
+test("a mount that fails leaves the text box as it was", () => {
+    const form = document.body.appendChild(document.createElement("form"));
+    const textarea = form.appendChild(document.createElement("textarea"));
+    textarea.id = "comment-test-fail";
+    // The importer can't copy an attribute name like this one.
+    const source = 'before\n<cut a"b="1">inside</cut>';
+    textarea.value = source;
+    const submit = form.submit;
+
+    assert.throws(() =>
+        mount(textarea.id, { profile: "comment", allowedTags: ALLOWED, fromFormat: "html_casual1" })
+    );
+    assert.equal(textarea.style.display, "");
+    assert.equal(textarea.value, source);
+    assert.equal(form.querySelector(".dw-editor"), null);
+    assert.equal(form.submit, submit);
+    assert.equal(isActive(textarea.id), false);
+    form.remove();
 });
 
 test("indent and outdent in a comment never touch margins", () => {

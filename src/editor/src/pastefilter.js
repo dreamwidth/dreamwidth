@@ -22,13 +22,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import {
-    importHTML,
-    balanceUserTags,
-    balancePollTags,
-    restoreUserTags,
-    isBlockish,
-} from "./serialize.js";
+import { importHTML, balanceUserTags, restoreUserTags, isBlockish } from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
@@ -83,9 +77,6 @@ const TABLE_TAGS = new Set([
 
 const TABLE_NODES = new Set(["table", "table_row", "table_cell", "table_header"]);
 
-// Markup in an HTML block that an anonymous comment would lose the text of.
-const EATEN_FOR_ANON = /<(?:table|caption|tr|td|th|font)(?=[\s/>])/i;
-
 export function isCommentProfile(profile) {
     return profile == "comment" || profile == "anon";
 }
@@ -127,7 +118,9 @@ function asBlocks(source) {
 
 // Replace every table with its text in reading order: the caption, then each
 // cell. Innermost tables first, so a cell's own tables are already text.
+// Returns whether there was anything of a table to replace.
 function flattenTables(root) {
+    const found = !!root.querySelector(Array.from(TABLE_TAGS).join(","));
     Array.from(root.querySelectorAll("table"))
         .reverse()
         .forEach((table) => {
@@ -149,6 +142,7 @@ function flattenTables(root) {
             if (tag == "td" || tag == "th" || tag == "caption") el.replaceWith(asBlocks(el));
             else unwrap(el);
         });
+    return found;
 }
 
 // The editor's own clipboard records the nodes around what was copied, and
@@ -173,12 +167,16 @@ function dropSliceContext(root, settings) {
     });
 }
 
-// Pasted (or dropped-in) HTML, before the editor parses it.
-export function filterPastedHTML(html, settings) {
+// HTML parsed, inertly, ready for the policy. stripped: a posted poll's
+// placeholder, never closed, was taken out of the source.
+function parseSource(html) {
+    let stripped = false;
     const source = balanceUserTags(
         String(html)
-            // A posted poll's placeholder is never closed.
-            .replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, "")
+            .replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, () => {
+                stripped = true;
+                return "";
+            })
             // Self-closing syntax means nothing to the parser: it would take
             // everything after one of these for its contents.
             .replace(
@@ -189,19 +187,28 @@ export function filterPastedHTML(html, settings) {
 
     const tpl = document.createElement("template");
     tpl.innerHTML = source;
-    const root = tpl.content;
-    dropSliceContext(root, settings);
+    return { tpl, stripped };
+}
+
+// Cut parsed HTML down to what the comment can hold, in place. Returns whether
+// anything had to go.
+function applyPolicy(root, settings) {
+    let changed = false;
 
     // Deepest first, so unwrapping an element never loses track of its children.
     Array.from(root.querySelectorAll("*"))
         .reverse()
         .forEach((el) => {
             const tag = el.localName;
-            if (DROPPED_TAGS.has(tag)) return el.remove();
-            if (tag == "cut" || tag == "lj-cut") return unwrap(el);
+            const dropped = DROPPED_TAGS.has(tag);
+            const cut = tag == "cut" || tag == "lj-cut";
             // Anonymous tables are flattened below, as a whole.
-            if (allows(settings, tag) || (settings.profile == "anon" && TABLE_TAGS.has(tag))) return;
-            if (BLOCK_ALIASES.has(tag)) {
+            const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
+            if (!dropped && !cut && (table || allows(settings, tag))) return;
+
+            changed = true;
+            if (dropped) return el.remove();
+            if (!cut && BLOCK_ALIASES.has(tag)) {
                 const div = el.ownerDocument.createElement("div");
                 const slice = el.getAttribute("data-pm-slice");
                 if (slice) div.setAttribute("data-pm-slice", slice);
@@ -211,17 +218,24 @@ export function filterPastedHTML(html, settings) {
             unwrap(el);
         });
 
-    if (settings.profile == "anon") flattenTables(root);
+    if (settings.profile == "anon" && flattenTables(root)) changed = true;
+    return changed;
+}
+
+// Pasted (or dropped-in) HTML, before the editor parses it.
+export function filterPastedHTML(html, settings) {
+    const { tpl } = parseSource(html);
+    dropSliceContext(tpl.content, settings);
+    applyPolicy(tpl.content, settings);
     return tpl.innerHTML;
 }
 
-// The literal HTML of an HTML block, with tables and <font> taken out.
-function flattenMarkup(html) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = balanceUserTags(balancePollTags(html.replace(/<\/?(?:lj-)?cut\b[^>]*>/gi, "")));
-    Array.from(tpl.content.querySelectorAll("font")).reverse().forEach(unwrap);
-    flattenTables(tpl.content);
-    return restoreUserTags(tpl.innerHTML);
+// The source an HTML block (or inline piece of raw HTML) carries, under the same
+// policy. null if all of it is allowed, so that it can stay exactly as written.
+function filterSource(html, settings) {
+    const { tpl, stripped } = parseSource(html);
+    const changed = applyPolicy(tpl.content, settings);
+    return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
 }
 
 // The inline content of a document, for putting where only inline content goes.
@@ -291,15 +305,16 @@ function filterNode(node, openStart, openEnd, settings, reimported) {
     if (node.isText)
         return result([marksChanged ? node.mark(marks) : node], 0, 0, marksChanged);
 
-    // reimported: this is what an HTML block was just turned into, so there
-    // is nothing more to flatten (and no looping on a "<table" in a script).
-    if (settings.profile == "anon" && !reimported && (name == "html_block" || name == "html_inline")) {
+    // reimported: this is what an HTML block was just turned into, and its
+    // source has been through the policy already.
+    if (!reimported && (name == "html_block" || name == "html_inline")) {
         const html = name == "html_block" ? node.textContent : node.attrs.html;
-        if (EATEN_FOR_ANON.test(html)) {
-            const doc = importHTML(schema, flattenMarkup(html));
-            const inner = filterFragment(doc.content, 0, 0, settings, true);
+        const source = filterSource(html, settings);
+        if (source != null) {
+            if (!source.trim()) return result([], 0, 0, true);
+            const doc = importHTML(schema, source);
             if (name == "html_inline") return result(inlineContent(doc), 0, 0, true);
-            const nodes = nodesOf(inner.content);
+            const nodes = nodesOf(filterFragment(doc.content, 0, 0, settings, true).content);
             return result(
                 nodes,
                 openStart && nodes[0].isTextblock ? 1 : 0,
@@ -333,7 +348,13 @@ function filterNode(node, openStart, openEnd, settings, reimported) {
     if (name == "html_textblock" && !allows(settings, node.attrs.tag))
         copy = schema.nodes.paragraph.create(null, inner.content, marks);
     else {
-        if (inner.changed) copy = node.copy(inner.content);
+        if (inner.changed) {
+            // Something that can't be left empty gets an empty paragraph.
+            copy =
+                !inner.content.size && !node.type.validContent(inner.content)
+                    ? node.type.createAndFill(node.attrs, null, node.marks)
+                    : node.copy(inner.content);
+        }
         if (marksChanged) copy = copy.mark(marks);
     }
     return result(
