@@ -18591,16 +18591,10 @@ var DWEditor = (() => {
           // These run before ProseMirror's own clipboard handling, whose
           // fallbacks put rich content into the page.
           paste(view, event) {
-            if (!comment())
-              return false;
             const data = clipboard(event);
-            if (!data) {
-              capturePlainText(view, event);
-              return true;
-            }
-            const html = data.getData("text/html");
-            const text = data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list");
-            if (isSource(view.state.selection.$from)) {
+            const html = data ? data.getData("text/html") : "";
+            const text = data ? data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list") : "";
+            if (view.state.selection.$from.parent.type.spec.code && (text || html)) {
               event.preventDefault();
               const source = text || htmlText(html);
               if (source)
@@ -18609,10 +18603,16 @@ var DWEditor = (() => {
                 );
               return true;
             }
+            if (!comment())
+              return false;
+            if (!data) {
+              capturePlainText(view, event);
+              return true;
+            }
             if ((html || text) && !view.composing)
               return false;
             event.preventDefault();
-            if (html && !view.state.selection.$from.parent.type.spec.code)
+            if (html)
               view.pasteHTML(html, event);
             else if (text)
               view.pasteText(text, event);

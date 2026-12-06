@@ -1,9 +1,10 @@
 // src/editor/src/paste.js
 //
-// Pasting. In entries: a poll's code, copied from the poll creation page, or an
-// embed's code is plain text that looks like HTML; pasted as text it would
-// become escaped, literal characters. Recognize it and drop it in as an HTML
-// block instead, which is how polls and embeds are carried.
+// Pasting. A code or HTML block takes its clipboard as text, whatever else
+// that holds. Elsewhere, in entries: a poll's code, copied from the poll
+// creation page, or an embed's code is plain text that looks like HTML; pasted
+// as text it would become escaped, literal characters. Recognize it and drop it
+// in as an HTML block instead, which is how polls and embeds are carried.
 //
 // In comments there are no polls or embeds; instead, whatever is pasted or
 // dropped in is cut down to what a comment can hold (pastefilter.js). Pasting
@@ -282,20 +283,17 @@ export function pastePlugin(settings) {
                 // These run before ProseMirror's own clipboard handling, whose
                 // fallbacks put rich content into the page.
                 paste(view, event) {
-                    if (!comment()) return false;
                     const data = clipboard(event);
-                    if (!data) {
-                        capturePlainText(view, event);
-                        return true;
-                    }
-                    const html = data.getData("text/html");
-                    const text =
-                        data.getData("text/plain") ||
-                        data.getData("Text") ||
-                        data.getData("text/uri-list");
-                    // An HTML block only takes text. Given no plain text,
-                    // ProseMirror would paste content and split the block.
-                    if (isSource(view.state.selection.$from)) {
+                    const html = data ? data.getData("text/html") : "";
+                    const text = data
+                        ? data.getData("text/plain") ||
+                          data.getData("Text") ||
+                          data.getData("text/uri-list")
+                        : "";
+                    // A code or HTML block only takes text, in any profile.
+                    // Given no plain text, ProseMirror would paste content and
+                    // split the block.
+                    if (view.state.selection.$from.parent.type.spec.code && (text || html)) {
                         event.preventDefault();
                         const source = text || htmlText(html);
                         if (source)
@@ -308,12 +306,16 @@ export function pastePlugin(settings) {
                             );
                         return true;
                     }
+                    if (!comment()) return false;
+                    if (!data) {
+                        capturePlainText(view, event);
+                        return true;
+                    }
                     // ProseMirror reads these without touching the page, except
                     // during composition, when it leaves it to the browser.
                     if ((html || text) && !view.composing) return false;
                     event.preventDefault();
-                    if (html && !view.state.selection.$from.parent.type.spec.code)
-                        view.pasteHTML(html, event);
+                    if (html) view.pasteHTML(html, event);
                     else if (text) view.pasteText(text, event);
                     return true;
                 },

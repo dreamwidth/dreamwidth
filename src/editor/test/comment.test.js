@@ -470,6 +470,31 @@ test("a paste with no plain text stays inside the HTML block, as its text", () =
     }
 });
 
+test("a paste with no plain text stays inside a code block, in every profile", () => {
+    for (const profile of ["entry", "comment", "anon"]) {
+        withEditor(profile, "<pre>some source</pre>", ({ view }) => {
+            const blocks = view.state.doc.childCount;
+            const at = posOf(view, "source");
+            select(view, at, at + "source".length);
+            deliver(view, "paste", { "text/html": "<p>one</p><p>two</p>" });
+            assert.equal(view.state.doc.firstChild.textContent, "some one\ntwo", profile);
+            assert.equal(view.state.doc.childCount, blocks, "the block was not split");
+        });
+    }
+});
+
+test("a paste with no plain text stays inside an entry's HTML block", () => {
+    withEditor("entry", "<p>words</p>", ({ view }) => {
+        const source = addSource(view, "<b>source</b>");
+        const blocks = view.state.doc.childCount;
+        const at = posOf(view, "source");
+        select(view, at, at + "source".length);
+        deliver(view, "paste", { "text/html": "<p>one</p><p>two</p>" });
+        assert.equal(source(), "<b>one\ntwo</b>");
+        assert.equal(view.state.doc.childCount, blocks, "the block was not split");
+    });
+});
+
 test("a paste or drop that filters to nothing leaves the selection alone", () => {
     const nothing = [
         '<site-embed id="1"></site-embed>',
