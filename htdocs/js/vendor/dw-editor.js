@@ -18452,6 +18452,17 @@ var DWEditor = (() => {
       return leaf.attrs.html || "";
     });
   }
+  function htmlText(schema2, html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const { content } = DOMParser.fromSchema(schema2).parse(tpl.content);
+    return content.textBetween(
+      0,
+      content.size,
+      "\n",
+      (leaf) => leaf.type.name == "hard_break" ? "\n" : ""
+    );
+  }
   function insertDrop(view, event, slice2, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
     if (!coords)
@@ -18524,6 +18535,15 @@ var DWEditor = (() => {
             }
             const html = data.getData("text/html");
             const text = data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list");
+            if (isSource(view.state.selection.$from)) {
+              event.preventDefault();
+              const source = text || htmlText(view.state.schema, html);
+              if (source)
+                view.dispatch(
+                  view.state.tr.insertText(source.replace(/\r\n?/g, "\n")).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste")
+                );
+              return true;
+            }
             if ((html || text) && !view.composing)
               return false;
             event.preventDefault();

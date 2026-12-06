@@ -429,6 +429,20 @@ test("text pasted or dropped into an HTML block goes in as it is, like typing", 
     }
 });
 
+test("a paste with no plain text stays inside the HTML block, as its text", () => {
+    for (const profile of ["comment", "anon"]) {
+        withEditor(profile, "<p>words</p>", ({ view }) => {
+            const source = addSource(view, "<b>source</b>");
+            const blocks = view.state.doc.childCount;
+            const at = posOf(view, "source");
+            select(view, at, at + "source".length);
+            deliver(view, "paste", { "text/html": "<p>one</p>\n<p>two</p>" });
+            assert.equal(source(), "<b>one\ntwo</b>", profile);
+            assert.equal(view.state.doc.childCount, blocks, "the block was not split");
+        });
+    }
+});
+
 test("a paste or drop that filters to nothing leaves the selection alone", () => {
     const nothing = [
         '<site-embed id="1"></site-embed>',

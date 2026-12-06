@@ -22,7 +22,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
-import { Slice } from "prosemirror-model";
+import { DOMParser as ModelParser, Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
@@ -135,6 +135,17 @@ function sliceText(slice) {
     });
 }
 
+// The text of clipboard HTML, a line to each block. Nothing in a template's
+// content gets loaded.
+function htmlText(schema, html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const { content } = ModelParser.fromSchema(schema).parse(tpl.content);
+    return content.textBetween(0, content.size, "\n", (leaf) =>
+        leaf.type.name == "hard_break" ? "\n" : ""
+    );
+}
+
 // Put a dropped slice where ProseMirror would have: at the nearest place to the
 // pointer that it fits.
 function insertDrop(view, event, slice, settings) {
@@ -213,6 +224,21 @@ export function pastePlugin(settings) {
                         data.getData("text/plain") ||
                         data.getData("Text") ||
                         data.getData("text/uri-list");
+                    // An HTML block only takes text. Given no plain text,
+                    // ProseMirror would paste content and split the block.
+                    if (isSource(view.state.selection.$from)) {
+                        event.preventDefault();
+                        const source = text || htmlText(view.state.schema, html);
+                        if (source)
+                            view.dispatch(
+                                view.state.tr
+                                    .insertText(source.replace(/\r\n?/g, "\n"))
+                                    .scrollIntoView()
+                                    .setMeta("paste", true)
+                                    .setMeta("uiEvent", "paste")
+                            );
+                        return true;
+                    }
                     // ProseMirror reads these without touching the page, except
                     // during composition, when it leaves it to the browser.
                     if ((html || text) && !view.composing) return false;
