@@ -1,6 +1,6 @@
 /* HTML structure:
 
-<div class="ui-tooltip ui-widget ... ContextualPopup">
+<div class="ui-tooltip ContextualPopup">
     <div class="ui-tooltip-content">
             <div class="Userpic">
                 <a href=""><img src="" alt=""></a>
@@ -22,6 +22,12 @@
     width: 20em;
     text-align: left;
     overflow: auto;
+    /* Site skins can set these properties to restyle the menu. */
+    background: var(--dw-popup-background, #fff);
+    color: var(--dw-popup-text, #262c33);
+    border: 1px solid var(--dw-popup-border, #909aa5);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px var(--dw-popup-shadow, rgba(0, 0, 0, .24));
 }
 
 .ContextualPopup .Userpic {
@@ -48,8 +54,13 @@
 }
 
 .ContextualPopup a {
+    color: var(--dw-popup-link, #154779);
     text-decoration: none;
     border-bottom: none;
+}
+
+.ContextualPopup a:where(:hover, :focus) {
+    text-decoration: underline;
 }
 
 .ContextualPopup .Relation {
