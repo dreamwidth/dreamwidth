@@ -119,7 +119,8 @@ the same terms as Perl itself.  For a copy of the license, please reference
     [%- IF view_by == 'ip' -%]
         [%- IF reason AND reason.talk_ip_test; -%]
                 <strong>[% '.report.individual.sysban.done' | ml %]</strong>
-                [%- IF remote.has_priv( 'sysban' ) -%]
+                [%- IF remote.has_priv( 'sysban', 'talk_ip_test' )
+                        OR remote.has_priv( 'sysbanview', 'talk_ip_test' ) -%]
                     <br/><textarea name='sysban_note' rows='3' cols='60' readonly='1'>
                     [%- note = reason.talk_ip_test.last.note;
                         IF note; note | html; ELSE;
