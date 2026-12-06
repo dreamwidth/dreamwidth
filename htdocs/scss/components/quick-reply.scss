@@ -121,6 +121,14 @@
                 float: none;
             }
         }
+
+        // Not every journal page loads a jQuery UI theme, so style the
+        // "cannot comment" warning here.
+        .ui-state-error {
+            border: 1px solid #cd0a0a;
+            background: #fef1ec;
+            color: #cd0a0a;
+        }
     }
 
     textarea, select, input[type="text"] {
