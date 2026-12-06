@@ -184,7 +184,11 @@ sub render_body {
             }
 
  # populate section dropdown values with the layout's list of available sections, if not already set
-            $props->{$prop_name_section}->{values} ||= $layout_sections_values;
+ # (the property definition belongs to the loaded core layer, which
+ # other requests share, so change a copy)
+            $props->{$prop_name_section} =
+                { %{ $props->{$prop_name_section} || {} }, values => $layout_sections_values }
+                unless $props->{$prop_name_section} && $props->{$prop_name_section}->{values};
 
             if ($prop_name_section_override) {
                 my %override_sections = split( /\|/, $prop_name_section_override );
@@ -552,8 +556,10 @@ sub output_prop_element {
         if ( $prop->{grouptype} eq "module" ) {
             my $has_opts;
             $ret .= "<td class='prop-grouped prop-$prop->{grouptype}' colspan=2>";
-            foreach my $prop_in_group (@$override) {
+            foreach my $group_member (@$override) {
 
+                # $override can be the loaded layer's own array; don't alias it
+                my $prop_in_group = $group_member;
                 my $overriding_values;
                 if ( $grouped_prop_override->{$prop_in_group} ) {
                     $prop_in_group     = $grouped_prop_override->{$prop_in_group};
