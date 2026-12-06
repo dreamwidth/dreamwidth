@@ -161,6 +161,21 @@ function balancePollTags(html) {
     );
 }
 
+// To the site, which reads tags, <site-embed id="1"/> is a whole embed. A
+// browser takes it for one still open and puts everything after it inside, so
+// it's swapped for a closed placeholder holding the tag as written. Comments
+// and raw-text elements are passed over.
+const VOID_EMBED =
+    /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|(<(?:site|lj)-embed(?=[\s/])(?:"[^"]*"|'[^']*'|[^<>"'])*\/>)/gi;
+
+function balanceVoidEmbeds(html) {
+    return html.replace(VOID_EMBED, (m, raw, embed) =>
+        embed
+            ? '<dw-void-embed data-dw-src="' + encodeURIComponent(embed) + '"></dw-void-embed>'
+            : m
+    );
+}
+
 // ---- Cut tags ------------------------------------------------------------
 //
 // A cut can start in the middle of a paragraph and end paragraphs later:
@@ -420,9 +435,9 @@ function liftCut(cut) {
     if (tail) setJoin(cut, "tail", tail);
 }
 
-// Undo balanceUserTags and balancePollTags for markup captured as a raw
-// chunk, so a <user> tag or poll placeholder inside a preserved table comes
-// back out exactly as written.
+// Undo balanceUserTags, balancePollTags and balanceVoidEmbeds for markup
+// captured as a raw chunk, so a <user> tag, poll placeholder or embed inside a
+// preserved table comes back out exactly as written.
 export function restoreUserTags(html) {
     return html
         .replace(
@@ -432,6 +447,9 @@ export function restoreUserTags(html) {
         .replace(
             /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
             (m, tag) => "<" + tag + ">"
+        )
+        .replace(/<dw-void-embed data-dw-src="([^"]*)"><\/dw-void-embed>/g, (m, src) =>
+            decodeURIComponent(src)
         )
         .replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1")
         .replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1");
@@ -943,7 +961,8 @@ export function importHTML(schema, html, opts) {
 
     const tpl = document.createElement("template");
     keptTables = [];
-    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
+    const balanced = balanceUserTags(balancePollTags(balanceVoidEmbeds(source)));
+    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanced));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);

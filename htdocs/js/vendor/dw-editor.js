@@ -15094,6 +15094,13 @@ var DWEditor = (() => {
       (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'
     );
   }
+  var VOID_EMBED = /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|(<(?:site|lj)-embed(?=[\s/])(?:"[^"]*"|'[^']*'|[^<>"'])*\/>)/gi;
+  function balanceVoidEmbeds(html) {
+    return html.replace(
+      VOID_EMBED,
+      (m, raw, embed) => embed ? '<dw-void-embed data-dw-src="' + encodeURIComponent(embed) + '"></dw-void-embed>' : m
+    );
+  }
   var ATTRS = `((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>`;
   var CUT_TAG = new RegExp(
     "<!--[\\s\\S]*?-->|<(script|style|textarea|xmp|title)\\b[\\s\\S]*?<\\/\\1\\s*>|<(\\/?)(lj-)?cut(?![\\w-])" + ATTRS + "|<\\/?[a-zA-Z][\\w:-]*" + ATTRS.replace("((", "(?:("),
@@ -15317,6 +15324,9 @@ var DWEditor = (() => {
     ).replace(
       /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
       (m, tag) => "<" + tag + ">"
+    ).replace(
+      /<dw-void-embed data-dw-src="([^"]*)"><\/dw-void-embed>/g,
+      (m, src) => decodeURIComponent(src)
     ).replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1").replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1");
   }
   function rawBlock(html) {
@@ -15758,7 +15768,8 @@ var DWEditor = (() => {
       source = source.replace(/\s+$/, "");
     const tpl = document.createElement("template");
     keptTables = [];
-    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
+    const balanced = balanceUserTags(balancePollTags(balanceVoidEmbeds(source)));
+    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanced));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
     if (opts.casual)
