@@ -18452,16 +18452,50 @@ var DWEditor = (() => {
       return leaf.attrs.html || "";
     });
   }
-  function htmlText(schema2, html) {
+  var BLOCK_LEVEL = new Set(
+    "address article aside blockquote caption center cut dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li lj-cut main menu nav ol p pre section summary table tbody td tfoot th thead tr ul".split(" ")
+  );
+  var WHITE_SPACE = /^[ \t\r\n\f]*$/;
+  function isLayout(node) {
+    if (!WHITE_SPACE.test(node.data))
+      return false;
+    const sides = ["previousSibling", "nextSibling"].map((step) => {
+      let n = node[step];
+      while (n && (n.nodeType == 8 || n.nodeType == 3 && WHITE_SPACE.test(n.data)))
+        n = n[step];
+      return n;
+    });
+    const isBlock = (n) => !!n && BLOCK_LEVEL.has(n.localName);
+    return sides.some(isBlock) && sides.every((n) => !n || isBlock(n));
+  }
+  function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    const { content } = DOMParser.fromSchema(schema2).parse(tpl.content);
-    return content.textBetween(
-      0,
-      content.size,
-      "\n",
-      (leaf) => leaf.type.name == "hard_break" ? "\n" : ""
-    );
+    let out = "";
+    let broken = false;
+    const add = (text) => {
+      if (broken && out)
+        out += "\n";
+      broken = false;
+      out += text;
+    };
+    const walk2 = (parent) => parent.childNodes.forEach((node) => {
+      if (node.nodeType == 3 && !isLayout(node))
+        add(node.data);
+      if (node.nodeType != 1)
+        return;
+      const block = BLOCK_LEVEL.has(node.localName);
+      if (block)
+        broken = true;
+      if (node.localName == "br")
+        add("\n");
+      else
+        walk2(node);
+      if (block)
+        broken = true;
+    });
+    walk2(tpl.content);
+    return out;
   }
   function insertDrop(view, event, slice2, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
@@ -18537,7 +18571,7 @@ var DWEditor = (() => {
             const text = data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list");
             if (isSource(view.state.selection.$from)) {
               event.preventDefault();
-              const source = text || htmlText(view.state.schema, html);
+              const source = text || htmlText(html);
               if (source)
                 view.dispatch(
                   view.state.tr.insertText(source.replace(/\r\n?/g, "\n")).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste")

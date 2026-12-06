@@ -22,7 +22,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
-import { DOMParser as ModelParser, Slice } from "prosemirror-model";
+import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
@@ -135,15 +135,56 @@ function sliceText(slice) {
     });
 }
 
-// The text of clipboard HTML, a line to each block. Nothing in a template's
-// content gets loaded.
-function htmlText(schema, html) {
+// Elements that start and end a line of their own.
+const BLOCK_LEVEL = new Set(
+    (
+        "address article aside blockquote caption center cut dd details dialog dir div dl dt " +
+        "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li lj-cut main " +
+        "menu nav ol p pre section summary table tbody td tfoot th thead tr ul"
+    ).split(" ")
+);
+
+const WHITE_SPACE = /^[ \t\r\n\f]*$/;
+
+// White space which only lays out the source: it has a block element on one
+// side, and a block element or nothing on the other.
+function isLayout(node) {
+    if (!WHITE_SPACE.test(node.data)) return false;
+    const sides = ["previousSibling", "nextSibling"].map((step) => {
+        let n = node[step];
+        while (n && (n.nodeType == 8 || (n.nodeType == 3 && WHITE_SPACE.test(n.data)))) n = n[step];
+        return n;
+    });
+    const isBlock = (n) => !!n && BLOCK_LEVEL.has(n.localName);
+    return sides.some(isBlock) && sides.every((n) => !n || isBlock(n));
+}
+
+// All the text of clipboard HTML, as written, with a line break for each <br>
+// and between blocks. Not read through the schema, which holds some elements as
+// something other than their text and collapses white space. Nothing in a
+// template's content gets loaded.
+function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    const { content } = ModelParser.fromSchema(schema).parse(tpl.content);
-    return content.textBetween(0, content.size, "\n", (leaf) =>
-        leaf.type.name == "hard_break" ? "\n" : ""
-    );
+    let out = "";
+    let broken = false; // a block has begun or ended since the last text
+    const add = (text) => {
+        if (broken && out) out += "\n";
+        broken = false;
+        out += text;
+    };
+    const walk = (parent) =>
+        parent.childNodes.forEach((node) => {
+            if (node.nodeType == 3 && !isLayout(node)) add(node.data);
+            if (node.nodeType != 1) return;
+            const block = BLOCK_LEVEL.has(node.localName);
+            if (block) broken = true;
+            if (node.localName == "br") add("\n");
+            else walk(node);
+            if (block) broken = true;
+        });
+    walk(tpl.content);
+    return out;
 }
 
 // Put a dropped slice where ProseMirror would have: at the nearest place to the
@@ -228,7 +269,7 @@ export function pastePlugin(settings) {
                     // ProseMirror would paste content and split the block.
                     if (isSource(view.state.selection.$from)) {
                         event.preventDefault();
-                        const source = text || htmlText(view.state.schema, html);
+                        const source = text || htmlText(html);
                         if (source)
                             view.dispatch(
                                 view.state.tr

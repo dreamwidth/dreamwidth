@@ -430,16 +430,23 @@ test("text pasted or dropped into an HTML block goes in as it is, like typing", 
 });
 
 test("a paste with no plain text stays inside the HTML block, as its text", () => {
+    const cases = [
+        ["<p>one</p>\n<p>two</p>", "one\ntwo"],
+        ['<p><user name="person">Visible username</user> after</p>', "Visible username after"],
+        ['<p data-pm-slice="1 1 []">one    two</p>', "one    two"],
+    ];
     for (const profile of ["comment", "anon"]) {
-        withEditor(profile, "<p>words</p>", ({ view }) => {
-            const source = addSource(view, "<b>source</b>");
-            const blocks = view.state.doc.childCount;
-            const at = posOf(view, "source");
-            select(view, at, at + "source".length);
-            deliver(view, "paste", { "text/html": "<p>one</p>\n<p>two</p>" });
-            assert.equal(source(), "<b>one\ntwo</b>", profile);
-            assert.equal(view.state.doc.childCount, blocks, "the block was not split");
-        });
+        for (const [html, text] of cases) {
+            withEditor(profile, "<p>words</p>", ({ view }) => {
+                const source = addSource(view, "<b>source</b>");
+                const blocks = view.state.doc.childCount;
+                const at = posOf(view, "source");
+                select(view, at, at + "source".length);
+                deliver(view, "paste", { "text/html": html });
+                assert.equal(source(), `<b>${text}</b>`, `${profile} ${html}`);
+                assert.equal(view.state.doc.childCount, blocks, "the block was not split");
+            });
+        }
     }
 });
 
