@@ -434,6 +434,14 @@ test("a paste with no plain text stays inside the HTML block, as its text", () =
         ["<p>one</p>\n<p>two</p>", "one\ntwo"],
         ['<p><user name="person">Visible username</user> after</p>', "Visible username after"],
         ['<p data-pm-slice="1 1 []">one    two</p>', "one    two"],
+        // as a word processor sends it
+        [
+            '<html>\r\n<head>\r\n<meta charset="utf-8">\r\n<title>Document</title>\r\n' +
+                "<style>\r\np.MsoNormal { margin: 0 }\r\n</style>\r\n</head>\r\n<body>\r\n" +
+                '<!--StartFragment-->\r\n<p class="MsoNormal">one</p>\r\n<!--EndFragment-->\r\n' +
+                "</body>\r\n</html>",
+            "one",
+        ],
     ];
     for (const profile of ["comment", "anon"]) {
         for (const [html, text] of cases) {

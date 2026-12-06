@@ -18455,13 +18455,14 @@ var DWEditor = (() => {
   var BLOCK_LEVEL = new Set(
     "address article aside blockquote caption center cut dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li lj-cut main menu nav ol p pre section summary table tbody td tfoot th thead tr ul".split(" ")
   );
+  var UNSEEN = new Set("base link meta noscript script style template title".split(" "));
   var WHITE_SPACE = /^[ \t\r\n\f]*$/;
   function isLayout(node) {
     if (!WHITE_SPACE.test(node.data))
       return false;
     const sides = ["previousSibling", "nextSibling"].map((step) => {
       let n = node[step];
-      while (n && (n.nodeType == 8 || n.nodeType == 3 && WHITE_SPACE.test(n.data)))
+      while (n && (n.nodeType == 8 || n.nodeType == 3 && WHITE_SPACE.test(n.data) || UNSEEN.has(n.localName)))
         n = n[step];
       return n;
     });
@@ -18482,7 +18483,7 @@ var DWEditor = (() => {
     const walk2 = (parent) => parent.childNodes.forEach((node) => {
       if (node.nodeType == 3 && !isLayout(node))
         add(node.data);
-      if (node.nodeType != 1)
+      if (node.nodeType != 1 || UNSEEN.has(node.localName))
         return;
       const block = BLOCK_LEVEL.has(node.localName);
       if (block)

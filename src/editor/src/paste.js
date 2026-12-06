@@ -144,6 +144,9 @@ const BLOCK_LEVEL = new Set(
     ).split(" ")
 );
 
+// Elements with nothing in them that a reader sees.
+const UNSEEN = new Set("base link meta noscript script style template title".split(" "));
+
 const WHITE_SPACE = /^[ \t\r\n\f]*$/;
 
 // White space which only lays out the source: it has a block element on one
@@ -152,14 +155,21 @@ function isLayout(node) {
     if (!WHITE_SPACE.test(node.data)) return false;
     const sides = ["previousSibling", "nextSibling"].map((step) => {
         let n = node[step];
-        while (n && (n.nodeType == 8 || (n.nodeType == 3 && WHITE_SPACE.test(n.data)))) n = n[step];
+        // Past comments, other white space and anything unseen.
+        while (
+            n &&
+            (n.nodeType == 8 ||
+                (n.nodeType == 3 && WHITE_SPACE.test(n.data)) ||
+                UNSEEN.has(n.localName))
+        )
+            n = n[step];
         return n;
     });
     const isBlock = (n) => !!n && BLOCK_LEVEL.has(n.localName);
     return sides.some(isBlock) && sides.every((n) => !n || isBlock(n));
 }
 
-// All the text of clipboard HTML, as written, with a line break for each <br>
+// The visible text of clipboard HTML, as written, with a line break for each <br>
 // and between blocks. Not read through the schema, which holds some elements as
 // something other than their text and collapses white space. Nothing in a
 // template's content gets loaded.
@@ -176,7 +186,7 @@ function htmlText(html) {
     const walk = (parent) =>
         parent.childNodes.forEach((node) => {
             if (node.nodeType == 3 && !isLayout(node)) add(node.data);
-            if (node.nodeType != 1) return;
+            if (node.nodeType != 1 || UNSEEN.has(node.localName)) return;
             const block = BLOCK_LEVEL.has(node.localName);
             if (block) broken = true;
             if (node.localName == "br") add("\n");
