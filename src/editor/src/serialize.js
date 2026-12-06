@@ -303,7 +303,13 @@ function cutFromMarker(marker) {
     const cut = marker.ownerDocument.createElement("cut");
     if (parsed && parsed.nodeType == 1)
         Array.from(parsed.attributes).forEach((a) => {
-            if (a.name.indexOf("data-dw-") != 0) cut.setAttribute(a.name, a.value);
+            if (a.name.indexOf("data-dw-") == 0) return;
+            try {
+                cut.setAttribute(a.name, a.value);
+            } catch (e) {
+                // The parser reads names that aren't allowed to be set, such
+                // as a"b; the cut goes without them.
+            }
         });
     return cut;
 }

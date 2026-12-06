@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { CellSelection } from "prosemirror-tables";
-import { normalized } from "./helpers.js";
+import { breakImport, normalized } from "./helpers.js";
 
 // jsdom has no layout; scrolling the selection into view needs these.
 window.Range.prototype.getClientRects = () => [];
@@ -352,14 +352,22 @@ test("a mount that fails leaves the text box as it was", () => {
     const form = document.body.appendChild(document.createElement("form"));
     const textarea = form.appendChild(document.createElement("textarea"));
     textarea.id = "comment-test-fail";
-    // The importer can't copy an attribute name like this one.
-    const source = 'before\n<cut a"b="1">inside</cut>';
+    const source = "before\n<cut>inside</cut>";
     textarea.value = source;
     const submit = form.submit;
 
-    assert.throws(() =>
-        mount(textarea.id, { profile: "comment", allowedTags: ALLOWED, fromFormat: "html_casual1" })
-    );
+    const repair = breakImport();
+    try {
+        assert.throws(() =>
+            mount(textarea.id, {
+                profile: "comment",
+                allowedTags: ALLOWED,
+                fromFormat: "html_casual1",
+            })
+        );
+    } finally {
+        repair();
+    }
     assert.equal(textarea.style.display, "");
     assert.equal(textarea.value, source);
     assert.equal(form.querySelector(".dw-editor"), null);

@@ -15196,8 +15196,12 @@ var DWEditor = (() => {
     const cut = marker.ownerDocument.createElement("cut");
     if (parsed && parsed.nodeType == 1)
       Array.from(parsed.attributes).forEach((a) => {
-        if (a.name.indexOf("data-dw-") != 0)
+        if (a.name.indexOf("data-dw-") == 0)
+          return;
+        try {
           cut.setAttribute(a.name, a.value);
+        } catch (e) {
+        }
       });
     return cut;
   }

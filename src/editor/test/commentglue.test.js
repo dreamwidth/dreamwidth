@@ -15,7 +15,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import "./helpers.js";
+import { breakImport } from "./helpers.js";
 
 window.Range.prototype.getClientRects = () => [];
 window.Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0 });
@@ -27,8 +27,8 @@ const glue = readFileSync(
     "utf8"
 );
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-// The importer can't copy an attribute name like this one.
-const SOURCE = 'before\n<cut a"b="1">inside</cut>';
+const SOURCE = "before\n<cut>inside</cut>";
+breakImport();
 
 // A comment form with the glue run over it, and its editor assets "arriving".
 async function commentForm(format) {
