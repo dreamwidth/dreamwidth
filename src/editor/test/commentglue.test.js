@@ -54,6 +54,7 @@ async function commentForm(format) {
     select.value = format;
     const alerts = [];
     window.alert = (message) => alerts.push(message);
+    console.error = () => {}; // the glue logs the failure these tests cause
 
     new Function(glue)();
     const arrive = async () => {

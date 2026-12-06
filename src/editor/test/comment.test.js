@@ -399,7 +399,7 @@ test("text pasted or dropped into an HTML block is cut down like other pastes", 
                 deliver(view, type, clip(source), at);
                 const out = getHTML(id);
                 assert.doesNotMatch(out, /site-embed|<section/, `${profile} ${type}: ${out}`);
-                assert.match(out, /<caption><b>bold<\/b><div>sec<\/div>source<\/caption>/);
+                assert.match(out, /<caption><b>bold<\/b>secsource<\/caption>/);
             });
         }
     }
@@ -408,7 +408,7 @@ test("text pasted or dropped into an HTML block is cut down like other pastes", 
     withEditor("anon", WITH_SOURCE, ({ id, view }) => {
         select(view, posOf(view, "source"));
         deliver(view, "paste", clip("<table><tr><td>cell</td></tr></table>"));
-        assert.match(getHTML(id), /<caption><p>cell<\/p>source/);
+        assert.match(getHTML(id), /<caption>cellsource/);
         deliver(view, "paste", clip("<i >as  written</i>"));
         assert.match(getHTML(id), /<i >as {2}written<\/i>/);
     });
@@ -421,6 +421,65 @@ test("text pasted or dropped into an HTML block is cut down like other pastes", 
         drop(view, true, posOf(view, "source"));
         assert.doesNotMatch(getHTML(id), /<poll/);
     });
+});
+
+// Add an HTML block holding source, and return a reader for what it holds now.
+function addSource(view, source) {
+    const { schema, tr, doc } = view.state;
+    const text = source ? schema.text(source) : null;
+    view.dispatch(tr.insert(doc.content.size, schema.nodes.html_block.create(null, text)));
+    return () => {
+        let found = null;
+        view.state.doc.descendants((node) => {
+            if (node.type.name == "html_block") found = node.textContent;
+        });
+        return found;
+    };
+}
+
+test("filtering source for an HTML block leaves unbalanced tags as they are", () => {
+    const pasted = '</b><site-embed id="1"></site-embed><i>between</i><b>';
+    for (const profile of ["comment", "anon"]) {
+        for (const type of ["paste", "drop"]) {
+            withEditor(profile, "<p>words</p>", ({ view }) => {
+                const source = addSource(view, "<b>source</b>");
+                const at = posOf(view, "source");
+                select(view, at);
+                deliver(view, type, clip(pasted), at);
+                assert.equal(source(), "<b></b><i>between</i><b>source</b>", `${profile} ${type}`);
+            });
+        }
+    }
+});
+
+test("only the disallowed tags are taken out of source for an HTML block", () => {
+    const cases = [
+        // embeds, polls and scripts go with what's inside them
+        ["comment", "a<poll name=x><poll-item>no</poll-item></poll>b<script>'</b>'</script>", "ab"],
+        ["comment", "<object><object></object>no</object>kept", "kept"],
+        // ...but only up to a matching end tag
+        ["comment", "<site-embed id=1>stays</i> <lj-poll-3>too</p>", "stays</i> too</p>"],
+        ["comment", "x</iframe></section><cut text='a>b'>y</cut>", "xy"],
+        // anything else disallowed loses just its tags
+        ["comment", "<SECTION class=\"a>b\">one</SECTION><mark>two", "onetwo"],
+        ["anon", "<table><tr><td><font size=1>a</td><td>b</table></font>", "ab"],
+        // and everything allowed stays byte for byte
+        [
+            "comment",
+            "<P  Class=it's>q &amp; <!-- <iframe> --> <br/><lj user=x><textarea></cut></textarea>",
+            "<P  Class=it's>q &amp; <!-- <iframe> --> <br/><lj user=x><textarea></cut></textarea>",
+        ],
+    ];
+    for (const [profile, pasted, expected] of cases) {
+        withEditor(profile, "<p>words</p>", ({ view }) => {
+            const source = addSource(view, "");
+            view.state.doc.descendants((node, pos) => {
+                if (node.type.name == "html_block") select(view, pos + 1);
+            });
+            deliver(view, "paste", clip(pasted));
+            assert.equal(source(), expected, pasted);
+        });
+    }
 });
 
 test("a paste or drop that filters to nothing leaves the selection alone", () => {

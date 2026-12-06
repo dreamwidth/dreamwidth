@@ -18117,6 +18117,37 @@ var DWEditor = (() => {
     "th"
   ]);
   var TABLE_NODES = /* @__PURE__ */ new Set(["table", "table_row", "table_cell", "table_header"]);
+  var DROPPED_WITH_CONTENT = /* @__PURE__ */ new Set([
+    "poll",
+    "lj-poll",
+    "site-embed",
+    "lj-embed",
+    "iframe",
+    "object",
+    "embed",
+    "script",
+    "style"
+  ]);
+  var TEXT_CONTENT = /* @__PURE__ */ new Set([
+    "iframe",
+    "noembed",
+    "noframes",
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp"
+  ]);
+  var TOKEN = new RegExp(
+    [
+      /<!--[\s\S]*?-->|/,
+      /<(\/?)([a-z][^\s/>]*)(?=[\s/>])/,
+      // "/", the name
+      /((?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*)>/
+      // attributes
+    ].map((part) => part.source).join(""),
+    "gi"
+  );
   function isCommentProfile(profile) {
     return profile == "comment" || profile == "anon";
   }
@@ -18240,9 +18271,75 @@ var DWEditor = (() => {
     const changed = applyPolicy(tpl.content, settings);
     return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
   }
+  function tagsIn(source) {
+    const tags = [];
+    const token = new RegExp(TOKEN);
+    let match;
+    while (match = token.exec(source)) {
+      const [, slash, name, attrs] = match;
+      if (!name)
+        continue;
+      const tag = {
+        name: name.toLowerCase(),
+        closing: !!slash,
+        selfClosing: /\/\s*$/.test(attrs),
+        attrs,
+        from: match.index,
+        to: token.lastIndex
+      };
+      tags.push(tag);
+      if (!tag.closing && !tag.selfClosing && TEXT_CONTENT.has(tag.name)) {
+        const end = new RegExp("</" + tag.name + "(?=[\\s/>])", "ig");
+        end.lastIndex = token.lastIndex;
+        const found2 = end.exec(source);
+        if (found2)
+          token.lastIndex = found2.index;
+      }
+    }
+    return tags;
+  }
+  function keepsTag(tag, settings) {
+    const { name } = tag;
+    if (name == "lj")
+      return tag.closing || /(?:^|\s)(?:user|comm)\s*=/i.test(tag.attrs);
+    if (DROPPED_WITH_CONTENT.has(name) || name == "cut" || name == "lj-cut")
+      return false;
+    if (/^(?:lj-)?poll-\d+$/.test(name))
+      return false;
+    return allows(settings, name);
+  }
+  function endTag(tags, index) {
+    let depth = 1;
+    for (let i = index + 1; i < tags.length; i++) {
+      const tag = tags[i];
+      if (tag.name != tags[index].name || tag.selfClosing)
+        continue;
+      depth += tag.closing ? -1 : 1;
+      if (!depth)
+        return tag;
+    }
+    return null;
+  }
   function filterRawText(text, settings) {
-    const filtered = filterSource(text, settings);
-    return filtered == null ? text : filtered;
+    const tags = tagsIn(text);
+    let out = "";
+    let done = 0;
+    tags.forEach((tag, index) => {
+      if (tag.from < done || keepsTag(tag, settings))
+        return;
+      let to = tag.to;
+      if (!tag.closing && !tag.selfClosing && DROPPED_WITH_CONTENT.has(tag.name)) {
+        const end = endTag(tags, index);
+        if (end)
+          to = end.to;
+      }
+      out += text.slice(done, tag.from);
+      done = to;
+    });
+    if (!done)
+      return text;
+    out += text.slice(done);
+    return out.trim() ? out : "";
   }
   function hasContent2(slice2) {
     let found2 = false;

@@ -23,6 +23,7 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>");
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+globalThis.getSelection = window.getSelection.bind(window); // ProseMirror's copy uses it
 Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: {
