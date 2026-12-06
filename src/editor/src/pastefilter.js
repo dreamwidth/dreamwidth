@@ -7,7 +7,8 @@
 // them, so those are flattened to their text first.
 //
 // Only newly arriving content is filtered. A comment being edited or
-// redisplayed is imported exactly as an entry is (serialize.js).
+// redisplayed is imported exactly as an entry is (serialize.js), and what's
+// typed into an HTML block is left as typed.
 //
 // A "settings" object is { profile, allowedTags }: the editor profile, and the
 // Set of tags the comment cleaner allows (null if the page didn't say).
@@ -222,12 +223,13 @@ function applyPolicy(root, settings) {
     return changed;
 }
 
-// Pasted (or dropped-in) HTML, before the editor parses it.
+// Pasted (or dropped-in) HTML, before the editor parses it. removed: something
+// was taken out of it.
 export function filterPastedHTML(html, settings) {
-    const { tpl } = parseSource(html);
+    const { tpl, stripped } = parseSource(html);
     dropSliceContext(tpl.content, settings);
-    applyPolicy(tpl.content, settings);
-    return tpl.innerHTML;
+    const changed = applyPolicy(tpl.content, settings);
+    return { html: tpl.innerHTML, removed: changed || stripped };
 }
 
 // The source an HTML block (or inline piece of raw HTML) carries, under the same
@@ -236,6 +238,22 @@ function filterSource(html, settings) {
     const { tpl, stripped } = parseSource(html);
     const changed = applyPolicy(tpl.content, settings);
     return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
+}
+
+// Text on its way into an HTML block, where it will be markup.
+export function filterRawText(text, settings) {
+    const filtered = filterSource(text, settings);
+    return filtered == null ? text : filtered;
+}
+
+// Whether there is any text, or anything such as an image or a rule, in a slice.
+export function hasContent(slice) {
+    let found = false;
+    slice.content.descendants((node) => {
+        if (node.isLeaf) found = true;
+        return !found;
+    });
+    return found;
 }
 
 // The inline content of a document, for putting where only inline content goes.

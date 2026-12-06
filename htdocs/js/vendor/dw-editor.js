@@ -18230,15 +18230,28 @@ var DWEditor = (() => {
     return changed;
   }
   function filterPastedHTML(html, settings) {
-    const { tpl } = parseSource(html);
+    const { tpl, stripped } = parseSource(html);
     dropSliceContext(tpl.content, settings);
-    applyPolicy(tpl.content, settings);
-    return tpl.innerHTML;
+    const changed = applyPolicy(tpl.content, settings);
+    return { html: tpl.innerHTML, removed: changed || stripped };
   }
   function filterSource(html, settings) {
     const { tpl, stripped } = parseSource(html);
     const changed = applyPolicy(tpl.content, settings);
     return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
+  }
+  function filterRawText(text, settings) {
+    const filtered = filterSource(text, settings);
+    return filtered == null ? text : filtered;
+  }
+  function hasContent2(slice2) {
+    let found2 = false;
+    slice2.content.descendants((node) => {
+      if (node.isLeaf)
+        found2 = true;
+      return !found2;
+    });
+    return found2;
   }
   function inlineContent(doc3) {
     const out = [];
@@ -18425,29 +18438,56 @@ var DWEditor = (() => {
     area.focus();
     area.select();
     area.setSelectionRange(0, area.value.length);
-    const cut = event.type == "cut";
+    if (event.type == "cut")
+      view.dispatch(view.state.tr.deleteSelection().setMeta("uiEvent", "cut"));
     setTimeout(() => {
       area.remove();
       view.focus();
-      if (cut)
-        view.dispatch(view.state.tr.deleteSelection().setMeta("uiEvent", "cut"));
     }, 50);
     return true;
   }
-  function insertDrop(view, event, slice2) {
+  function isSource($pos) {
+    return $pos.parent.type.name == "html_block";
+  }
+  function sliceText(slice2) {
+    return slice2.content.textBetween(0, slice2.content.size, "\n", (leaf) => {
+      if (leaf.type.name == "hard_break")
+        return "\n";
+      return leaf.attrs.html || "";
+    });
+  }
+  function insertDrop(view, event, slice2, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
-    if (!coords || !slice2.content.size)
+    if (!coords)
       return;
-    let at = dropPoint(view.state.doc, coords.pos, slice2);
-    if (at == null)
-      at = coords.pos;
+    const { doc: doc3 } = view.state;
+    const place = (dropped2) => {
+      const at2 = dropPoint(doc3, coords.pos, dropped2);
+      return at2 == null ? coords.pos : at2;
+    };
+    let dropped = slice2;
+    let at = place(dropped);
+    if (!isSource(doc3.resolve(at))) {
+      dropped = filterSlice(slice2, settings);
+      if (dropped !== slice2 && !hasContent2(dropped))
+        return;
+      at = place(dropped);
+    }
     const tr = view.state.tr;
-    const { content, openStart, openEnd } = slice2;
-    const node = !openStart && !openEnd && content.childCount == 1 ? content.firstChild : null;
-    if (node)
-      tr.replaceRangeWith(at, at, node);
-    else
-      tr.replaceRange(at, at, slice2);
+    let node = null;
+    if (isSource(doc3.resolve(at))) {
+      const text = filterRawText(sliceText(dropped), settings);
+      if (text)
+        tr.insertText(text, at);
+    } else if (dropped.content.size) {
+      const { content, openStart, openEnd } = dropped;
+      if (!openStart && !openEnd && content.childCount == 1)
+        node = content.firstChild;
+      if (node)
+        tr.replaceRangeWith(at, at, node);
+      else
+        tr.replaceRange(at, at, dropped);
+    }
     if (!tr.docChanged)
       return;
     const $at = tr.doc.resolve(at);
@@ -18468,10 +18508,11 @@ var DWEditor = (() => {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     const clipboard = (event) => brokenClipboardAPI2 ? null : event.clipboardData;
     const copy2 = (view, event) => {
-      if (!comment() || clipboard(event))
+      if (!settings || settings.profile != "anon" || clipboard(event))
         return false;
       return copyPlainText(view, event);
     };
+    let removed = false;
     return new Plugin({
       props: {
         handleDOMEvents: {
@@ -18509,8 +18550,20 @@ var DWEditor = (() => {
             return true;
           }
         },
-        handlePaste(view, event) {
-          if (comment() || !event.clipboardData)
+        handlePaste(view, event, slice2) {
+          if (comment()) {
+            if (!slice2.content.size)
+              return true;
+            if (!isSource(view.state.selection.$from))
+              return false;
+            const text = filterRawText(sliceText(slice2), settings);
+            if (text)
+              view.dispatch(
+                view.state.tr.insertText(text).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste")
+              );
+            return true;
+          }
+          if (!event.clipboardData)
             return false;
           if (view.state.selection.$from.parent.type.spec.code)
             return false;
@@ -18521,14 +18574,22 @@ var DWEditor = (() => {
           return true;
         },
         transformPastedHTML(html) {
-          return comment() ? filterPastedHTML(html, settings) : html;
+          if (!comment())
+            return html;
+          const filtered = filterPastedHTML(html, settings);
+          removed = filtered.removed;
+          return filtered.html;
         },
         transformPasted(slice2, view, plain) {
+          const stripped = removed;
+          removed = false;
           if (!comment() || plain)
             return slice2;
           if (view && view.dragging && view.dragging.slice == slice2)
             return slice2;
-          return filterSlice(slice2, settings);
+          const filtered = filterSlice(slice2, settings);
+          const emptied = (stripped || filtered !== slice2) && !hasContent2(filtered);
+          return emptied ? Slice.empty : filtered;
         },
         // moved is ProseMirror's decision at the time of the drop. A move
         // only rearranges the document, so it's left alone. Anything else,
@@ -18538,7 +18599,7 @@ var DWEditor = (() => {
         handleDrop(view, event, slice2, moved) {
           if (!comment() || moved)
             return false;
-          insertDrop(view, event, filterSlice(slice2, settings));
+          insertDrop(view, event, slice2, settings);
           return true;
         }
       }

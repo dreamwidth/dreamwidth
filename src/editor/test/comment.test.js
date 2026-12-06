@@ -368,6 +368,91 @@ test("a mount that fails leaves the text box as it was", () => {
     form.remove();
 });
 
+// A paste or an outside drop as the browser delivers one, holding both forms.
+function deliver(view, type, data, pos) {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    const transfer = { getData: (kind) => data[kind] || "" };
+    if (type == "drop") {
+        view.posAtCoords = () => ({ pos, inside: -1 });
+        Object.assign(event, { clientX: 0, clientY: 0 });
+        Object.defineProperty(event, "dataTransfer", { value: transfer });
+    } else {
+        Object.defineProperty(event, "clipboardData", { value: transfer });
+    }
+    view.dom.dispatchEvent(event);
+    return event;
+}
+
+// An HTML block holding "source", after a paragraph.
+const WITH_SOURCE =
+    "<p>words</p><table><caption>source</caption><tbody><tr><td>.</td></tr></tbody></table>";
+
+const clip = (source) => ({ "text/plain": source, "text/html": "<p>something else</p>" });
+
+test("text pasted or dropped into an HTML block is cut down like other pastes", () => {
+    const source = '<b>bold</b><site-embed id="9"></site-embed><section>sec</section>';
+    for (const profile of ["comment", "anon"]) {
+        for (const type of ["paste", "drop"]) {
+            withEditor(profile, WITH_SOURCE, ({ id, view }) => {
+                const at = posOf(view, "source");
+                select(view, at);
+                deliver(view, type, clip(source), at);
+                const out = getHTML(id);
+                assert.doesNotMatch(out, /site-embed|<section/, `${profile} ${type}: ${out}`);
+                assert.match(out, /<caption><b>bold<\/b><div>sec<\/div>source<\/caption>/);
+            });
+        }
+    }
+
+    // Anonymous tables flatten here too, and allowed source arrives as it is.
+    withEditor("anon", WITH_SOURCE, ({ id, view }) => {
+        select(view, posOf(view, "source"));
+        deliver(view, "paste", clip("<table><tr><td>cell</td></tr></table>"));
+        assert.match(getHTML(id), /<caption><p>cell<\/p>source/);
+        deliver(view, "paste", clip("<i >as  written</i>"));
+        assert.match(getHTML(id), /<i >as {2}written<\/i>/);
+    });
+
+    // Text dragged out of a paragraph becomes markup in an HTML block.
+    const literal = "<p>&lt;poll name='p'&gt;&lt;/poll&gt;</p>";
+    withEditor("comment", literal + WITH_SOURCE, ({ id, view }) => {
+        const from = posOf(view, "<poll");
+        select(view, from, from + "<poll name='p'></poll>".length);
+        drop(view, true, posOf(view, "source"));
+        assert.doesNotMatch(getHTML(id), /<poll/);
+    });
+});
+
+test("a paste or drop that filters to nothing leaves the selection alone", () => {
+    const nothing = [
+        '<site-embed id="1"></site-embed>',
+        "<p><iframe src='x'></iframe></p>",
+        "<ul><li><site-embed id='1'></site-embed></li></ul>",
+    ];
+    for (const html of nothing) {
+        for (const type of ["paste", "drop"]) {
+            withEditor("comment", "<p>keep this</p>", ({ id, view }) => {
+                select(view, 1, 5);
+                const before = view.state.doc;
+                const event = deliver(view, type, { "text/html": html, "text/plain": "x" }, 6);
+                assert.equal(event.defaultPrevented, true);
+                assert.ok(view.state.doc.eq(before), `${type} ${html}: ${getHTML(id)}`);
+                assert.deepEqual([view.state.selection.from, view.state.selection.to], [1, 5]);
+            });
+        }
+    }
+
+    // The same inside an HTML block.
+    withEditor("comment", WITH_SOURCE, ({ view }) => {
+        const at = posOf(view, "source");
+        select(view, at, at + 6);
+        const before = view.state.doc;
+        deliver(view, "paste", clip('<site-embed id="1"></site-embed>'));
+        assert.ok(view.state.doc.eq(before));
+        assert.deepEqual([view.state.selection.from, view.state.selection.to], [at, at + 6]);
+    });
+});
+
 test("indent and outdent in a comment never touch margins", () => {
     for (const profile of ["comment", "anon"]) {
         withEditor(profile, "<p>plain</p>", ({ id, view, wrapper }) => {

@@ -6,10 +6,11 @@
 // block instead, which is how polls and embeds are carried.
 //
 // In comments there are no polls or embeds; instead, whatever is pasted or
-// dropped in is cut down to what a comment can hold (pastefilter.js). Rich
-// content is also never allowed into the page by way of the clipboard or a
-// drop, which would load an anonymous commenter's images: where ProseMirror
-// would go through the page, plain text is used instead.
+// dropped in is cut down to what a comment can hold (pastefilter.js). Pasting
+// and dropping also never put rich content into the page itself, which would
+// load an anonymous commenter's images: where ProseMirror would go through the
+// page, plain text is used instead. The same goes for an anonymous commenter's
+// copy and cut.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -21,9 +22,16 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
+import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
-import { filterPastedHTML, filterSlice, isCommentProfile } from "./pastefilter.js";
+import {
+    filterPastedHTML,
+    filterRawText,
+    filterSlice,
+    hasContent,
+    isCommentProfile,
+} from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
 // if it is an empty paragraph), staying inside whatever holds that block -- a
@@ -95,7 +103,9 @@ function capturePlainText(view, event) {
 }
 
 // The same for copy and cut: ProseMirror's fallback attaches the copied markup,
-// images and all, to the page.
+// images and all, to the page. The browser takes what's selected in the
+// textarea once this event is over, so a cut can be removed from the document
+// right away, as ProseMirror does, while the selection is still what was cut.
 function copyPlainText(view, event) {
     const { selection } = view.state;
     if (selection.empty) return false;
@@ -109,28 +119,60 @@ function copyPlainText(view, event) {
     area.focus();
     area.select();
     area.setSelectionRange(0, area.value.length); // iOS ignores select()
-    const cut = event.type == "cut";
+    if (event.type == "cut")
+        view.dispatch(view.state.tr.deleteSelection().setMeta("uiEvent", "cut"));
     setTimeout(() => {
         area.remove();
         view.focus();
-        if (cut) view.dispatch(view.state.tr.deleteSelection().setMeta("uiEvent", "cut"));
     }, 50);
     return true;
 }
 
+// An HTML block's text is markup, unlike text anywhere else.
+function isSource($pos) {
+    return $pos.parent.type.name == "html_block";
+}
+
+// A slice as the text an HTML block would get from it.
+function sliceText(slice) {
+    return slice.content.textBetween(0, slice.content.size, "\n", (leaf) => {
+        if (leaf.type.name == "hard_break") return "\n";
+        return leaf.attrs.html || "";
+    });
+}
+
 // Put a dropped slice where ProseMirror would have: at the nearest place to the
 // pointer that it fits.
-function insertDrop(view, event, slice) {
+function insertDrop(view, event, slice, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
-    if (!coords || !slice.content.size) return;
-    let at = dropPoint(view.state.doc, coords.pos, slice);
-    if (at == null) at = coords.pos;
+    if (!coords) return;
+    const { doc } = view.state;
+    const place = (dropped) => {
+        const at = dropPoint(doc, coords.pos, dropped);
+        return at == null ? coords.pos : at;
+    };
+
+    // Bound for an HTML block, it's filtered as the source it will become;
+    // anywhere else, as content.
+    let dropped = slice;
+    let at = place(dropped);
+    if (!isSource(doc.resolve(at))) {
+        dropped = filterSlice(slice, settings);
+        if (dropped !== slice && !hasContent(dropped)) return;
+        at = place(dropped);
+    }
 
     const tr = view.state.tr;
-    const { content, openStart, openEnd } = slice;
-    const node = !openStart && !openEnd && content.childCount == 1 ? content.firstChild : null;
-    if (node) tr.replaceRangeWith(at, at, node);
-    else tr.replaceRange(at, at, slice);
+    let node = null;
+    if (isSource(doc.resolve(at))) {
+        const text = filterRawText(sliceText(dropped), settings);
+        if (text) tr.insertText(text, at);
+    } else if (dropped.content.size) {
+        const { content, openStart, openEnd } = dropped;
+        if (!openStart && !openEnd && content.childCount == 1) node = content.firstChild;
+        if (node) tr.replaceRangeWith(at, at, node);
+        else tr.replaceRange(at, at, dropped);
+    }
     if (!tr.docChanged) return;
 
     const $at = tr.doc.resolve(at);
@@ -153,9 +195,12 @@ export function pastePlugin(settings) {
     // What ProseMirror itself would use: null means it goes through the page.
     const clipboard = (event) => (brokenClipboardAPI ? null : event.clipboardData);
     const copy = (view, event) => {
-        if (!comment() || clipboard(event)) return false;
+        if (!settings || settings.profile != "anon" || clipboard(event)) return false;
         return copyPlainText(view, event);
     };
+    // Whether filtering took something out of the HTML being parsed, between
+    // transformPastedHTML and the transformPasted that follows it.
+    let removed = false;
 
     return new Plugin({
         props: {
@@ -196,8 +241,24 @@ export function pastePlugin(settings) {
                 },
             },
 
-            handlePaste(view, event) {
-                if (comment() || !event.clipboardData) return false;
+            handlePaste(view, event, slice) {
+                if (comment()) {
+                    // Nothing left of it: leave the selection be, rather than
+                    // replacing it with nothing.
+                    if (!slice.content.size) return true;
+                    if (!isSource(view.state.selection.$from)) return false;
+                    const text = filterRawText(sliceText(slice), settings);
+                    if (text)
+                        view.dispatch(
+                            view.state.tr
+                                .insertText(text)
+                                .scrollIntoView()
+                                .setMeta("paste", true)
+                                .setMeta("uiEvent", "paste")
+                        );
+                    return true;
+                }
+                if (!event.clipboardData) return false;
                 // Inside a code or HTML block, text is just text.
                 if (view.state.selection.$from.parent.type.spec.code) return false;
                 const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
@@ -207,15 +268,24 @@ export function pastePlugin(settings) {
             },
 
             transformPastedHTML(html) {
-                return comment() ? filterPastedHTML(html, settings) : html;
+                if (!comment()) return html;
+                const filtered = filterPastedHTML(html, settings);
+                removed = filtered.removed;
+                return filtered.html;
             },
 
             transformPasted(slice, view, plain) {
+                const stripped = removed;
+                removed = false;
                 if (!comment() || plain) return slice;
                 // A drag from within the editor comes through here before it's
                 // known whether it moves or copies; handleDrop deals with it.
                 if (view && view.dragging && view.dragging.slice == slice) return slice;
-                return filterSlice(slice, settings);
+                const filtered = filterSlice(slice, settings);
+                // Empty paragraphs and list items left over from what was
+                // removed are nothing too.
+                const emptied = (stripped || filtered !== slice) && !hasContent(filtered);
+                return emptied ? Slice.empty : filtered;
             },
 
             // moved is ProseMirror's decision at the time of the drop. A move
@@ -225,7 +295,7 @@ export function pastePlugin(settings) {
             // it would insert the slice as it was before filtering.
             handleDrop(view, event, slice, moved) {
                 if (!comment() || moved) return false;
-                insertDrop(view, event, filterSlice(slice, settings));
+                insertDrop(view, event, slice, settings);
                 return true;
             },
         },
