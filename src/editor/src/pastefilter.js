@@ -7,12 +7,9 @@
 // them, so those are flattened to their text first.
 //
 // Only newly arriving content is filtered. A comment being edited or
-// redisplayed is imported exactly as an entry is (serialize.js), and what's
-// typed into an HTML block is left as typed.
-//
-// Text going into an HTML block is source the poster is working on, quite
-// possibly in unbalanced pieces, so it isn't parsed and written out again:
-// the disallowed tags are cut out of the string and the rest is left alone.
+// redisplayed is imported exactly as an entry is (serialize.js). Text put into
+// an HTML block, typed, pasted or dropped, is the poster's source and is left
+// as it is: they can see all of it, and the server cleans it like any HTML.
 //
 // A "settings" object is { profile, allowedTags }: the editor profile, and the
 // Set of tags the comment cleaner allows (null if the page didn't say).
@@ -81,43 +78,6 @@ const TABLE_TAGS = new Set([
 ]);
 
 const TABLE_NODES = new Set(["table", "table_row", "table_cell", "table_header"]);
-
-// In source, these go along with everything up to their end tag.
-const DROPPED_WITH_CONTENT = new Set([
-    "poll",
-    "lj-poll",
-    "site-embed",
-    "lj-embed",
-    "iframe",
-    "object",
-    "embed",
-    "script",
-    "style",
-]);
-
-// Elements whose content is text, whatever it looks like.
-const TEXT_CONTENT = new Set([
-    "iframe",
-    "noembed",
-    "noframes",
-    "script",
-    "style",
-    "textarea",
-    "title",
-    "xmp",
-]);
-
-// A comment, or a start or end tag. A quote only starts a value after "=".
-const TOKEN = new RegExp(
-    [
-        /<!--[\s\S]*?-->|/,
-        /<(\/?)([a-z][^\s/>]*)(?=[\s/>])/, // "/", the name
-        /((?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*)>/, // attributes
-    ]
-        .map((part) => part.source)
-        .join(""),
-    "gi"
-);
 
 export function isCommentProfile(profile) {
     return profile == "comment" || profile == "anon";
@@ -279,75 +239,6 @@ function filterSource(html, settings) {
     const { tpl, stripped } = parseSource(html);
     const changed = applyPolicy(tpl.content, settings);
     return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
-}
-
-// The tags in a string of source, in order.
-function tagsIn(source) {
-    const tags = [];
-    const token = new RegExp(TOKEN);
-    let match;
-    while ((match = token.exec(source))) {
-        const [, slash, name, attrs] = match;
-        if (!name) continue; // a comment
-        const tag = {
-            name: name.toLowerCase(),
-            closing: !!slash,
-            selfClosing: /\/\s*$/.test(attrs),
-            attrs,
-            from: match.index,
-            to: token.lastIndex,
-        };
-        tags.push(tag);
-        if (!tag.closing && !tag.selfClosing && TEXT_CONTENT.has(tag.name)) {
-            const end = new RegExp("</" + tag.name + "(?=[\\s/>])", "ig");
-            end.lastIndex = token.lastIndex;
-            const found = end.exec(source);
-            if (found) token.lastIndex = found.index;
-        }
-    }
-    return tags;
-}
-
-function keepsTag(tag, settings) {
-    const { name } = tag;
-    // Dreamwidth's old spelling of the user tag.
-    if (name == "lj") return tag.closing || /(?:^|\s)(?:user|comm)\s*=/i.test(tag.attrs);
-    if (DROPPED_WITH_CONTENT.has(name) || name == "cut" || name == "lj-cut") return false;
-    if (/^(?:lj-)?poll-\d+$/.test(name)) return false;
-    return allows(settings, name);
-}
-
-// The end tag closing the start tag at index, if there is one.
-function endTag(tags, index) {
-    let depth = 1;
-    for (let i = index + 1; i < tags.length; i++) {
-        const tag = tags[i];
-        if (tag.name != tags[index].name || tag.selfClosing) continue;
-        depth += tag.closing ? -1 : 1;
-        if (!depth) return tag;
-    }
-    return null;
-}
-
-// Text on its way into an HTML block, where it will be markup. Returns "" if
-// nothing but white space is left once something has been taken out.
-export function filterRawText(text, settings) {
-    const tags = tagsIn(text);
-    let out = "";
-    let done = 0; // how much of text has been dealt with
-    tags.forEach((tag, index) => {
-        if (tag.from < done || keepsTag(tag, settings)) return;
-        let to = tag.to;
-        if (!tag.closing && !tag.selfClosing && DROPPED_WITH_CONTENT.has(tag.name)) {
-            const end = endTag(tags, index);
-            if (end) to = end.to;
-        }
-        out += text.slice(done, tag.from);
-        done = to;
-    });
-    if (!done) return text;
-    out += text.slice(done);
-    return out.trim() ? out : "";
 }
 
 // Whether there is any text, or anything such as an image or a rule, in a slice.

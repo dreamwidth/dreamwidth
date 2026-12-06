@@ -25,13 +25,7 @@ import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
-import {
-    filterPastedHTML,
-    filterRawText,
-    filterSlice,
-    hasContent,
-    isCommentProfile,
-} from "./pastefilter.js";
+import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
 // if it is an empty paragraph), staying inside whatever holds that block -- a
@@ -152,8 +146,8 @@ function insertDrop(view, event, slice, settings) {
         return at == null ? coords.pos : at;
     };
 
-    // Bound for an HTML block, it's filtered as the source it will become;
-    // anywhere else, as content.
+    // Bound for an HTML block, it's source and goes in as text, untouched;
+    // anywhere else, it's content to be filtered.
     let dropped = slice;
     let at = place(dropped);
     if (!isSource(doc.resolve(at))) {
@@ -165,7 +159,7 @@ function insertDrop(view, event, slice, settings) {
     const tr = view.state.tr;
     let node = null;
     if (isSource(doc.resolve(at))) {
-        const text = filterRawText(sliceText(dropped), settings);
+        const text = sliceText(dropped);
         if (text) tr.insertText(text, at);
     } else if (dropped.content.size) {
         const { content, openStart, openEnd } = dropped;
@@ -242,22 +236,9 @@ export function pastePlugin(settings) {
             },
 
             handlePaste(view, event, slice) {
-                if (comment()) {
-                    // Nothing left of it: leave the selection be, rather than
-                    // replacing it with nothing.
-                    if (!slice.content.size) return true;
-                    if (!isSource(view.state.selection.$from)) return false;
-                    const text = filterRawText(sliceText(slice), settings);
-                    if (text)
-                        view.dispatch(
-                            view.state.tr
-                                .insertText(text)
-                                .scrollIntoView()
-                                .setMeta("paste", true)
-                                .setMeta("uiEvent", "paste")
-                        );
-                    return true;
-                }
+                // Nothing left of a comment's paste: leave the selection be,
+                // rather than replacing it with nothing.
+                if (comment()) return !slice.content.size;
                 if (!event.clipboardData) return false;
                 // Inside a code or HTML block, text is just text.
                 if (view.state.selection.$from.parent.type.spec.code) return false;

@@ -383,51 +383,12 @@ function deliver(view, type, data, pos) {
     return event;
 }
 
-// An HTML block holding "source", after a paragraph.
-const WITH_SOURCE =
-    "<p>words</p><table><caption>source</caption><tbody><tr><td>.</td></tr></tbody></table>";
-
-const clip = (source) => ({ "text/plain": source, "text/html": "<p>something else</p>" });
-
-test("text pasted or dropped into an HTML block is cut down like other pastes", () => {
-    const source = '<b>bold</b><site-embed id="9"></site-embed><section>sec</section>';
-    for (const profile of ["comment", "anon"]) {
-        for (const type of ["paste", "drop"]) {
-            withEditor(profile, WITH_SOURCE, ({ id, view }) => {
-                const at = posOf(view, "source");
-                select(view, at);
-                deliver(view, type, clip(source), at);
-                const out = getHTML(id);
-                assert.doesNotMatch(out, /site-embed|<section/, `${profile} ${type}: ${out}`);
-                assert.match(out, /<caption><b>bold<\/b>secsource<\/caption>/);
-            });
-        }
-    }
-
-    // Anonymous tables flatten here too, and allowed source arrives as it is.
-    withEditor("anon", WITH_SOURCE, ({ id, view }) => {
-        select(view, posOf(view, "source"));
-        deliver(view, "paste", clip("<table><tr><td>cell</td></tr></table>"));
-        assert.match(getHTML(id), /<caption>cellsource/);
-        deliver(view, "paste", clip("<i >as  written</i>"));
-        assert.match(getHTML(id), /<i >as {2}written<\/i>/);
-    });
-
-    // Text dragged out of a paragraph becomes markup in an HTML block.
-    const literal = "<p>&lt;poll name='p'&gt;&lt;/poll&gt;</p>";
-    withEditor("comment", literal + WITH_SOURCE, ({ id, view }) => {
-        const from = posOf(view, "<poll");
-        select(view, from, from + "<poll name='p'></poll>".length);
-        drop(view, true, posOf(view, "source"));
-        assert.doesNotMatch(getHTML(id), /<poll/);
-    });
-});
-
 // Add an HTML block holding source, and return a reader for what it holds now.
 function addSource(view, source) {
     const { schema, tr, doc } = view.state;
-    const text = source ? schema.text(source) : null;
-    view.dispatch(tr.insert(doc.content.size, schema.nodes.html_block.create(null, text)));
+    view.dispatch(
+        tr.insert(doc.content.size, schema.nodes.html_block.create(null, schema.text(source)))
+    );
     return () => {
         let found = null;
         view.state.doc.descendants((node) => {
@@ -437,47 +398,33 @@ function addSource(view, source) {
     };
 }
 
-test("filtering source for an HTML block leaves unbalanced tags as they are", () => {
-    const pasted = '</b><site-embed id="1"></site-embed><i>between</i><b>';
+test("text pasted or dropped into an HTML block goes in as it is, like typing", () => {
+    // Markup the comment cleaner has views on: that's between it and the poster.
+    const pasted =
+        '</b><site-embed id="1"></site-embed><<script></script>font><xmp><iframe></xmp>' +
+        "<table><tr><td>a</td><td>b</td></tr></table><b>";
+    const expected = "<b>" + pasted + "source</b>";
+    const data = { "text/plain": pasted, "text/html": "<p>something else</p>" };
+
     for (const profile of ["comment", "anon"]) {
         for (const type of ["paste", "drop"]) {
             withEditor(profile, "<p>words</p>", ({ view }) => {
                 const source = addSource(view, "<b>source</b>");
                 const at = posOf(view, "source");
                 select(view, at);
-                deliver(view, type, clip(pasted), at);
-                assert.equal(source(), "<b></b><i>between</i><b>source</b>", `${profile} ${type}`);
+                deliver(view, type, data, at);
+                assert.equal(source(), expected, `${profile} ${type}`);
             });
         }
-    }
-});
 
-test("only the disallowed tags are taken out of source for an HTML block", () => {
-    const cases = [
-        // embeds, polls and scripts go with what's inside them
-        ["comment", "a<poll name=x><poll-item>no</poll-item></poll>b<script>'</b>'</script>", "ab"],
-        ["comment", "<object><object></object>no</object>kept", "kept"],
-        // ...but only up to a matching end tag
-        ["comment", "<site-embed id=1>stays</i> <lj-poll-3>too</p>", "stays</i> too</p>"],
-        ["comment", "x</iframe></section><cut text='a>b'>y</cut>", "xy"],
-        // anything else disallowed loses just its tags
-        ["comment", "<SECTION class=\"a>b\">one</SECTION><mark>two", "onetwo"],
-        ["anon", "<table><tr><td><font size=1>a</td><td>b</table></font>", "ab"],
-        // and everything allowed stays byte for byte
-        [
-            "comment",
-            "<P  Class=it's>q &amp; <!-- <iframe> --> <br/><lj user=x><textarea></cut></textarea>",
-            "<P  Class=it's>q &amp; <!-- <iframe> --> <br/><lj user=x><textarea></cut></textarea>",
-        ],
-    ];
-    for (const [profile, pasted, expected] of cases) {
-        withEditor(profile, "<p>words</p>", ({ view }) => {
-            const source = addSource(view, "");
-            view.state.doc.descendants((node, pos) => {
-                if (node.type.name == "html_block") select(view, pos + 1);
-            });
-            deliver(view, "paste", clip(pasted));
-            assert.equal(source(), expected, pasted);
+        // dragged there from a paragraph, as a copy
+        const literal = "<p>&lt;poll name='p'&gt;&lt;/poll&gt;</p>";
+        withEditor(profile, literal, ({ view }) => {
+            const source = addSource(view, "<b>source</b>");
+            const from = posOf(view, "<poll");
+            select(view, from, from + "<poll name='p'></poll>".length);
+            drop(view, true, posOf(view, "source"));
+            assert.equal(source(), "<b><poll name='p'></poll>source</b>", profile);
         });
     }
 });
@@ -500,16 +447,6 @@ test("a paste or drop that filters to nothing leaves the selection alone", () =>
             });
         }
     }
-
-    // The same inside an HTML block.
-    withEditor("comment", WITH_SOURCE, ({ view }) => {
-        const at = posOf(view, "source");
-        select(view, at, at + 6);
-        const before = view.state.doc;
-        deliver(view, "paste", clip('<site-embed id="1"></site-embed>'));
-        assert.ok(view.state.doc.eq(before));
-        assert.deepEqual([view.state.selection.from, view.state.selection.to], [at, at + 6]);
-    });
 });
 
 test("indent and outdent in a comment never touch margins", () => {

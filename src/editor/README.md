@@ -42,8 +42,9 @@ in `htdocs/scss/components/dw-editor.scss` (compiled to
 - `anon`: also no color, size, alignment or table controls, and images are
   shown as their address and never loaded.
 
-`allowedTags` is the comment cleaner's list, used on pasted content only; an
-existing comment is imported the same way an entry is. `setProfile` changes
+`allowedTags` is the comment cleaner's list, used on pasted and dropped content
+only (not on text put into an HTML block, which is source); an existing comment
+is imported the same way an entry is. `setProfile` changes
 profile without touching the document or undo history, for when the poster
 picks a different identity.
 
