@@ -197,14 +197,13 @@ def commands(pr, since, fixes_done=(), go_since=None):
     /approve, /lgtm, /merge and approving reviews count only after `since`, when Bellwether first
     saw this head, so a new push needs a new go-ahead. An edited comment counts from when it was
     edited. /hold and /unhold persist; the latest wins. Each reviewer's latest review is the one
-    that counts. The PR's author and bots never count.
+    that counts. Bots never count; a maintainer's commands count on their own PR too.
 
     A `/fix` posted after `since` that isn't in the state's `fixes_done` hasn't run yet. Merging
     then would merge the commit without the fix, so the PR waits for triage to push it.
 
     `go_since`, when later than `since`, is when a `/fix` on this head failed: go-aheads from before
     it asked for the fix, so only later ones count."""
-    author = pr["user"]["login"]
     since = parse_time(since)
     go_since = max(since, parse_time(go_since)) if go_since else since
     go, hold, fixing = [], None, []
@@ -212,7 +211,7 @@ def commands(pr, since, fixes_done=(), go_since=None):
     for c in sorted(comments, key=lambda c: parse_time(c["updated_at"])):
         who = c["user"]["login"]
         found = [m.lower() for m in COMMAND.findall(c["body"] or "")]
-        if not found or who == author or c["user"]["type"] == "Bot" or not can_write(who):
+        if not found or c["user"]["type"] == "Bot" or not can_write(who):
             continue
         for cmd in found:
             if cmd in ("approve", "lgtm", "merge", "fix++") and parse_time(c["updated_at"]) > go_since:
@@ -227,7 +226,7 @@ def commands(pr, since, fixes_done=(), go_since=None):
     latest = {}
     for r in paged(f"/repos/{REPO}/pulls/{pr['number']}/reviews"):
         who = (r.get("user") or {}).get("login")
-        if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and who != author:
+        if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[who] = r  # the API lists reviews oldest first
     changes = []
     for who, r in latest.items():

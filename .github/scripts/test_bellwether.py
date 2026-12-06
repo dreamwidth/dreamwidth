@@ -101,5 +101,31 @@ class RequesterKey(unittest.TestCase):
         req.assert_not_called()
 
 
+class CommandsTest(unittest.TestCase):
+    def test_maintainer_commands_count_on_their_own_pr(self):
+        # A maintainer could merge their own PR by hand, so their go-aheads and /fix count on it
+        # like anyone else's. Bots and people without write access still never count.
+        pr = {"number": 1, "user": {"login": "maint"}, "head": {"sha": "abc"}}
+        late = "2026-01-02T00:00:00Z"
+
+        def comment(cid, who, body, kind="User"):
+            return {"id": cid, "user": {"login": who, "type": kind}, "body": body, "updated_at": late}
+
+        def paged(path, key=None):
+            if path.endswith("/comments"):
+                return [comment(1, "maint", "/merge"), comment(2, "maint", "/fix the tests"),
+                        comment(3, "bot", "/merge", "Bot"), comment(4, "filer", "/approve")]
+            return [{"user": {"login": "maint"}, "state": "APPROVED", "commit_id": "abc",
+                     "submitted_at": late}]
+
+        with mock.patch.object(bellwether, "paged", paged), \
+                mock.patch.object(bellwether, "can_write", lambda who: who in ("maint", "bot")):
+            go, hold, changes, fixing = bellwether.commands(pr, "2026-01-01T00:00:00Z")
+        self.assertEqual(go, ["maint"])
+        self.assertEqual(fixing, ["maint"])
+        self.assertIsNone(hold)
+        self.assertEqual(changes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
