@@ -18472,31 +18472,35 @@ var DWEditor = (() => {
   function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    let out = "";
-    let broken = false;
+    const lines = [];
+    let line = null;
     const add = (text) => {
-      if (broken && out)
-        out += "\n";
-      broken = false;
-      out += text;
+      line = (line || "") + text;
+    };
+    const endLine = () => {
+      if (line !== null)
+        lines.push(line);
+      line = null;
     };
     const walk2 = (parent) => parent.childNodes.forEach((node) => {
       if (node.nodeType == 3 && !isLayout(node))
         add(node.data);
       if (node.nodeType != 1 || UNSEEN.has(node.localName))
         return;
-      const block = BLOCK_LEVEL.has(node.localName);
-      if (block)
-        broken = true;
       if (node.localName == "br")
-        add("\n");
-      else
-        walk2(node);
-      if (block)
-        broken = true;
+        return add("\n");
+      if (!BLOCK_LEVEL.has(node.localName))
+        return walk2(node);
+      endLine();
+      const before = lines.length;
+      walk2(node);
+      endLine();
+      if (lines.length == before)
+        lines.push("");
     });
     walk2(tpl.content);
-    return out;
+    endLine();
+    return lines.join("\n");
   }
   function insertDrop(view, event, slice2, settings) {
     const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });

@@ -169,32 +169,37 @@ function isLayout(node) {
     return sides.some(isBlock) && sides.every((n) => !n || isBlock(n));
 }
 
-// The visible text of clipboard HTML, as written, with a line break for each <br>
-// and between blocks. Not read through the schema, which holds some elements as
-// something other than their text and collapses white space. Nothing in a
-// template's content gets loaded.
+// The visible text of clipboard HTML, as written: a line to each block, empty
+// if the block is, and a line break for each <br>. Not read through the schema,
+// which holds some elements as something other than their text and collapses
+// white space. Nothing in a template's content gets loaded.
 function htmlText(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    let out = "";
-    let broken = false; // a block has begun or ended since the last text
+    const lines = [];
+    let line = null; // the one being gathered, if any
     const add = (text) => {
-        if (broken && out) out += "\n";
-        broken = false;
-        out += text;
+        line = (line || "") + text;
+    };
+    const endLine = () => {
+        if (line !== null) lines.push(line);
+        line = null;
     };
     const walk = (parent) =>
         parent.childNodes.forEach((node) => {
             if (node.nodeType == 3 && !isLayout(node)) add(node.data);
             if (node.nodeType != 1 || UNSEEN.has(node.localName)) return;
-            const block = BLOCK_LEVEL.has(node.localName);
-            if (block) broken = true;
-            if (node.localName == "br") add("\n");
-            else walk(node);
-            if (block) broken = true;
+            if (node.localName == "br") return add("\n");
+            if (!BLOCK_LEVEL.has(node.localName)) return walk(node);
+            endLine();
+            const before = lines.length;
+            walk(node);
+            endLine();
+            if (lines.length == before) lines.push("");
         });
     walk(tpl.content);
-    return out;
+    endLine();
+    return lines.join("\n");
 }
 
 // Put a dropped slice where ProseMirror would have: at the nearest place to the

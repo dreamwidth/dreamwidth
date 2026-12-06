@@ -432,6 +432,7 @@ test("text pasted or dropped into an HTML block goes in as it is, like typing", 
 test("a paste with no plain text stays inside the HTML block, as its text", () => {
     const cases = [
         ["<p>one</p>\n<p>two</p>", "one\ntwo"],
+        ["<p>a</p><p></p><p>b</p>", "a\n\nb"],
         ['<p><user name="person">Visible username</user> after</p>', "Visible username after"],
         ['<p data-pm-slice="1 1 []">one    two</p>', "one    two"],
         // as a word processor sends it
