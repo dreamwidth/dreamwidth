@@ -1,6 +1,6 @@
 # t/importer-logic.t
 #
-# Tests DW::Logic::Importer's per-user import bookkeeping.
+# Tests DW::Logic::Importer's per-user import bookkeeping and paging of the history.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -63,6 +63,84 @@ sub options_of {
         'the options land on this user'
     );
     is( options_of( $two, 1 ), undef, "another user's import with the same id is untouched" );
+}
+
+sub add_items {
+    my ( $u, $impid, @items ) = @_;
+    foreach my $item (@items) {
+        $dbh->do(
+            'INSERT INTO import_items (userid, item, status, created, last_touch, import_data_id, '
+                . "priority) VALUES (?, ?, 'succeeded', UNIX_TIMESTAMP(), 0, ?, 0)",
+            undef, $u->id, $item, $impid
+        );
+        die $dbh->errstr if $dbh->err;
+    }
+}
+
+# pages of the history hold ten imports, however many items each import has and whatever the
+# gaps between their ids, and only ever hold the user's own
+{
+    my ( $u, $other, $nobody ) = ( temp_user(), temp_user(), temp_user() );
+
+    # 5, 10, ... 125, three items each, with no import_data rows to go with them
+    add_items( $u, $_ * 5, qw( one two three ) ) foreach 1 .. 25;
+    add_items( $other, $_, 'one' ) foreach 7, 500;
+
+    my $ids = sub {
+        [ map { $_ * 5 } reverse $_[0] .. $_[1] ]
+    };
+    my $page = sub {
+        my $got = DW::Logic::Importer->get_import_id_page( $u, @_ );
+        return [ $got->{ids}, $got->{newer}, $got->{older}, $got->{missing} ];
+    };
+    my $newest = [ $ids->( 16, 25 ), 0, 1, undef ];
+
+    is_deeply( $page->(), $newest, 'the newest page' );
+    is_deeply( $page->( before => 80 ), [ $ids->( 6, 15 ), 1, 1, undef ], 'the one before it' );
+    is_deeply( $page->( before => 30 ), [ $ids->( 1, 5 ),  1, 0, undef ], 'the oldest' );
+    is_deeply( $page->( after  => 25 ), [ $ids->( 6, 15 ), 1, 1, undef ], 'back up one' );
+    is_deeply( $page->( after  => 4 ),  [ $ids->( 1, 10 ), 1, 0, undef ], 'up from the bottom' );
+    is_deeply( $page->( after  => 75 ),  $newest, 'back to the newest' );
+    is_deeply( $page->( after  => 110 ), $newest, 'a short page at the top is the newest page' );
+    is_deeply( $page->( after  => 125 ), $newest, 'as is one with nothing above' );
+    is_deeply( $page->( before => 5 ),   $newest, 'and one with nothing below' );
+
+    is_deeply( $page->( focus => 80 ), [ $ids->( 7, 16 ), 1, 1, undef ], 'a page at an import' );
+    is_deeply( $page->( focus => 125 ), $newest, 'at the newest' );
+    is_deeply( $page->( focus => 5 ), [ [5], 1, 0, undef ], 'at the oldest' );
+
+    foreach my $missing ( 0, 7, 12, 500 ) {
+        is_deeply(
+            $page->( focus => $missing, before => 30 ),
+            [ $ids->( 16, 25 ), 0, 1, $missing ],
+            "import $missing is not this user's"
+        );
+    }
+
+    is_deeply(
+        $page->( focus => 80, before => 30, after => 25 ),
+        $page->( focus => 80 ),
+        'focus wins over the other cursors'
+    );
+    is_deeply(
+        $page->( before => 80, after => 4 ),
+        $page->( before => 80 ),
+        'before wins over after'
+    );
+    is_deeply(
+        $page->( focus  => 'x', before => 80 ),
+        $page->( before => 80 ),
+        'a cursor that is not a number is ignored'
+    );
+    is_deeply( $page->( focus => '', before => '-1', after => "5\n" ),
+        $newest, 'with none usable, the newest page' );
+
+    is_deeply(
+        DW::Logic::Importer->get_import_id_page($nobody),
+        { ids => [], newer => 0, older => 0, missing => undef },
+        'a user with no imports has an empty page'
+    );
+    is_deeply( DW::Logic::Importer->get_import_items($nobody), {}, 'asking for no imports' );
 }
 
 done_testing();
