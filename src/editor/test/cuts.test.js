@@ -181,3 +181,30 @@ test("a cut with an attribute name the DOM won't take loads without it", () => {
     assert.deepEqual(hidden(doc), ["secret"]);
     assert.equal(exportHTML(schema, doc), '<cut text="x"><p>secret</p></cut>\n\n<p>shown</p>');
 });
+
+// A cut across paragraphs, behind source that is easy to misread, and how it is
+// saved when nothing is in the way.
+const ACROSS = "<p>a <cut>hidden</p><p>more</cut></p>";
+const SAVED = "<p>a <cut>hidden</p><p>more</p></cut>";
+
+test("what a cut hides stays hidden after a comment closed with --!>", () => {
+    // the later comment is what made the whole stretch look like one
+    const doc = importHTML(schema, "<!-- n --!>" + ACROSS + "<!-- m -->");
+    assert.deepEqual(hidden(doc), ["hiddenmore"]);
+    assert.equal(exportHTML(schema, doc), SAVED);
+
+    const table = "<table><cut><tr><td>secret</td></tr></cut></table>";
+    assert.equal(roundTrip("<!-- n --!>" + table + "<!-- m -->"), table);
+});
+
+test("what a cut hides stays hidden after </xmp/>", () => {
+    // a later </xmp> is what made the whole stretch look like raw text
+    const doc = importHTML(schema, "<xmp>x</xmp/>" + ACROSS + "<xmp>y</xmp>");
+    assert.deepEqual(hidden(doc), ["hiddenmore"]);
+    assert.equal(exportHTML(schema, doc), `<xmp>x</xmp>\n\n${SAVED}\n\n<xmp>y</xmp>`);
+});
+
+test("a cut tag inside an attribute's value is not a cut", () => {
+    const html = '<textarea title="</textarea><cut>">s</textarea>';
+    assert.equal(roundTrip(html), html);
+});
