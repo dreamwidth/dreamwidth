@@ -461,9 +461,10 @@ sub legacy_link_args {
     return { %{ LJ::viewing_style_opts(%$get) }, ( $simple ? ( mode => 'simple' ) : () ) };
 }
 
-# Simple mode is the same form, laid out like the retired update page.
-sub _simple_mode {
-    return ( DW::Request->get->get_args->{mode} // '' ) eq 'simple' ? 1 : 0;
+# Keep an explicit layout when linking back to the editor after a save.
+sub _entry_layout_arg {
+    my $mode = DW::Request->get->get_args->{mode} // '';
+    return $mode eq 'simple' || $mode eq 'advanced' ? "mode=$mode" : '';
 }
 
 # Work out the format menu and which format is selected. An entry stored in the
@@ -496,12 +497,26 @@ sub _set_editors {
 
 sub _render_form {
     my ($vars) = @_;
+    my $r      = DW::Request->get;
+    my $mode   = $r->get_args->{mode} // '';
+    my $remote = $vars->{remote};
+
+    # Put the saved layout in the form URL so it carries through submissions.
+    # Old links use a separate fallback for users who have never chosen a layout.
+    if (   $r->method eq 'GET'
+        && $mode eq ''
+        && $remote
+        && ( $remote->raw_prop('entryform_layout') // '' ) eq 'simple' )
+    {
+        return $r->redirect(
+            LJ::create_url( undef, keep_args => 1, args => { mode => 'simple' } ) );
+    }
 
     # for the rich text editor's toolbar
     $vars->{rte_icons} = $rte_user_icons;
     $vars->{can_embed} = LJ::is_enabled('embed_module') ? 1 : 0;
 
-    return DW::Template->render_template( 'entry/form.tt', $vars ) unless _simple_mode();
+    return DW::Template->render_template( 'entry/form.tt', $vars ) unless $mode eq 'simple';
 
     LJ::need_res( { priority => $LJ::OLD_RES_PRIORITY }, 'stc/entry.css' );
     $vars->{infobox} =
@@ -1307,7 +1322,7 @@ sub _do_post {
         my $ditemid      = $res->{itemid} * 256 + $res->{anum};
         my $itemlink     = LJ::Talk::talkargs( $res->{url}, $style_args );
         my $edititemlink = LJ::Talk::talkargs( "$LJ::SITEROOT/entry/$juser/$ditemid/edit",
-            $style_args, _simple_mode() ? 'mode=simple' : '' );
+            $style_args, _entry_layout_arg() );
 
         my @links = (
             {
@@ -1415,7 +1430,7 @@ sub _do_edit {
     my $style_args    = LJ::viewing_style_args( %{ DW::Request->get->get_args } );
     my $entry_url     = LJ::Talk::talkargs( $res->{url}, $style_args );
     my $edit_url      = LJ::Talk::talkargs( "$LJ::SITEROOT/entry/$juser/$ditemid/edit",
-        $style_args, _simple_mode() ? 'mode=simple' : '' );
+        $style_args, _entry_layout_arg() );
 
     my $is_sticky_entry = $journal->sticky_entries_lookup->{$ditemid};
     if ( $remote->can_manage($journal) ) {
