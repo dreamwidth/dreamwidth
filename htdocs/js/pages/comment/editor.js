@@ -109,8 +109,11 @@ var DWEditor;
             return field ? field.value : '';
         }
 
+        // The server cleans a comment from an OpenID commenter without access
+        // to the journal as it does an anonymous one (LJ::Talk::treat_as_anon),
+        // and that's the same test as for linking their bare URLs.
         function profile() {
-            return usertype() == 'anonymous' ? 'anon' : 'comment';
+            return autolink() ? 'comment' : 'anon';
         }
 
         // Whose bare URLs the server links in casual HTML. It doesn't for
@@ -306,14 +309,17 @@ var DWEditor;
             }
         });
 
+        function updateProfile() {
+            if (isActive()) DWEditor.setProfile(id, profile());
+        }
         Array.prototype.forEach.call(
             form.querySelectorAll('input[name="usertype"]'),
             function (input) {
-                input.addEventListener('change', function () {
-                    if (window.DWEditor) DWEditor.setProfile(id, profile());
-                });
+                input.addEventListener('change', updateProfile);
             }
         );
+        // quick reply moving to another journal's entry
+        form.addEventListener('dw-retarget', updateProfile);
 
         // Coming back to the page, the browser may refill the form's fields
         // after the editor has already read them, without saying so.

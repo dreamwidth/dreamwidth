@@ -42,7 +42,9 @@ function update(data,widget) {
 
     $("#parenttalkid, #replyto").val(data.pid);
     $("#dtid").val(data.dtid);
-    if ( replyTarget() !== oldTarget ) $("#qrform").trigger("dw-retarget");
+    // A native event, so the rich text editor's plain listener hears it too.
+    if ( replyTarget() !== oldTarget )
+        document.getElementById("qrform").dispatchEvent(new Event("dw-retarget"));
 
     var old_subject;
     if ( previous ) {
