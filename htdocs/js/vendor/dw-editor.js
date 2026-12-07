@@ -23,6 +23,7 @@ var DWEditor = (() => {
     flush: () => flush,
     focus: () => focus,
     getHTML: () => getHTML,
+    imageSizeFields: () => imageSizeFields,
     insertHTMLBlock: () => insertHTMLBlock,
     insertImage: () => insertImage,
     isActive: () => isActive,
@@ -11908,6 +11909,9 @@ var DWEditor = (() => {
     }
     return cachedPreserveItems;
   }
+  function closeHistory(tr) {
+    return tr.setMeta(closeHistoryKey, true);
+  }
   var historyKey = new PluginKey("history");
   var closeHistoryKey = new PluginKey("closeHistory");
   function history(config = {}) {
@@ -17842,7 +17846,11 @@ var DWEditor = (() => {
       "Mod-u": toggleMark(schema2.marks.underline),
       "Mod-`": toggleMark(schema2.marks.code),
       "Mod-k": commands.editLink,
-      Enter: chainCommands(exitCodeOnBlankLine(schema2), splitListItem(schema2.nodes.list_item)),
+      Enter: chainCommands(
+        commands.editImage,
+        exitCodeOnBlankLine(schema2),
+        splitListItem(schema2.nodes.list_item)
+      ),
       "Mod-[": outdent(schema2),
       "Mod-]": indent(schema2),
       // Tab nests a list item and otherwise moves between table cells --
@@ -17863,9 +17871,102 @@ var DWEditor = (() => {
     return [keymap(keys2), keymap(baseKeymap)];
   }
 
+  // src/image.js
+  var PIXELS = /^0*[1-9]\d*$/;
+  function fieldValue(value) {
+    return String(value == null ? "" : value).replace(/[\r\n]/g, "").trim();
+  }
+  function newImage(schema2, values) {
+    return schema2.nodes.image.create({
+      src: values.src,
+      alt: values.alt || "",
+      width: values.width || null,
+      height: values.height || null
+    });
+  }
+  function imageSelected(state) {
+    const { selection } = state;
+    return selection instanceof NodeSelection && selection.node.type == state.schema.nodes.image;
+  }
+  function imageEdit(view) {
+    const pos = view.state.selection.from;
+    const node = view.state.selection.node;
+    const values = {};
+    ["src", "alt", "width", "height"].forEach((name) => {
+      values[name] = fieldValue(node.attrs[name]);
+    });
+    return {
+      values,
+      apply(entered) {
+        if (view.isDestroyed || view.state.doc.nodeAt(pos) !== node)
+          return false;
+        const attrs = Object.assign({}, node.attrs);
+        let changed = false;
+        Object.keys(values).forEach((name) => {
+          const value = fieldValue(entered[name]);
+          if (value === values[name])
+            return;
+          attrs[name] = value || (name == "width" || name == "height" ? null : "");
+          changed = true;
+        });
+        if (changed) {
+          const tr = view.state.tr.setNodeMarkup(pos, null, attrs);
+          tr.setSelection(NodeSelection.create(tr.doc, pos));
+          view.dispatch(tr.scrollIntoView());
+        }
+        view.focus();
+        return true;
+      }
+    };
+  }
+  function proportionalSize(value, original, other) {
+    if (typeof BigInt == "function") {
+      const divisor = BigInt(original);
+      const pixels2 = (BigInt(value) * BigInt(other) + divisor / BigInt(2)) / divisor;
+      return String(pixels2 || 1);
+    }
+    const product = Number(value) * Number(other);
+    if (![product, Number(original)].every(Number.isSafeInteger))
+      return "";
+    return String(Math.max(1, Math.round(product / Number(original))));
+  }
+  function imageSizeFields(width, height, invalidMessage) {
+    const fields = [width, height];
+    let start = ["", ""];
+    let typed = [false, false];
+    function validate() {
+      fields.forEach((field, i) => {
+        const value = field.value.trim();
+        const valid = !value || value == start[i] || PIXELS.test(value);
+        field.setCustomValidity(valid ? "" : invalidMessage);
+      });
+    }
+    fields.forEach((field, i) => {
+      field.addEventListener("input", () => {
+        const other = 1 - i;
+        typed[i] = true;
+        if (!typed[other] && start.every((value) => PIXELS.test(value))) {
+          const value = field.value.trim();
+          fields[other].value = PIXELS.test(value) ? proportionalSize(value, start[i], start[other]) : start[other];
+        }
+        if (fields.every((f, n) => f.value == start[n]))
+          typed = [false, false];
+        validate();
+      });
+    });
+    return {
+      reset(widthValue, heightValue) {
+        start = [fieldValue(widthValue), fieldValue(heightValue)];
+        typed = [false, false];
+        fields.forEach((field, i) => field.value = start[i]);
+        validate();
+      }
+    };
+  }
+
   // src/dialogs.js
   var dialogCount = 0;
-  function buildDialog(title, fields, strings) {
+  function buildDialog(title, fields, strings, setup) {
     const dialog = document.createElement("dialog");
     dialog.className = "dw-editor-dialog";
     const form = document.createElement("form");
@@ -17888,6 +17989,8 @@ var DWEditor = (() => {
         input.min = field.min;
       if (field.max != null)
         input.max = field.max;
+      if (field.inputMode)
+        input.setAttribute("inputmode", field.inputMode);
       input.name = field.name;
       input.value = field.value || "";
       if (field.placeholder)
@@ -17897,7 +18000,18 @@ var DWEditor = (() => {
       label.appendChild(input);
       form.appendChild(label);
       inputs[field.name] = input;
+      if (field.note) {
+        const note = document.createElement("small");
+        note.id = heading.id + "-" + field.name + "-note";
+        note.textContent = field.note;
+        form.appendChild(note);
+        field.noteFor.forEach(
+          (name) => inputs[name].setAttribute("aria-describedby", note.id)
+        );
+      }
     });
+    if (setup)
+      setup(inputs);
     const buttons = document.createElement("div");
     buttons.className = "dw-editor-dialog-buttons";
     const cancel = document.createElement("button");
@@ -17990,14 +18104,28 @@ var DWEditor = (() => {
       strings
     ).then((values) => values && values.href);
   }
-  function imageDialog(strings) {
+  function imageDialog(strings, current) {
+    const values = current || {};
     return buildDialog(
-      strings.imageTitle,
+      current ? strings.imageEditTitle : strings.imageTitle,
       [
-        { name: "src", label: strings.imageUrl, required: true },
-        { name: "alt", label: strings.imageAlt }
+        { name: "src", label: strings.imageUrl, value: values.src, required: true },
+        { name: "alt", label: strings.imageAlt, value: values.alt },
+        { name: "width", label: strings.imageWidth, value: values.width, inputMode: "numeric" },
+        {
+          name: "height",
+          label: strings.imageHeight,
+          value: values.height,
+          inputMode: "numeric",
+          note: strings.imageSizeHint,
+          noteFor: ["width", "height"]
+        }
       ],
-      strings
+      strings,
+      (inputs) => imageSizeFields(inputs.width, inputs.height, strings.imageSizeInvalid).reset(
+        values.width,
+        values.height
+      )
     );
   }
   function userDialog(strings) {
@@ -18136,15 +18264,19 @@ var DWEditor = (() => {
     return function(state, dispatch, view) {
       if (!dispatch)
         return true;
+      const edit = imageSelected(state) ? imageEdit(view) : void 0;
       if (onImage) {
-        onImage();
+        onImage(edit);
         return true;
       }
-      imageDialog(strings).then((values) => {
+      imageDialog(strings, edit && edit.values).then((values) => {
         if (!values || !values.src)
           return;
-        const node = schema2.nodes.image.create({ src: values.src, alt: values.alt });
-        view.dispatch(view.state.tr.replaceSelectionWith(node, false));
+        if (edit) {
+          edit.apply(values);
+          return;
+        }
+        view.dispatch(view.state.tr.replaceSelectionWith(newImage(schema2, values), false));
         view.focus();
       });
       return true;
@@ -18238,6 +18370,8 @@ var DWEditor = (() => {
   function buildToolbar(schema2, strings, pageOptions) {
     const options = pageOptions || {};
     const editLink = makeEditLink(schema2, strings);
+    const insertImage2 = makeInsertImage(schema2, strings, options.onImage);
+    const editImage = (state, dispatch, view) => imageSelected(state) && insertImage2(state, dispatch, view);
     const dom = document.createElement("div");
     dom.className = "dw-editor-toolbar";
     dom.setAttribute("role", "toolbar");
@@ -18587,7 +18721,7 @@ var DWEditor = (() => {
       name: "image",
       title: strings.image,
       html: ICONS.image,
-      command: makeInsertImage(schema2, strings, options.onImage),
+      command: insertImage2,
       opensDialog: true
     });
     addDropdown(group, {
@@ -18788,7 +18922,7 @@ var DWEditor = (() => {
     }
     return {
       dom,
-      commands: { editLink },
+      commands: { editLink, editImage },
       update(view) {
         currentView = view;
         toolbarUpdate(view);
@@ -18816,6 +18950,257 @@ var DWEditor = (() => {
         return tr;
       }
     });
+  }
+
+  // src/imageresize.js
+  function sidesToSet(attrs) {
+    const sides = ["width", "height"].filter((name) => attrs[name]);
+    return sides.length ? sides : ["width"];
+  }
+  function styleSetsSize(attrs, sides, img) {
+    const probe = document.createElement("span");
+    probe.style.cssText = attrs.extra && attrs.extra.style || "";
+    const style = probe.style;
+    const logical = [style.inlineSize, style.blockSize];
+    if ([style.width, style.height, ...logical].some((value) => value && value != "auto")) {
+      return true;
+    }
+    const writingMode = logical.some(Boolean) && window.getComputedStyle(img).writingMode;
+    const axes = writingMode && !writingMode.startsWith("horizontal") ? { width: style.blockSize, height: style.inlineSize } : { width: style.inlineSize, height: style.blockSize };
+    return sides.every((name) => style[name] == "auto" || axes[name] == "auto");
+  }
+  function corner(img) {
+    const style = window.getComputedStyle(img);
+    const float = style.cssFloat || "none";
+    const left = float == "right" || float == "none" && style.textAlign == "right";
+    const rect = img.getBoundingClientRect();
+    return { x: left ? rect.left : rect.right, y: rect.bottom, left };
+  }
+  function inView(view, img, point) {
+    for (let el = img.parentNode; el; el = el.parentNode) {
+      const style = el == view.dom ? null : window.getComputedStyle(el);
+      const clips = !style || style.display != "inline" && /auto|scroll|hidden|clip/.test(
+        [style.overflow, style.overflowX, style.overflowY].join(" ")
+      );
+      if (clips) {
+        const rect = el.getBoundingClientRect();
+        const left = rect.left + el.clientLeft;
+        const top = rect.top + el.clientTop;
+        if (point.x < left - 1 || point.x > left + el.clientWidth + 1 || point.y < top - 1 || point.y > top + el.clientHeight + 1)
+          return false;
+      }
+      if (el == view.dom)
+        return true;
+    }
+    return false;
+  }
+  var pixels = (value) => String(Math.max(1, Math.round(value)));
+  function resizeHandle(view) {
+    if (!window.PointerEvent)
+      return {};
+    const host = view.dom.parentNode;
+    const handle = document.createElement("div");
+    handle.className = "dw-editor-resize";
+    handle.setAttribute("aria-hidden", "true");
+    handle.hidden = true;
+    host.appendChild(handle);
+    let drag = null;
+    let waiting = false;
+    let destroyed = false;
+    let watched = null;
+    function target() {
+      if (!view.editable || !imageSelected(view.state))
+        return null;
+      const { from: from2, node } = view.state.selection;
+      const img = view.nodeDOM(from2);
+      if (!img || img.nodeName != "IMG" || !img.naturalWidth)
+        return null;
+      const sides = sidesToSet(node.attrs);
+      if (styleSetsSize(node.attrs, sides, img))
+        return null;
+      return { pos: from2, node, img, sides };
+    }
+    function place() {
+      const found2 = drag || target();
+      watch(found2 && found2.img);
+      if (!found2) {
+        handle.hidden = true;
+        return;
+      }
+      const at = corner(found2.img);
+      const visible = inView(view, found2.img, at);
+      handle.hidden = !drag && !visible;
+      handle.style.opacity = visible ? "" : "0";
+      const box = host.getBoundingClientRect();
+      handle.style.left = at.x - box.left - host.clientLeft + "px";
+      handle.style.top = at.y - box.top - host.clientTop + "px";
+      handle.classList.toggle("dw-editor-resize-left", at.left);
+    }
+    function schedule() {
+      if (waiting)
+        return;
+      waiting = true;
+      const run2 = () => {
+        waiting = false;
+        if (!destroyed)
+          place();
+      };
+      if (window.requestAnimationFrame)
+        window.requestAnimationFrame(run2);
+      else
+        setTimeout(run2, 0);
+    }
+    const observer = window.ResizeObserver ? new window.ResizeObserver(schedule) : null;
+    function watch(img) {
+      if (!observer || (img || null) === watched)
+        return;
+      if (watched)
+        observer.unobserve(watched);
+      watched = img || null;
+      if (watched)
+        observer.observe(watched);
+    }
+    function preview(size) {
+      drag.size = size;
+      drag.before.forEach(([name, value]) => {
+        if (size)
+          drag.img.setAttribute(name, size[name]);
+        else if (value == null)
+          drag.img.removeAttribute(name);
+        else
+          drag.img.setAttribute(name, value);
+      });
+    }
+    function onMove(event) {
+      if (event.pointerId != drag.id)
+        return;
+      const x = (drag.left ? -1 : 1) * (event.clientX - drag.x) / drag.width;
+      const y = (event.clientY - drag.y) / drag.height;
+      const scale = 1 + (Math.abs(x) > Math.abs(y) ? x : y);
+      const atScale = (factor) => ({
+        width: pixels(drag.width * factor),
+        height: pixels(drag.height * factor)
+      });
+      const apply2 = (size) => {
+        const same = drag.sides.every((name) => size[name] == pixels(drag[name]));
+        preview(same ? null : size);
+      };
+      const wanted = atScale(scale);
+      apply2(wanted);
+      if (drag.size) {
+        const rendered = window.getComputedStyle(drag.img);
+        let fitted = scale;
+        for (const side of ["width", "height"]) {
+          const used = parseFloat(rendered[side]);
+          if (!(used > 0))
+            continue;
+          const difference = used - Number(wanted[side]);
+          if (scale >= 1 && difference < -0.5)
+            fitted = Math.min(fitted, used / drag[side]);
+          if (scale < 1 && difference > 0.5)
+            fitted = Math.max(fitted, used / drag[side]);
+        }
+        if (fitted != scale)
+          apply2(atScale(fitted));
+      }
+      place();
+    }
+    function onUp(event) {
+      if (event.pointerId != drag.id)
+        return;
+      onMove(event);
+      finish(true);
+    }
+    function onCancel(event) {
+      if (event.pointerId == drag.id)
+        finish(false);
+    }
+    function onKey(event) {
+      if (event.key != "Escape" && event.key != "Esc")
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(false);
+    }
+    const dragEvents = [
+      ["pointermove", onMove],
+      ["pointerup", onUp],
+      ["pointercancel", onCancel],
+      ["keydown", onKey]
+    ];
+    function finish(save) {
+      if (!drag)
+        return;
+      const done = drag;
+      const size = done.size;
+      preview(null);
+      drag = null;
+      dragEvents.forEach(([type, fn]) => document.removeEventListener(type, fn, true));
+      if (save && size && !view.isDestroyed && view.state.doc.nodeAt(done.pos) === done.node) {
+        const attrs = Object.assign({}, done.node.attrs);
+        done.sides.forEach((name) => attrs[name] = size[name]);
+        const tr = closeHistory(view.state.tr).setNodeMarkup(done.pos, null, attrs);
+        tr.setSelection(NodeSelection.create(tr.doc, done.pos));
+        view.dispatch(tr);
+        view.focus();
+      }
+      schedule();
+    }
+    handle.addEventListener("pointerdown", (event) => {
+      if (drag || event.button != 0 || event.isPrimary === false)
+        return;
+      const found2 = target();
+      if (!found2)
+        return;
+      event.preventDefault();
+      const style = window.getComputedStyle(found2.img);
+      const width = parseFloat(style.width);
+      const height = parseFloat(style.height);
+      if (!(width > 0 && height > 0))
+        return;
+      drag = Object.assign(found2, {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        width,
+        height,
+        left: corner(found2.img).left,
+        before: found2.sides.map((name) => [name, found2.img.getAttribute(name)]),
+        size: null
+      });
+      if (handle.setPointerCapture)
+        handle.setPointerCapture(event.pointerId);
+      dragEvents.forEach(([type, fn]) => document.addEventListener(type, fn, true));
+    });
+    host.addEventListener("scroll", schedule, true);
+    host.addEventListener("load", schedule, true);
+    window.addEventListener("resize", schedule);
+    if (observer) {
+      observer.observe(host);
+      observer.observe(view.dom);
+    }
+    schedule();
+    return {
+      update() {
+        const { selection } = view.state;
+        if (drag && (selection.from != drag.pos || selection.node !== drag.node))
+          finish(false);
+        schedule();
+      },
+      destroy() {
+        finish(false);
+        destroyed = true;
+        host.removeEventListener("scroll", schedule, true);
+        host.removeEventListener("load", schedule, true);
+        window.removeEventListener("resize", schedule);
+        if (observer)
+          observer.disconnect();
+        handle.remove();
+      }
+    };
+  }
+  function imageResize() {
+    return new Plugin({ view: resizeHandle });
   }
 
   // src/index.js
@@ -18889,6 +19274,11 @@ var DWEditor = (() => {
     imageTitle: "Add image",
     imageUrl: "Image URL",
     imageAlt: "Alt text",
+    imageEditTitle: "Edit image",
+    imageWidth: "Width (pixels)",
+    imageHeight: "Height (pixels)",
+    imageSizeHint: "Optional. Leave one or both blank to size them automatically.",
+    imageSizeInvalid: "Enter a whole number of pixels, or leave it blank.",
     userTitle: "Link a user or community",
     userName: "Username",
     userSite: "Site",
@@ -18964,7 +19354,8 @@ var DWEditor = (() => {
         tableEditing(),
         activeHtmlBlock(),
         cutJoins(schema),
-        cutChips(strings)
+        cutChips(strings),
+        imageResize()
       ]
     });
     let syncTimer = null;
@@ -19008,6 +19399,12 @@ var DWEditor = (() => {
           if (opts.onInput)
             opts.onInput();
         }
+      },
+      handleDoubleClickOn(view, pos, node, nodePos, event, direct) {
+        if (!direct || node.type != schema.nodes.image)
+          return false;
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
+        return toolbar.commands.editImage(view.state, view.dispatch, view);
       },
       handleDOMEvents: {
         focus: () => {
@@ -19082,10 +19479,7 @@ var DWEditor = (() => {
     const instance = instances[id];
     if (!instance || !values || !values.src)
       return false;
-    insertInline(
-      instance.view,
-      schema.nodes.image.create({ src: values.src, alt: values.alt || "" })
-    );
+    insertInline(instance.view, newImage(schema, values));
     return true;
   }
   function insertHTMLBlock(id, html) {
