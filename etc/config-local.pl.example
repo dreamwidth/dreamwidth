@@ -140,10 +140,9 @@
     # The importers send requests for that domain or any subdomain of it (XML-RPC, comment
     # export, profile, friend and icon list pages, icon images) through the proxy, fetching
     # http URLs as https, so it only has to allow CONNECT to port 443. Other hosts are
-    # contacted directly. A user:password in the proxy URL is sent to the proxy as basic auth;
-    # percent-encode any of @ : / ? # % in either one.
+    # contacted directly.
     # %IMPORTER_PROXY = (
-    #    'livejournal.com' => 'http://user:password@proxy.example.com:3128',
+    #    'livejournal.com' => 'http://lj-proxy.dreamwidth.internal:3128',
     #);
 
     # privileges for various email aliases in /admin/sendmail

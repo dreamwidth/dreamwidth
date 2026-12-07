@@ -151,12 +151,13 @@ sub _call_helper {
     return $res->result;
 }
 
-# the status line and exception are logged whole, including any of the reply they quote
+# the status line, LWP's X-Died (why reading the reply failed) and the exception are logged
+# whole, including any of the reply they quote
 sub _log_failed_attempt {
     my ( $self, $xmlrpc, $method, $attempt, $error ) = @_;
     return unless $self->{logger};
 
-    my ( $problem, $status ) = ( 'no response', 'none' );
+    my ( $problem, $status, $died ) = ( 'no response', 'none' );
     if ( my $response = $xmlrpc->transport->http_response ) {
         $problem =
             ( $response->header('Client-Warning') // '' ) eq 'Internal response'
@@ -166,11 +167,13 @@ sub _log_failed_attempt {
             : $error                      ? 'unreadable reply'
             :                               'empty reply';
         $status = $response->status_line;
+        $died   = $response->header('X-Died');
     }
 
-    chomp $error;
+    my @errors = grep { $_ } $died, $error;
+    chomp @errors;
     $self->{logger}->log( 'XML-RPC %s attempt %d: %s (HTTP status %s)%s',
-        $method, $attempt, $problem, $status, $error ? ": $error" : '' );
+        $method, $attempt, $problem, $status, join( '', map { ": $_" } @errors ) );
 }
 
 # does the challenge response stuff so we never send the user's password or md5 digest

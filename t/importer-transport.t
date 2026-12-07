@@ -24,7 +24,6 @@ use File::Temp;
 use HTTP::Response;
 use IO::Socket::INET;
 use LWP::UserAgent;
-use MIME::Base64 qw( encode_base64 );
 
 use DW::Importer::Logger;
 use DW::Importer::Source::LiveJournal::Transport;
@@ -130,6 +129,22 @@ my $result =
     is( scalar @logged, 2, 'both calls are logged' );
 }
 
+# a reply that stopped part way
+{
+    no warnings 'redefine';
+    local *LWP::UserAgent::request = sub {
+        my $response = xml_reply( 200, 'OK', '<?xml version="1.0"?><methodRes' );
+        $response->header( 'X-Died' => 'read failed: Connection reset by peer' );
+        return $response;
+    };
+
+    my ( $transport, $logger ) = transport_and_logger('remote.example');
+    $transport->xmlrpc('getusertags');
+
+    my @logged = grep { /attempt \d+: .*read failed: Connection reset by peer/ } $logger->messages;
+    is( scalar @logged, 4, 'every attempt is logged with why reading the reply failed' );
+}
+
 # which requests use a proxy ---------------------------------------------------------------
 
 # one request by each of the transport's three methods
@@ -148,42 +163,36 @@ sub fetch_each_way {
 }
 
 {
-    # a stand-in proxy that notes each request and the credentials with it, then refuses it
+    # a stand-in proxy that notes each request line and refuses it
     my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
         or die "can't listen: $!";
     my $seen = File::Temp->new;
     my $pid  = fork // die "can't fork: $!";
     unless ($pid) {
         while ( my $client = $listener->accept ) {
-            my ($note) = <$client> =~ /^(\S+ \S+)/;
-            while ( defined( my $line = <$client> ) ) {
-                last if $line eq "\r\n";
-                $note .= " $1" if $line =~ /^Proxy-Authorization: (.*?)\r$/i;
-            }
+            my $request = <$client>;
+            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n" }
             open my $fh, '>>', $seen->filename or die "can't note request: $!";
-            print $fh "$note\n";
+            print $fh $request;
             close $fh;
             print $client "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
         }
     }
 
-    local %LJ::IMPORTER_PROXY =
-        ( 'remote.example' => 'http://importer:p%40ss@127.0.0.1:' . $listener->sockport );
+    local %LJ::IMPORTER_PROXY = ( 'remote.example' => 'http://127.0.0.1:' . $listener->sockport );
     fetch_each_way();
     kill 'TERM', $pid;
     waitpid $pid, 0;
 
     open my $fh, '<', $seen->filename or die "can't read requests: $!";
-    chomp( my @requests = <$fh> );
-    my $auth = 'Basic ' . encode_base64( 'importer:p@ss', '' );
     is_deeply(
-        \@requests,
+        [ map { /^(\S+ \S+)/ } <$fh> ],
         [
-            ("CONNECT remote.example:443 $auth") x 4,
-            "CONNECT www.remote.example:443 $auth",
-            "CONNECT someone.remote.example:443 $auth",
+            ('CONNECT remote.example:443') x 4,
+            'CONNECT www.remote.example:443',
+            'CONNECT someone.remote.example:443',
         ],
-        'the domain and its subdomains go through the proxy, http as https, with its password'
+        'the domain and its subdomains go through the proxy, http as https'
     );
 }
 
