@@ -20,49 +20,77 @@ use strict;
 use v5.10;
 
 use DW::External::Site;
-use DW::External::User;
 use LJ::CleanHTML;
 use LJ::JSON;
 use LJ::Lang;
 
+# A local badge for each external site that has one: [ image, width, height ],
+# keyed by DW::External::Site's name for it. This is a table rather than
+# $site->badge_image, which for the LiveJournal-based sites looks up the account
+# it's given (queuing a remote check) and for many others points at the site's
+# own favicon.
+my %site_badges = (
+    (
+        map { $_->[0] => [ "profile_icons/$_->[1]", 16, 16 ] } (
+            [ ArchiveofOurOwn => 'ao3.png' ],
+            [ Bluesky         => 'bsky.png' ],
+            [ BlueskySocial   => 'bsky.png' ],
+            [ DeviantArt      => 'deviantart.png' ],
+            [ Etsy            => 'etsy.png' ],
+            [ GitHub          => 'github.png' ],
+            [ Instagram       => 'instagram.png' ],
+            [ Medium          => 'medium.png' ],
+            [ Patreon         => 'patreon.png' ],
+            [ Pillowfort      => 'pillowfort.png' ],
+            [ Pinboard        => 'pinboard.png' ],
+            [ Pinterest       => 'pinterest.png' ],
+            [ Plurk           => 'plurk.png' ],
+            [ Ravelry         => 'ravelry.png' ],
+            [ Reddit          => 'reddit.png' ],
+            [ Squidgeworld    => 'squidgeworld.png' ],
+            [ Tumblr          => 'tumblr.png' ],
+            [ Wattpad         => 'wattpad.png' ],
+            [ X               => 'twitter_bird.png' ],
+        )
+    ),
+    (
+        map { $_ => [ 'silk/identity/user_other.png', 16, 16 ] }
+            qw( Delicious Diigo Imzy Inksome JournalFen )
+    ),
+    DeadJournal   => [ 'external/dj-userinfo.gif',  17, 25 ],
+    Dreamwidth    => [ 'silk/identity/user.png',    16, 16 ],
+    FanFiction    => [ 'userheads/ff-icon-192.png', 16, 16 ],
+    InsaneJournal => [ 'external/ij-userinfo.gif',  21, 20 ],
+    LastFM        => [ 'profile_icons/lastfm.gif',  18, 16 ],
+    LJRossia      => [ 'external/ljr-userinfo.gif', 17, 17 ],
+    LiveJournal   => [ 'external/lj-userinfo.gif',  17, 17 ],
+);
+
 # Head icons for the editor's user chips: the local person / community / feed /
-# openid identity icons for on-site links, plus each external site's badge image
-# keyed by domain. badge_image is pure (no network), so this is cheap to build
-# once per process.
+# openid identity icons for on-site links, plus each external site's badge
+# keyed by domain. Every image is one of ours, so drawing a chip (even for a
+# logged-out commenter) fetches nothing from another site.
 sub user_icons {
     state $icons = do {
-        my %local = map {
-            $_->[0] => {
-                url    => "$LJ::IMGPREFIX/silk/identity/$_->[1]",
-                width  => 16,
-                height => 16,
-            }
-        } (
-            [ P => "user.png" ],
-            [ C => "community.png" ],
-            [ Y => "feed.png" ],
-            [ I => "openid.png" ]
+        my $icon = sub {
+            my ( $file, $width, $height ) = @_;
+            return { url => "$LJ::IMGPREFIX/$file", width => $width, height => $height };
+        };
+        my %local = (
+            P => $icon->( 'silk/identity/user.png',      16, 16 ),
+            C => $icon->( 'silk/identity/community.png', 16, 16 ),
+            Y => $icon->( 'silk/identity/feed.png',      16, 16 ),
+            I => $icon->( 'silk/identity/openid.png',    16, 16 ),
         );
 
         # Key by every recognized domain *and* alias (twitter, x, fb, ...) so the
         # editor's @user.site autocomplete accepts exactly what markdown does, and
-        # each alias shows its canonical site's head icon. Probing the badge needs
-        # a user object, which atproto sites refuse for a dummy handle; fall back
-        # to the generic icon there so the domain is still offered for
-        # autocomplete.
+        # each alias shows its canonical site's head icon.
         my %site_icons;
         foreach my $domain ( DW::External::Site->get_domains ) {
-            my $icon;
-            if ( my $eu = DW::External::User->new( user => "example", site => $domain ) ) {
-                if ( my $badge = eval { $eu->site->badge_image($eu) } ) {
-                    $icon = {
-                        url    => LJ::CleanHTML::https_url( $badge->{url} ),
-                        width  => $badge->{width},
-                        height => $badge->{height},
-                    };
-                }
-            }
-            $site_icons{ lc $domain } = $icon || $local{I};
+            my $site  = DW::External::Site->get_site( site => $domain );
+            my $badge = $site && $site_badges{ $site->{sitename} };
+            $site_icons{ lc $domain } = $badge ? $icon->(@$badge) : $local{I};
         }
 
         { local => \%local, sites => \%site_icons, fallback => $local{I} };
