@@ -43,7 +43,6 @@
 import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
 import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
 import { textStyleFromCSS } from "./style.js";
-import { replaceTags } from "./tags.js";
 
 // Block-level markup we preserve as literal HTML rather than parse lossily.
 // Dreamwidth's own block tags are here too: polls and embeds round-trip as
@@ -136,6 +135,26 @@ const INLINE_PARENTS = new Set([
 ]);
 
 const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
+
+// For rewriting tags in source before a browser parses it. Comments and
+// raw-text elements are matched only to be passed over whole, so what looks
+// like a tag inside one, or inside an attribute's value, isn't taken for one.
+// A quote opens a value only after "=", and one never closed runs to the end.
+const IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
+const SOURCE_TOKEN = new RegExp(
+    [
+        /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
+        /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
+        "(</?[a-z]" + IN_TAG + ">)", // a tag
+        "</?[a-z]" + IN_TAG + "=\\s*[\"'][\\s\\S]*", // one with a value never closed
+    ].join("|"),
+    "gi"
+);
+
+// Replace each real start and end tag in html with what fn returns for it.
+export function replaceTags(html, fn) {
+    return html.replace(SOURCE_TOKEN, (m, raw, tag) => (tag ? fn(tag) : m));
+}
 
 // Rewrite DW user tags into balanced placeholder elements the browser can
 // parse without swallowing trailing content. Handles <user name= >,
@@ -436,18 +455,11 @@ function liftCut(cut) {
 // captured as a raw chunk, so a <user> tag, poll placeholder or embed inside a
 // preserved table comes back out exactly as written.
 export function restoreUserTags(html) {
-    let open = 0; // user placeholders whose end tag is still to come
-    const users = replaceTags(html, (tag) => {
-        const m = /^<dw-user data-dw-tag="(user|lj)"([\s\S]*)>$/.exec(tag);
-        if (m) {
-            open++;
-            return "<" + m[1] + m[2] + ">";
-        }
-        if (tag != "</dw-user>" || !open) return tag;
-        open--;
-        return "";
-    });
-    return users
+    return html
+        .replace(
+            /<dw-user data-dw-tag="(user|lj)"([^>]*)><\/dw-user>/g,
+            (m, tag, attrs) => "<" + tag + attrs + ">"
+        )
         .replace(
             /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
             (m, tag) => "<" + tag + ">"

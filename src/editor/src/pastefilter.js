@@ -24,8 +24,13 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import { importHTML, balanceUserTags, restoreUserTags, isBlockish } from "./serialize.js";
-import { replaceTags } from "./tags.js";
+import {
+    importHTML,
+    balanceUserTags,
+    restoreUserTags,
+    replaceTags,
+    isBlockish,
+} from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
