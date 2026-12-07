@@ -113,30 +113,6 @@ sub run {
     croak "$class must implement run";
 }
 
-=head2 C<< $class->exit_after_job >>
-
-True if the worker process should exit once the job is done, to give back memory the
-job is known to leak. The shared worker scripts honour it through C<exit_requested>;
-C<work> itself never exits.
-
-=cut
-
-sub exit_after_job { 0 }
-
-=head2 C<< DW::Importer::Job->exit_requested >>
-
-True if a job that has run in this process asked for the process to exit.
-
-=head2 C<< DW::Importer::Job->reset_exit_request >>
-
-Clears that request.
-
-=cut
-
-my $EXIT_REQUESTED = 0;
-sub exit_requested     { $EXIT_REQUESTED }
-sub reset_exit_request { $EXIT_REQUESTED = 0 }
-
 =head2 C<< $class->logger_for( %args ) >>
 
 Makes the logger for a job (C<job>, C<userid>, C<import_data_id>, C<item>). Override it
@@ -176,7 +152,8 @@ sub on_exception { }
 
 =head2 C<< $class->work( $job ) >>
 
-The entry point TheSchwartz calls.
+The entry point TheSchwartz calls. It never exits the process; the importer worker
+scripts do that after every job.
 
 =cut
 
@@ -233,7 +210,6 @@ sub work {
     $class->_record( $ctx, $outcome );
 
     $ctx->logger->close if $ctx->logger;
-    $EXIT_REQUESTED = 1 if $class->exit_after_job;
 
     return;
 }
@@ -299,7 +275,7 @@ Runs one item of an import in this process, writing nothing. Everything a job wo
 write is recorded in a L<DW::Importer::Report> instead (see L<DW::Importer::Sink::DryRun>),
 and the runner leaves out everything that isn't the job's own work: the item's status
 and what it unblocks, notifications to the user, stats, TheSchwartz job state, per-import
-log files, the process title, memcache writes, and asking the process to exit.
+log files, the process title and memcache writes.
 
 Options: C<report> (a report to add to), C<world> (state shared with other dry runs of the
 same import, see C<dry_run_chain>), C<transport> (the network, if not the real one) and
