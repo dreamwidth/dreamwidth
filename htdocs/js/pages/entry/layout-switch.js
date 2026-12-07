@@ -20,7 +20,7 @@
             return !!(window.DWEditor && DWEditor.isDirty("entry-body"));
         };
 
-        // Remember the chosen layout for links from the retired pages. A beacon
+        // Remember the chosen layout for future links to the entry form. A beacon
         // is still delivered after the page has navigated away; if the browser
         // won't queue one, save first and then follow the link.
         var saveLayout = function (e, link) {
