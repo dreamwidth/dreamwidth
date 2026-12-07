@@ -322,6 +322,21 @@ sub comment_export {
         return undef;
     }
 
+    # LWP returns what it got of a reply that stopped part way. It sets X-Died if reading
+    # failed, but not if the connection just closed short of Content-Length. Neither may be
+    # cached: every retry of this import would reuse it.
+    my $cut_off = $response->header('X-Died');
+    my ( $got, $length ) = ( length $response->content, $response->content_length );
+    $cut_off ||= "connection closed after $got of $length bytes"
+        if defined $length && $got < $length;
+    if ($cut_off) {
+        $log->(
+            'comment fetch (%s, startid=%d) from %s cut off: HTTP %s, %s',
+            $mode, $startid, $data->{hostname}, $response->code, $cut_off
+        );
+        return undef;
+    }
+
     # now get the content, ensure it's actually XML
     my $xml = $response->content;
     if ( $xml && $xml =~ m!^<\?xml ! ) {

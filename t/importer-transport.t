@@ -216,4 +216,64 @@ sub fetch_each_way {
     );
 }
 
+# a comment export that stops part way -----------------------------------------------------
+{
+    my $start   = '<?xml version="1.0"?><livejournal><maxid>1';
+    my @replies = (
+
+        # closes short of the length it gave, which LWP does not report
+        "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n$start",
+
+        # closes between chunks, which LWP reports in X-Died
+        sprintf(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n",
+            length $start, $start
+        ),
+    );
+
+    my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
+        or die "can't listen: $!";
+    my $pid = fork // die "can't fork: $!";
+    unless ($pid) {
+        while ( my $client = $listener->accept ) {
+            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n" }
+            print $client shift @replies;
+            close $client;
+        }
+    }
+
+    # the export is only asked for over https: speak plain HTTP for it, to the stub
+    my $https = LWP::Protocol::implementor('https');
+    LWP::Protocol::implementor( https => 'LWP::Protocol::http' );
+    my $new_socket = \&LWP::Protocol::http::_new_socket;
+    no warnings 'redefine';
+    local *LWP::Protocol::http::_new_socket = sub {
+        my ( $protocol, undef, undef, $timeout ) = @_;
+        return $new_socket->( $protocol, '127.0.0.1', $listener->sockport, $timeout );
+    };
+
+    my @stored;
+    local *DW::BlobStore::retrieve = sub { return undef };
+    local *DW::BlobStore::store    = sub { push @stored, $_[2]; return 1 };
+    local *DW::Importer::Source::LiveJournal::Transport::session = sub { 'a-session' };
+
+    my ($transport) = transport_and_logger('remote.example');
+    my @logged;
+    my $log = sub { my $format = shift; push @logged, sprintf( $format, @_ ) };
+
+    is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
+        undef, 'a reply short of its length is a failed fetch' );
+    like( $logged[-1], qr/cut off: HTTP 200, .*\b42 of 1000 bytes/, 'logged with how short' );
+
+    is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
+        undef, 'as is one whose reading failed' );
+    like( $logged[-1], qr/cut off: HTTP 200, EOF when chunk header expected/, 'logged with why' );
+
+    is( scalar @stored, 0, 'neither is cached for a retry to find' );
+
+    kill 'TERM', $pid;
+    waitpid $pid, 0;
+    LWP::Protocol::implementor( https => $https );
+}
+
 done_testing();
