@@ -155,4 +155,5 @@ td.highlight { background-color: #eeeeee; }
 #archive-month .datetime {font-style: italic;}
 #archive-month .tag li {display: inline; list-style:none;}
 
-
+/* inbox */
+#inbox ul.pagination li { display: inline; }
