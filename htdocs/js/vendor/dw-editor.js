@@ -18251,6 +18251,21 @@ var DWEditor = (() => {
       to += parent.child(i).nodeSize;
     return { href: mark.attrs.href, spans: [{ from: from2, to, mark }] };
   }
+  function collectLinkSpans(doc3, type, start, end, spans) {
+    doc3.nodesBetween(start, end, (node, pos, parent) => {
+      if (!node.isInline || !parent.type.allowsMarkType(type))
+        return;
+      const from2 = Math.max(pos, start);
+      const to = Math.min(pos + node.nodeSize, end);
+      const mark = type.isInSet(node.marks) || null;
+      const last = spans[spans.length - 1];
+      if (last && last.to === from2 && (last.mark === mark || mark && last.mark && mark.eq(last.mark))) {
+        last.to = to;
+      } else {
+        spans.push({ from: from2, to, mark });
+      }
+    });
+  }
   function selectedLinks(state) {
     const type = state.schema.marks.link;
     const { doc: doc3, selection } = state;
@@ -18259,17 +18274,9 @@ var DWEditor = (() => {
       return mark2 ? wholeLink(doc3, selection.from, mark2) : null;
     }
     const spans = [];
-    selection.ranges.forEach(({ $from, $to }) => {
-      doc3.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
-        if (!node.isInline || !parent.type.allowsMarkType(type))
-          return;
-        spans.push({
-          from: Math.max(pos, $from.pos),
-          to: Math.min(pos + node.nodeSize, $to.pos),
-          mark: type.isInSet(node.marks) || null
-        });
-      });
-    });
+    selection.ranges.forEach(
+      ({ $from, $to }) => collectLinkSpans(doc3, type, $from.pos, $to.pos, spans)
+    );
     if (!spans.some((span) => span.mark))
       return null;
     const { from: from2, mark } = spans[0];
@@ -18281,6 +18288,44 @@ var DWEditor = (() => {
     }
     return { href: "", spans };
   }
+  function hasAnchor(node) {
+    const wrapped = node.marks.some(
+      (mark) => (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a"
+    );
+    if (wrapped)
+      return true;
+    if (node.type.name != "html_inline")
+      return false;
+    const template = document.createElement("template");
+    template.innerHTML = node.attrs.html;
+    return !!template.content.querySelector("a");
+  }
+  function addLink(tr, from2, to, mark) {
+    let start = from2;
+    tr.doc.nodesBetween(from2, to, (node, pos) => {
+      if (!node.isInline || !hasAnchor(node))
+        return;
+      if (start < pos)
+        tr.addMark(start, pos, mark);
+      start = Math.min(pos + node.nodeSize, to);
+    });
+    if (start < to)
+      tr.addMark(start, to, mark);
+  }
+  function keepIdentifiersAtStart(tr, { from: from2, to }) {
+    const type = tr.doc.type.schema.marks.link;
+    const fragments = [];
+    collectLinkSpans(tr.doc, type, from2, to, fragments);
+    fragments.slice(1).forEach(({ from: from3, to: to2, mark }) => {
+      const extra = Object.assign({}, mark.attrs.extra);
+      delete extra.id;
+      delete extra.name;
+      const attrs = Object.assign({}, mark.attrs, {
+        extra: Object.keys(extra).length ? extra : null
+      });
+      tr.addMark(from3, to2, type.create(attrs));
+    });
+  }
   function changeLinks(state, links, href) {
     const type = state.schema.marks.link;
     const tr = state.tr;
@@ -18288,8 +18333,21 @@ var DWEditor = (() => {
       if (href === false)
         tr.removeMark(from2, to, type);
       else
-        tr.addMark(from2, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
+        addLink(tr, from2, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
     });
+    if (href !== false) {
+      const processed = /* @__PURE__ */ new Set();
+      links.spans.forEach(({ from: from2, mark }) => {
+        const extra = mark && mark.attrs.extra;
+        if (!extra || href === mark.attrs.href || !("id" in extra || "name" in extra))
+          return;
+        const [original] = wholeLink(state.doc, from2, mark).spans;
+        if (processed.has(original.from))
+          return;
+        processed.add(original.from);
+        keepIdentifiersAtStart(tr, original);
+      });
+    }
     return tr;
   }
 
@@ -18339,7 +18397,16 @@ var DWEditor = (() => {
             const node = schema2.text(href, [type.create({ href })]);
             view.dispatch(current.tr.replaceSelectionWith(node, false));
           } else {
-            toggleMark(type, { href })(current, view.dispatch);
+            toggleMark(type, { href })(current, (picked) => {
+              const tr = current.tr;
+              picked.steps.forEach((step) => {
+                if (step instanceof AddMarkStep)
+                  addLink(tr, step.from, step.to, step.mark);
+                else
+                  tr.step(step);
+              });
+              view.dispatch(tr.scrollIntoView());
+            });
           }
         }
         view.focus();

@@ -29,6 +29,23 @@ function wholeLink(doc, pos, mark) {
     return { href: mark.attrs.href, spans: [{ from, to, mark }] };
 }
 
+// A change to one link can cover several nodes with different formatting.
+// Keep those nodes in one span so marking them takes a single range operation.
+function collectLinkSpans(doc, type, start, end, spans) {
+    doc.nodesBetween(start, end, (node, pos, parent) => {
+        if (!node.isInline || !parent.type.allowsMarkType(type)) return;
+        const from = Math.max(pos, start);
+        const to = Math.min(pos + node.nodeSize, end);
+        const mark = type.isInSet(node.marks) || null;
+        const last = spans[spans.length - 1];
+        if (last && last.to === from && (last.mark === mark || (mark && last.mark && mark.eq(last.mark)))) {
+            last.to = to;
+        } else {
+            spans.push({ from, to, mark });
+        }
+    });
+}
+
 // What the Link command would change, or null if there's no link at the cursor
 // or in the selection: spans of { from, to, mark } (mark is null where
 // unlinked), and the URL to show for them.
@@ -47,16 +64,9 @@ export function selectedLinks(state) {
     }
 
     const spans = [];
-    selection.ranges.forEach(({ $from, $to }) => {
-        doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
-            if (!node.isInline || !parent.type.allowsMarkType(type)) return;
-            spans.push({
-                from: Math.max(pos, $from.pos),
-                to: Math.min(pos + node.nodeSize, $to.pos),
-                mark: type.isInSet(node.marks) || null,
-            });
-        });
-    });
+    selection.ranges.forEach(({ $from, $to }) =>
+        collectLinkSpans(doc, type, $from.pos, $to.pos, spans)
+    );
     if (!spans.some((span) => span.mark)) return null;
 
     const { from, mark } = spans[0];
@@ -70,6 +80,53 @@ export function selectedLinks(state) {
     return { href: "", spans };
 }
 
+// Whether content is or holds an <a> of its own: one without an href, kept as a
+// generic mark, or one inside HTML kept verbatim.
+function hasAnchor(node) {
+    const wrapped = node.marks.some(
+        (mark) =>
+            (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
+            mark.attrs.tag == "a"
+    );
+    if (wrapped) return true;
+    if (node.type.name != "html_inline") return false;
+
+    // A template's content is inert: nothing in it loads or runs.
+    const template = document.createElement("template");
+    template.innerHTML = node.attrs.html;
+    return !!template.content.querySelector("a");
+}
+
+// Link the content between from and to, going round anchors: an <a> inside
+// another is pulled apart when the entry is next read.
+export function addLink(tr, from, to, mark) {
+    let start = from;
+    tr.doc.nodesBetween(from, to, (node, pos) => {
+        if (!node.isInline || !hasAnchor(node)) return;
+        if (start < pos) tr.addMark(start, pos, mark);
+        start = Math.min(pos + node.nodeSize, to);
+    });
+    if (start < to) tr.addMark(start, to, mark);
+}
+
+// Changing part of a link splits it in two. An id or name must stay unique, so
+// only the piece at the link's start keeps it. from and to bound the link as it
+// was before the change.
+function keepIdentifiersAtStart(tr, { from, to }) {
+    const type = tr.doc.type.schema.marks.link;
+    const fragments = [];
+    collectLinkSpans(tr.doc, type, from, to, fragments);
+    fragments.slice(1).forEach(({ from, to, mark }) => {
+        const extra = Object.assign({}, mark.attrs.extra);
+        delete extra.id;
+        delete extra.name;
+        const attrs = Object.assign({}, mark.attrs, {
+            extra: Object.keys(extra).length ? extra : null,
+        });
+        tr.addMark(from, to, type.create(attrs));
+    });
+}
+
 // A transaction pointing what selectedLinks() found at href, or unlinking it if
 // href is false. Content already linked keeps its link's other attributes.
 export function changeLinks(state, links, href) {
@@ -77,7 +134,18 @@ export function changeLinks(state, links, href) {
     const tr = state.tr;
     links.spans.forEach(({ from, to, mark }) => {
         if (href === false) tr.removeMark(from, to, type);
-        else tr.addMark(from, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
+        else addLink(tr, from, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
     });
+    if (href !== false) {
+        const processed = new Set();
+        links.spans.forEach(({ from, mark }) => {
+            const extra = mark && mark.attrs.extra;
+            if (!extra || href === mark.attrs.href || !("id" in extra || "name" in extra)) return;
+            const [original] = wholeLink(state.doc, from, mark).spans;
+            if (processed.has(original.from)) return;
+            processed.add(original.from);
+            keepIdentifiersAtStart(tr, original);
+        });
+    }
     return tr;
 }

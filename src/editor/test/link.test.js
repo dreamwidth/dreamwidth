@@ -18,9 +18,13 @@ import { NodeSelection, TextSelection } from "prosemirror-state";
 import { undo, undoDepth } from "prosemirror-history";
 import { CellSelection } from "prosemirror-tables";
 import { schema, exportHTML, normalized, roundTrip } from "./helpers.js";
+import { addLink, changeLinks, selectedLinks } from "../src/link.js";
 
 const { mount, unmount, getHTML, isDirty, flush } = await import("../src/index.js");
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+// A new link scrolls to the selection, and jsdom has no layout to measure.
+window.Range.prototype.getClientRects = () => [];
+window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0 });
 
 // Runs body with an editor on the given HTML, then takes it down.
 async function withEditor(html, body) {
@@ -272,7 +276,8 @@ test("a selection crossing a paragraph boundary leaves the unselected part of a 
 });
 
 test("a table column selection leaves the cells between its rows alone", async () => {
-    const link = (href, text) => '<a href="' + href + '">' + text + "</a>";
+    // Each linked cell's link has an id, which a change to the whole of it keeps.
+    const link = (href, text) => '<a href="' + href + '" id="' + text + '">' + text + "</a>";
     const table = (a, b, c, d) =>
         "<table><tbody><tr><td>" + a + "</td><td>" + b + "</td></tr><tr><td>" + c +
         "</td><td>" + d + "</td></tr></tbody></table>";
@@ -295,7 +300,7 @@ test("a table column selection leaves the cells between its rows alone", async (
         await save(NEW);
         assert.equal(
             current(),
-            stored(table(link(NEW, "a"), link(OLD, "b"), link(NEW, "c"), link(OLD, "d")))
+            stored(table(link(NEW, "a"), link(OLD, "b"), to(NEW, "c"), link(OLD, "d")))
         );
     });
     await withEditor(original, async (view) => {
@@ -323,5 +328,147 @@ test("Ctrl-K edits the link too, and the button says what it will do", async () 
         assert.equal(input().value, OLD);
         await escape();
         assert.equal(current(), stored(mixedContent(OLD)));
+    });
+});
+
+// The tests below compare what is stored character for character: parsing it
+// first would pull nested anchors apart and hide them.
+function assertStored(expected, message) {
+    const html = getHTML("link-test");
+    assert.equal(html, expected, message);
+    assert.equal(roundTrip(html), expected, "reloads unchanged");
+}
+
+function undoneStored(view) {
+    let html = null;
+    undo(view.state, (tr) => (html = exportHTML(schema, view.state.apply(tr).doc)));
+    return html;
+}
+
+const to = (href, text) => '<a href="' + href + '">' + text + "</a>";
+
+// Named text, an empty anchor, one inside formatting, and one kept verbatim
+// inside other markup.
+const NAMED = '<a name="here">named</a>';
+const EMPTY = '<a name="empty"></a>';
+const INNER = '<em><a name="inner">deep</a></em>';
+const WRAPPED = '<em><span class="w"><a name="wrapped"><strong>in</strong></a></span></em>';
+const AROUND_RAW = '<a name="around-raw">text<wbr>more text</a>';
+
+test("a URL change across anchors goes round them", async () => {
+    const html =
+        "<p>" + to(OLD, "link") + " a " + NAMED + " b " + EMPTY + " c " + INNER + " d " +
+        WRAPPED + " e " + AROUND_RAW + " f</p>";
+    await withEditor(html, async (view) => {
+        assert.equal(getHTML("link-test"), html);
+        select(view, after(view, "li"), after(view, " f"));
+        button().click();
+        await save(NEW);
+        assertStored(
+            "<p>" + to(OLD, "li") + to(NEW, "nk a ") + NAMED + to(NEW, " b ") + EMPTY +
+                to(NEW, " c ") + INNER + to(NEW, " d ") + WRAPPED + to(NEW, " e ") +
+                AROUND_RAW + to(NEW, " f") + "</p>"
+        );
+        assert.equal(undoneStored(view), html);
+    });
+});
+
+test("a new link across anchors goes round them, still leaving out space at the ends", async () => {
+    const html = "<p>x one " + NAMED + " two " + EMPTY + " three y</p>";
+    await withEditor(html, async (view) => {
+        select(view, after(view, "x"), before(view, "y"));
+        button().click();
+        await save(NEW);
+        assertStored(
+            "<p>x " + to(NEW, "one ") + NAMED + to(NEW, " two ") + EMPTY + to(NEW, " three") +
+                " y</p>"
+        );
+        assert.equal(undoneStored(view), html);
+    });
+
+    // Nothing but an anchor: there is nothing to link.
+    await withEditor(html, async (view) => {
+        select(view, before(view, "named"), after(view, "named"));
+        button().click();
+        await save(NEW);
+        assert.equal(getHTML("link-test"), html);
+        assert.equal(undoDepth(view.state), 0);
+        assert.equal(isDirty("link-test"), false);
+    });
+});
+
+const identified = (href, ids, text) =>
+    '<a href="' + href + '" title="T"' + ids + ' class="c">' + text + "</a>";
+const IDS = ' id="i" name="n"';
+const ORIGINAL =
+    "<p>head " + identified(OLD, IDS, "one <strong>two</strong> three") + " tail</p>";
+
+test("splitting a link leaves its id and name on the piece where it started", async () => {
+    const cases = [
+        {
+            name: "changing the start",
+            select: (view) => select(view, before(view, "ad "), after(view, "tw")),
+            href: NEW,
+            expected:
+                "<p>he" + to(NEW, "ad ") + identified(NEW, IDS, "one <strong>tw</strong>") +
+                identified(OLD, "", "<strong>o</strong> three") + " tail</p>",
+        },
+        {
+            name: "changing the end",
+            select: (view) => select(view, after(view, "tw"), after(view, " ta")),
+            href: NEW,
+            expected:
+                "<p>head " + identified(OLD, IDS, "one <strong>tw</strong>") +
+                identified(NEW, "", "<strong>o</strong> three") + to(NEW, " ta") + "il</p>",
+        },
+        {
+            name: "a selection reaching out of the link, given the URL it has",
+            select: (view) => select(view, after(view, "tw"), after(view, " ta")),
+            href: OLD,
+            expected:
+                "<p>head " + identified(OLD, IDS, "one <strong>two</strong> three") +
+                to(OLD, " ta") + "il</p>",
+        },
+    ];
+    for (const c of cases) {
+        await withEditor(ORIGINAL, async (view) => {
+            c.select(view);
+            const doc = view.state.doc;
+            button().click();
+            await save(c.href);
+            assertStored(c.expected, c.name);
+            assert.equal(exportHTML(schema, doc), ORIGINAL, c.name + ": old document intact");
+            assert.equal(undoneStored(view), ORIGINAL, c.name + ": one undo");
+        });
+    }
+});
+
+
+test("formatting boundaries do not multiply the steps for adding or changing links", async () => {
+    const counts = [];
+    for (const body of ["ab".repeat(32), "a<strong>b</strong>".repeat(32)]) {
+        await withEditor("<p>" + body + " tail</p>", async (view) => {
+            const { state } = view;
+            const tr = state.tr;
+            addLink(tr, 1, before(view, " tail"), schema.marks.link.create({ href: NEW }));
+            counts.push(tr.steps.length);
+        });
+        await withEditor("<p>" + identified(OLD, IDS, "start " + body) + " tail</p>", async (view) => {
+            select(view, after(view, "start "), after(view, " tail"));
+            const { state } = view;
+            counts.push(changeLinks(state, selectedLinks(state), NEW).steps.length);
+        });
+    }
+    assert.deepEqual(counts.slice(2), counts.slice(0, 2));
+});
+
+test("the add-link dialog preserves the existing selection-change behavior", async () => {
+    const html = "<p>plain " + to(OLD, "linked") + "</p>";
+    await withEditor(html, async (view) => {
+        select(view, before(view, "plain"), after(view, "plain"));
+        button().click();
+        select(view, before(view, "linked"), after(view, "linked"));
+        await save(NEW);
+        assertStored("<p>plain linked</p>");
     });
 });

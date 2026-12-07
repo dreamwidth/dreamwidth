@@ -14,6 +14,7 @@
 
 import { toggleMark, setBlockType, wrapIn } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
+import { AddMarkStep } from "prosemirror-transform";
 import { undo, redo } from "prosemirror-history";
 import {
     addRowBefore,
@@ -37,7 +38,7 @@ import {
 } from "./dialogs.js";
 import { insertRawBlock } from "./paste.js";
 import { newImage, imageSelected, imageEdit } from "./image.js";
-import { selectedLinks, changeLinks } from "./link.js";
+import { selectedLinks, changeLinks, addLink } from "./link.js";
 import {
     blockAlignment,
     setAlignment,
@@ -108,7 +109,16 @@ function makeEditLink(schema, strings) {
                     const node = schema.text(href, [type.create({ href: href })]);
                     view.dispatch(current.tr.replaceSelectionWith(node, false));
                 } else {
-                    toggleMark(type, { href: href })(current, view.dispatch);
+                    // toggleMark picks what to link, leaving out space at the
+                    // ends; addLink then leaves anchors out of that.
+                    toggleMark(type, { href: href })(current, (picked) => {
+                        const tr = current.tr;
+                        picked.steps.forEach((step) => {
+                            if (step instanceof AddMarkStep) addLink(tr, step.from, step.to, step.mark);
+                            else tr.step(step);
+                        });
+                        view.dispatch(tr.scrollIntoView());
+                    });
                 }
             }
             view.focus();
