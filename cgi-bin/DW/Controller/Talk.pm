@@ -202,6 +202,10 @@ sub talkpost_do_handler {
     # Track form_auth specially, since we want to bail on some things if it fails.
     my $form_auth_ok = 0;
 
+    # Whether this browser wrote what's in $POST. If it may not have (anything
+    # can be sent here from another site), the redisplayed form mustn't render it.
+    my $own_draft = 0;
+
     # First, make sure we've got POST data and confirm that it's from a legit
     # local form (and not some CSRF shenanigans). Usually that's a real POST,
     # but sometimes it's a saved POST that we set aside while an OpenID
@@ -209,6 +213,7 @@ sub talkpost_do_handler {
     if ( $r->did_post ) {
         $form_auth_ok = LJ::check_form_auth( $POST->{lj_form_auth} );
         push @errors, LJ::Lang::ml('/talkpost_do.tt.error.invalidform') unless $form_auth_ok;
+        $own_draft = $form_auth_ok;
     }
     elsif ( my $mode = $GET->{'openid.mode'} ) {
 
@@ -260,6 +265,10 @@ sub talkpost_do_handler {
         my $penddata = eval { Storable::thaw($pending) };
 
         $POST = $penddata;
+
+        # Any browser can be sent to this URL, so a saved draft is only its own
+        # if the form auth saved with it is.
+        $own_draft = LJ::check_form_auth( $POST->{lj_form_auth} );
 
         # Not fatal, maybe just decided to be someone else for this comment:
         push @errors, "You chose to cancel your identity verification"
@@ -424,6 +433,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => @errors ? \@errors : undef,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
 
@@ -473,6 +483,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => \@errors,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
         $vars->{title} = '.title.error';

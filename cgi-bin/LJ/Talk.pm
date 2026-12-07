@@ -1480,6 +1480,8 @@ sub talkform {
     # do_captcha:  optional toggle for creating a captcha challenge
     # captcha_journal_setting: server-derived journal policy on a redisplayed challenge
     # errors:      optional arrayref of errors to display, so user can fix
+    # foreign_draft: true if form holds a submission this browser may not have
+    #              made (no good form auth), which mustn't be rendered unasked
 
    # Refresher course on IDs:
    # Entries and comments have real and "display" ids. This is for reader comfort, not for security.
@@ -1535,6 +1537,11 @@ sub talkform {
         preferred => $remote ? $remote->prop('comment_editor') : '',
         comment   => 1,
     );
+
+    # Rich text would load the draft's images as soon as the page does. Raw HTML
+    # posts the same, and shows it as the text it is.
+    $editors->{selected} = 'html_raw0'
+        if $opts->{foreign_draft} && $editors->{selected} eq 'rte1';
 
     my $screening = LJ::Talk::screening_level( $journalu, $opts->{ditemid} >> 8 ) // '';
 
