@@ -64,7 +64,7 @@ my %form = (
     journal  => $owner->user,
     itemid   => $entry->ditemid,
     usertype => 'openid',
-    oidurl   => 'https://id.example/commenter',
+    oidurl   => 'https://id.example/commenter!',    # "!": stay logged in
     subject  => 'PENDING_SUBJECT',
     body     => 'PENDING_BODY_TOKEN',
 );
@@ -79,6 +79,18 @@ ok( $ok && $auth->{check_url}, 'commenter is sent to their identity server' );
 my %back = URI->new($return_to)->query_form;
 ok( $back{jid} && $back{pendcid}, 'return_to names the pending comment' );
 like( $back{pendkey} // '', qr/^\w{20}$/, 'and carries a secret for it' );
+
+# What comes back must include what was worked out from the form before the
+# trip: the login the commenter asked for and their cleaned-up identity.
+my $saved = Storable::thaw(
+    scalar $owner->selectrow_array(
+        'SELECT data FROM pendcomments WHERE jid=? AND pendcid=?', undef,
+        $back{jid},                                                $back{pendcid}
+    )
+);
+is( $saved->{form}{exptype}, 'long',                         'saved: the login asked for' );
+is( $saved->{form}{oidurl},  'https://id.example/commenter', 'saved: the cleaned-up identity' );
+is( $saved->{form}{body},    'PENDING_BODY_TOKEN',           'saved: the comment' );
 
 my $restored = sub {
     my ( $cb, %query ) = @_;

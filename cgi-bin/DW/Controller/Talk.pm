@@ -861,12 +861,12 @@ sub authenticate_user_and_mutate_form {
             $form->{ipfixed} = $ipfixed;
 
             # The secret the return from the identity server must carry to
-            # resume this comment (see talkpost_do_handler). It is kept beside
-            # the form, not in it: the form is a Hash::MultiValue, whose
-            # Storable hooks save only its own values and drop keys set directly.
+            # resume this comment (see talkpost_do_handler), kept beside the
+            # form. The form is saved as a plain copy: as a Hash::MultiValue,
+            # its Storable hooks would drop everything set on it above.
             my $pendkey = LJ::rand_chars(20);
 
-            my $penddata = Storable::freeze( { form => $form, pendkey => $pendkey } );
+            my $penddata = Storable::freeze( { form => {%$form}, pendkey => $pendkey } );
 
             return $err->("Unable to get database handle to store pending comment")
                 unless $journalu->writer;
