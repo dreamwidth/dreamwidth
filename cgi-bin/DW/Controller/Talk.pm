@@ -264,11 +264,12 @@ sub talkpost_do_handler {
         # secret in its return_to may resume the comment, so nobody else can
         # read or post someone's pending draft. Same error as a missing row, so
         # a wrong key tells nobody that the comment exists.
-        my $pendkey = ref $penddata eq 'HASH' ? delete $penddata->{pendkey} : undef;
+        # Comments saved before secrets existed are a bare form, not this pair.
+        my $pendkey = ref $penddata eq 'HASH' ? $penddata->{pendkey} : undef;
         return error_ml("/talkpost_do.tt.error.openid.nopending")
             unless defined $pendkey && $pendkey eq $GET->{pendkey};
 
-        $POST = $penddata;
+        $POST = $penddata->{form};
 
         # Not fatal, maybe just decided to be someone else for this comment:
         push @errors, "You chose to cancel your identity verification"
@@ -859,12 +860,13 @@ sub authenticate_user_and_mutate_form {
             $form->{exptype} = $exptype;
             $form->{ipfixed} = $ipfixed;
 
-            # MUTATE FORM: the secret the return from the identity server must
-            # carry to resume this comment (see talkpost_do_handler).
+            # The secret the return from the identity server must carry to
+            # resume this comment (see talkpost_do_handler). It is kept beside
+            # the form, not in it: the form is a Hash::MultiValue, whose
+            # Storable hooks save only its own values and drop keys set directly.
             my $pendkey = LJ::rand_chars(20);
-            $form->{pendkey} = $pendkey;
 
-            my $penddata = Storable::freeze($form);
+            my $penddata = Storable::freeze( { form => $form, pendkey => $pendkey } );
 
             return $err->("Unable to get database handle to store pending comment")
                 unless $journalu->writer;

@@ -20,6 +20,7 @@ use warnings;
 use Test::More;
 use HTTP::Request::Common;
 use Plack::Test;
+use Hash::MultiValue;
 use Storable;
 use URI;
 
@@ -67,8 +68,12 @@ my %form = (
     subject  => 'PENDING_SUBJECT',
     body     => 'PENDING_BODY_TOKEN',
 );
+
+# The comment page hands over its POST as a Hash::MultiValue, which is what
+# gets saved; a plain hash would not show how the form comes back.
 my ( $ok, $auth ) =
-    DW::Controller::Talk::authenticate_user_and_mutate_form( {%form}, undef, $owner );
+    DW::Controller::Talk::authenticate_user_and_mutate_form( Hash::MultiValue->new(%form),
+    undef, $owner );
 ok( $ok && $auth->{check_url}, 'commenter is sent to their identity server' );
 
 my %back = URI->new($return_to)->query_form;
