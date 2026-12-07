@@ -302,3 +302,28 @@ ul.pagination li a:visited {
         color: $anchor-font-color-disabled;
     }
 }
+
+// Use the highlight's foreground for Inbox chrome. The message itself
+// keeps the usual row colors, including any colors chosen by its author.
+.selected-msg {
+    > .item > span, > .time {
+        color: $highlight-text-color;
+    }
+
+    > .item > span a, .InboxItem_Content > .actions a, .InboxItem_Content > .actions_top a {
+        color: $highlight-text-color;
+        text-decoration: underline;
+    }
+
+    &.odd .InboxItem_Content {
+        background-color: $background-color;
+    }
+
+    &.even .InboxItem_Content {
+        background-color: $background-color-alternate;
+    }
+
+    .InboxItem_Content > .actions, .InboxItem_Content > .actions_top {
+        background-color: $highlight-color;
+    }
+}
