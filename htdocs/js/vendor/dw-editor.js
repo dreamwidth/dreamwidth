@@ -15349,11 +15349,9 @@ var DWEditor = (() => {
       open.remove();
       close2.remove();
       if (isParagraph(before)) {
-        if (hasContent(before)) {
+        if (hasContent(before))
           setJoin(cut, "lead", before);
-          const rest = cut.firstChild;
-          Array.from(rest.attributes).forEach((a) => rest.removeAttributeNode(a));
-        } else
+        else
           before.remove();
       }
       if (after && isParagraph(after)) {
@@ -15942,8 +15940,9 @@ var DWEditor = (() => {
       const first = cut.firstElementChild;
       const last = cut.lastElementChild;
       const joinLead = lead && isParagraph(before);
+      const outer = lead ? before : last;
       const sameAs = (a, b) => isParagraph(a) && isParagraph(b) && a.attributes.length == b.attributes.length && Array.from(a.attributes).every((at) => b.getAttribute(at.name) === at.value);
-      const joinTail = tail && isParagraph(last) && (plainP(after) || sameAs(after, last) || lead && sameAs(after, before));
+      const joinTail = tail && isParagraph(last) && (plainP(after) || sameAs(after, outer));
       if (!joinLead && !joinTail)
         return;
       cut.prepend(document.createTextNode(mark("C", n)));
@@ -15966,10 +15965,7 @@ var DWEditor = (() => {
       joins.forEach((n) => {
         const m = (kind) => mark(kind, n);
         const cutOpen = '(<cut\\b(?:[^>"]|"[^"]*")*>)' + m("C");
-        html = html.replace(new RegExp(m("L") + "</p>\\s*" + cutOpen + "<p>" + m("F")), "$1").replace(new RegExp(m("L") + "</p>\\s*" + cutOpen), "$1</p>").replace(new RegExp(cutOpen + "<p>" + m("S")), "<p>$1").replace(
-          new RegExp(m("E") + '</p>(</cut>)\\s*<p\\b(?:[^>"]|"[^"]*")*>' + m("T")),
-          "$1"
-        ).replace(new RegExp(m("Z") + "</p></cut>"), "</cut></p>");
+        html = html.replace(new RegExp(m("L") + "</p>\\s*" + cutOpen + "<p>" + m("F")), "$1").replace(new RegExp(m("L") + "</p>\\s*" + cutOpen), "$1</p>").replace(new RegExp(cutOpen + "<p>" + m("S")), "<p>$1").replace(new RegExp(m("E") + "</p>(</cut>)\\s*<p\\b[^>]*>" + m("T")), "$1").replace(new RegExp(m("Z") + "</p></cut>"), "</cut></p>");
       });
       return html.replace(/\u0002[A-Z]\d+\u0002/g, "");
     };

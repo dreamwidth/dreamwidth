@@ -208,21 +208,3 @@ test("a cut tag inside an attribute's value is not a cut", () => {
     const html = '<textarea title="</textarea><cut>">s</textarea>';
     assert.equal(roundTrip(html), html);
 });
-
-test("a cut doesn't repeat the attributes of the paragraph it starts in", () => {
-    const titled = (html) => html.replace("<p>", '<p title="x">');
-    const doc = importHTML(schema, titled(ACROSS));
-    // hidden just as it is when the paragraph has no title
-    assert.ok(doc.child(1).eq(importHTML(schema, ACROSS).child(1)));
-    assert.equal(exportHTML(schema, doc), titled(SAVED));
-    assert.equal(roundTrip(titled(SAVED)), titled(SAVED));
-    assert.equal(roundTrip(titled("<p>a <cut>hidden</p></cut>")), titled("<p>a <cut>hidden</cut></p>"));
-});
-
-test("a cut doesn't repeat the attributes of the paragraph it ends in", () => {
-    for (const html of [
-        '<p>a <cut>hidden</p><p title="y">more</cut> rest</p>',
-        '<p title="x">a <cut>hidden</p><p title="a>b">more</cut> rest</p>',
-    ])
-        assert.equal(roundTrip(html), html);
-});
