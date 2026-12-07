@@ -151,6 +151,9 @@
         line-height: 1.5em;
         .block-icon-controls { display: inline-block; }
         select { float: none; }
+        /* stc/entry.css floats #randomicon, putting it ahead of the menu.
+         * The smaller size keeps both buttons on the menu's line. */
+        input[type="button"] { float: none; font-size: 12px; }
     }
 
     #infobox {
@@ -187,6 +190,9 @@
         font-size: medium;
         font-family: monospace;
     }
+
+    /* The rich text box is the entry body too: not the form's 13px. */
+    .dw-editor .ProseMirror { font-size: medium; }
 
     #draftstatus {
         display: block;
