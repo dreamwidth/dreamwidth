@@ -15742,12 +15742,12 @@ var DWEditor = (() => {
     }
     return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
   }
-  function isLineBlock(node) {
+  function isLineBlock(node, requireToolbarAlignment) {
     if (!WRAPPER_BLOCK.test(node.localName))
       return false;
     const plain = Array.from(node.attributes).every((a) => {
       const decls = a.name == "style" && parseStyle(a.value);
-      const fits = ([prop, value]) => BLOCK_STYLE_PROPS.includes(prop) && (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+      const fits = ([prop, value]) => BLOCK_STYLE_PROPS.includes(prop) && (!requireToolbarAlignment || prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
       return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
     });
     return plain && Array.from(node.childNodes).every(isPlainLine);
@@ -15765,8 +15765,10 @@ var DWEditor = (() => {
       near = near[step];
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
   }
-  function isWrapperCut(cut) {
-    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child));
+  function isWrapperCut(cut, requireToolbarAlignment) {
+    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every(
+      (child) => isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
+    );
   }
   function followsCut(cut) {
     let prev = cut.previousSibling;
@@ -15774,9 +15776,9 @@ var DWEditor = (() => {
       prev = prev.previousSibling;
     return !!prev && prev.localName == "cut";
   }
-  function holdsWrapperContent(el) {
+  function holdsWrapperContent(el, requireToolbarAlignment = true) {
     return Array.from(el.children).some((child) => child.localName == "cut") && Array.from(el.childNodes).every(
-      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
+      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child, requireToolbarAlignment) : isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
     );
   }
   function isLoose(node) {
@@ -15796,23 +15798,23 @@ var DWEditor = (() => {
   }
   var NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^data-dw-/i;
   var HIDING_CLASS = /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
-  function refusedInWrapper(a) {
+  function refusedInWrapper(a, requireToolbarAlignment) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value))
       return true;
     if (a.name == "style")
       return !appliesOnly(a.value, FORMAT_PROPS);
     if (a.name == "dir")
-      return !wrapperDirection({ dir: a.value });
+      return requireToolbarAlignment && !wrapperDirection({ dir: a.value });
     if (a.name == "class")
       return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
     return false;
   }
-  function isMixedWrapper(el) {
+  function isMixedWrapper(el, requireToolbarAlignment = true) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11)
       return false;
-    if (Array.from(el.attributes).some(refusedInWrapper))
+    if (Array.from(el.attributes).some((a) => refusedInWrapper(a, requireToolbarAlignment)))
       return false;
-    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el))
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el, requireToolbarAlignment))
       return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child)))
@@ -15932,11 +15934,12 @@ var DWEditor = (() => {
     }
     if (GENERIC_BLOCK.has(tag)) {
       const kind = classifyBlock(el);
-      const verbatim = kind == "raw" || isCutList(el);
-      if (verbatim && isMixedWrapper(el))
-        return openMixedWrapper(el);
-      if (verbatim)
-        return replaceRaw(el, true);
+      if (kind == "raw" || isCutList(el)) {
+        if (isMixedWrapper(el))
+          return openMixedWrapper(el);
+        if (kind == "raw" || !isMixedWrapper(el, false))
+          return replaceRaw(el, true);
+      }
       toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
       return;
     }

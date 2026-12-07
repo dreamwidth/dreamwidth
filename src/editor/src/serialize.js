@@ -870,14 +870,14 @@ function isPlainLine(node) {
 }
 
 // A paragraph or heading with at most the alignment and indent the toolbar sets.
-function isLineBlock(node) {
+function isLineBlock(node, requireToolbarAlignment) {
     if (!WRAPPER_BLOCK.test(node.localName)) return false;
     const plain = Array.from(node.attributes).every((a) => {
         const decls = a.name == "style" && parseStyle(a.value);
         // Only the toolbar's own alignments, which it can report.
         const fits = ([prop, value]) =>
             BLOCK_STYLE_PROPS.includes(prop) &&
-            (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+            (!requireToolbarAlignment || prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
         return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
     });
     return plain && Array.from(node.childNodes).every(isPlainLine);
@@ -900,11 +900,13 @@ function atLineBreak(cut, before) {
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
 }
 
-function isWrapperCut(cut) {
+function isWrapperCut(cut, requireToolbarAlignment) {
     return (
         Array.from(cut.attributes).every((a) => a.name == "text") &&
         hasContent(cut) &&
-        Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child))
+        Array.from(cut.childNodes).every((child) =>
+            isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
+        )
     );
 }
 
@@ -918,13 +920,13 @@ function followsCut(cut) {
 
 // Whether everything in a <div> is something a mixed wrapper can hold, with a
 // cut among it. Used on stored markup and again on what's about to be saved.
-function holdsWrapperContent(el) {
+function holdsWrapperContent(el, requireToolbarAlignment = true) {
     return (
         Array.from(el.children).some((child) => child.localName == "cut") &&
         Array.from(el.childNodes).every((child) =>
             child.localName == "cut"
-                ? !followsCut(child) && isWrapperCut(child)
-                : isLineBlock(child) || isPlainLine(child)
+                ? !followsCut(child) && isWrapperCut(child, requireToolbarAlignment)
+                : isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
         )
     );
 }
@@ -957,20 +959,21 @@ const NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^
 const HIDING_CLASS =
     /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
 
-function refusedInWrapper(a) {
+function refusedInWrapper(a, requireToolbarAlignment) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
     if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
-    if (a.name == "dir") return !wrapperDirection({ dir: a.value });
+    if (a.name == "dir") return requireToolbarAlignment && !wrapperDirection({ dir: a.value });
     if (a.name == "class")
         return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
     return false;
 }
 
 // Only looks; nothing may change before every part has been accepted.
-function isMixedWrapper(el) {
+function isMixedWrapper(el, requireToolbarAlignment = true) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
-    if (Array.from(el.attributes).some(refusedInWrapper)) return false;
-    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
+    if (Array.from(el.attributes).some((a) => refusedInWrapper(a, requireToolbarAlignment))) return false;
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el, requireToolbarAlignment))
+        return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child))) return false;
     const cuts = children.filter((child) => child.localName == "cut");
@@ -1096,9 +1099,12 @@ function visit(el) {
 
     if (GENERIC_BLOCK.has(tag)) {
         const kind = classifyBlock(el);
-        const verbatim = kind == "raw" || isCutList(el);
-        if (verbatim && isMixedWrapper(el)) return openMixedWrapper(el);
-        if (verbatim) return replaceRaw(el, true);
+        if (kind == "raw" || isCutList(el)) {
+            if (isMixedWrapper(el)) return openMixedWrapper(el);
+            // Existing containers can retain alignments the mixed wrapper
+            // cannot report. Other reasons to keep the cut list still apply.
+            if (kind == "raw" || !isMixedWrapper(el, false)) return replaceRaw(el, true);
+        }
         toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
         return;
     }

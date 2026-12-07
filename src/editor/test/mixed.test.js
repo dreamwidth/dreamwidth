@@ -189,6 +189,21 @@ test("anything else in the div leaves all of it literal", () => {
     });
 });
 
+test("existing cut containers stay editable with other directions and alignments", () => {
+    for (const html of [
+        '<div dir="auto"><p>Heading</p><cut>Chapter<br></cut></div>',
+        '<div><p style="text-align: end">Heading</p><cut>Chapter<br></cut></div>',
+    ]) {
+        const out = edit(html, ["Heading", 0, type("New ")]);
+        assert.match(out, /New Heading/, html);
+        assert.deepEqual(snippets(importHTML(schema, out)), [], html);
+        assert.match(out, /<div(?: dir="auto")?>/, html);
+        assert.match(out, /<cut>[\s\S]*Chapter[\s\S]*<\/cut>/, html);
+        if (html.includes("text-align: end")) assert.match(out, /text-align: end/, html);
+        else assert.match(out, /dir="auto"/, html);
+    }
+});
+
 test("unsupported tags and nested superscripts stay literal in a legacy cut list", () => {
     for (const title of [
         '<constructor title="example">Two</constructor>',
