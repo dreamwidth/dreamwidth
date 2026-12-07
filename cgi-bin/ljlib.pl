@@ -525,9 +525,17 @@ sub register_standard_resources {
         $NO_JQUERY = 1;
     }
 
+    # jQuery Migrate must directly follow jQuery. Its minified build only patches;
+    # the full build also logs a console warning for each deprecated call.
+    my @jquery_libraries = (
+        'js/jquery/jquery-3.8.0.js',
+        $LJ::IS_DEV_SERVER
+        ? 'js/jquery/jquery-migrate-3.6.0.js'
+        : 'js/jquery/jquery-migrate-3.6.0.min.js',
+    );
+
     # start with jquery core unless we've disabled it
-    LJ::need_res( { group => 'foundation', priority => $LJ::LIB_RES_PRIORITY },
-        'js/jquery/jquery-1.8.3.js' )
+    LJ::need_res( { group => 'foundation', priority => $LJ::LIB_RES_PRIORITY }, @jquery_libraries )
         unless $NO_JQUERY;
 
     # note that we're calling need_res and advising that these items
@@ -544,7 +552,7 @@ sub register_standard_resources {
         { group => 'jquery', priority => $LJ::LIB_RES_PRIORITY },
 
         # jquery library is the big one, load first
-        'js/jquery/jquery-1.8.3.js',
+        @jquery_libraries,
 
         # the rest of the libraries
         qw(
@@ -592,10 +600,10 @@ sub register_standard_resources {
     my @ctx_popup_libraries = qw(
         js/jquery/jquery.ui.core.js
         js/jquery/jquery.ui.widget.js
+        js/jquery/jquery.ui.position.js
 
         js/jquery/jquery.ui.tooltip.js
         js/jquery.ajaxtip.js
-        js/jquery/jquery.ui.position.js
         stc/jquery/jquery.ui.core.css
         stc/jquery/jquery.ui.tooltip.css
 

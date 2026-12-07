@@ -1838,7 +1838,9 @@ sub init_iconbrowser_js {
         'stc/jquery/jquery.ui.core.css',
 
         # for the formatting of the icon selector popup
+        'js/jquery/jquery.ui.button.js',
         'js/jquery/jquery.ui.dialog.js',
+        'stc/jquery/jquery.ui.button.css',
         'stc/jquery/jquery.ui.dialog.css',
 
         # logic for the icon selector

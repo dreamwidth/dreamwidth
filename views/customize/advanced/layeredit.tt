@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/stc/s2edit/show-hint.css">
 
 <script type="text/javascript" src="/js/s2edit/xlib.js"></script>
-<script type="text/javascript" src="/js/jquery/jquery-1.8.3.min.js"></script>
+<script type="text/javascript" src="/js/jquery/jquery-3.8.0.js"></script>
+<script type="text/javascript" src="/js/jquery/jquery-migrate-3.6.0[% IF NOT is_dev_server %].min[% END %].js"></script>
 <script type="text/javascript" src="/js/s2edit/s2edit.js"></script>
 <script type="text/javascript" src="/js/s2edit/s2gui.js"></script>
 <script type="text/javascript" src="/js/s2edit/s2library.js"></script>
