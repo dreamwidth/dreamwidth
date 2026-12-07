@@ -2722,10 +2722,6 @@ $userpic_css
         overflow-wrap: anywhere;
     }
 
-    .comment .header > .inner {
-        display: flow-root;
-    }
-
     .entry .metatime_wrapper,
     .comment .header .datetime, .comment .header .comment-posted {
         display: block;
@@ -2754,8 +2750,11 @@ $userpic_css
         box-sizing: border-box;
     }
 
-    .entry > .inner:first-child { display: block; }
-    .entry > .inner:first-child, .comment-content, #canvas .module-content {
+    .entry > .inner:first-child,
+    .comment-wrapper.full > .comment > .inner:first-child { display: block; }
+    .entry > .inner:first-child,
+    .comment-wrapper.full > .comment > .inner:first-child,
+    #canvas .module-content {
         overflow-x: auto;
     }
 

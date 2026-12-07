@@ -132,18 +132,19 @@ for my $kind (qw(entry comment)) {
     like( $icon, qr/\bmargin:\s*\.5em;/, "$kind icon does not overlap the subject" );
 }
 
-# Entry text wraps around the icon in the header, so nothing between them may
-# contain the float; comment text has always started below it.
-ok( !exists $rules->{'.entry .header > .inner'}, 'entry header lets its icon float into the text' );
-like(
-    $rules->{'.comment .header > .inner'} // '',
-    qr/display:\s*flow-root;/,
-    'comment header contains its floated icon'
+# Text wraps around the icon in the header, so nothing between them may contain
+# the float. The box around both scrolls instead.
+my %float_box = (
+    entry   => '.entry > .inner:first-child',
+    comment => '.comment-wrapper.full > .comment > .inner:first-child',
 );
-unlike( $rules->{'.entry-content'} // '', qr/overflow-x:/, 'entry text can wrap around the icon' );
-my $entry_box = $rules->{'.entry > .inner:first-child'} // '';
-like( $entry_box, qr/display:\s*block;/,   'the box around icon and entry text can scroll' );
-like( $entry_box, qr/overflow-x:\s*auto;/, 'wide entry content scrolls' );
+for my $kind ( sort keys %float_box ) {
+    ok( !exists $rules->{".$kind .header > .inner"}, "$kind header lets its icon float" );
+    unlike( $rules->{".$kind-content"} // '', qr/overflow-x:/, "$kind text can wrap" );
+    my $box = $rules->{ $float_box{$kind} } // '';
+    like( $box, qr/display:\s*block;/,   "the box around $kind icon and text can scroll" );
+    like( $box, qr/overflow-x:\s*auto;/, "wide $kind content scrolls" );
+}
 
 like( $rules->{'.comment-wrapper'} // '', qr/min-width:\s*0;/, 'comment wrappers can shrink' );
 like( $rules->{'.comment-depth-10 .dwexpcomment'} // '',
@@ -161,7 +162,7 @@ like( $rules->{'.one-column #content .module'} // '',
 
 for my $selector ( '.entry-content', '.comment-content', '#canvas .module-content' ) {
     my $content = $rules->{$selector} // '';
-    if ( $selector ne '.entry-content' ) {
+    if ( $selector eq '#canvas .module-content' ) {
         like( $content, qr/overflow-x:\s*auto;/, "$selector scrolls locally" );
     }
     like( $content, qr/max-width:\s*100%;/,        "$selector fits its panel" );
