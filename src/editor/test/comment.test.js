@@ -24,6 +24,7 @@ window.Range.prototype.getClientRects = () => [];
 window.Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0 });
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 
+const { filterPastedHTML } = await import("../src/pastefilter.js");
 const { mount, unmount, isActive, getHTML, flush, setProfile, appendQuote, reset, isDirty } =
     await import("../src/index.js");
 
@@ -204,9 +205,20 @@ test("text after a legacy user tag or a poll placeholder survives a paste", () =
         assert.doesNotMatch(html, /poll/);
     });
     withEditor("comment", "", ({ id, view }) => {
-        paste(view, "<p><lj comm=somewhere> tail</p><site-embed id='3' /><p>end</p>");
+        paste(view, "<p><lj comm=somewhere> tail</p><site-embed id='3'></site-embed><p>end</p>");
         assert.match(getHTML(id), /<user name="somewhere">.*tail.*end/s);
     });
+});
+
+test("pasting leaves what looks like a tag in an attribute as it was", () => {
+    const settings = { profile: "comment", allowedTags: new Set(ALLOWED) };
+    for (const title of ["an <iframe/>, a <poll-1>", "see <user name=y> and </lj>"]) {
+        const result = filterPastedHTML(`<a title="${title}">link</a>`, settings);
+        const parsed = document.createElement("template");
+        parsed.innerHTML = result.html;
+        assert.equal(parsed.content.querySelector("a").getAttribute("title"), title);
+        assert.equal(result.removed, false, title);
+    }
 });
 
 test("copying out of a cut or table within the editor doesn't rebuild it", () => {

@@ -18121,6 +18121,7 @@ var DWEditor = (() => {
     "th"
   ]);
   var TABLE_NODES = /* @__PURE__ */ new Set(["table", "table_row", "table_cell", "table_header"]);
+  var POLL_PLACEHOLDER = /^(?:lj-)?poll-\d+$/;
   function isCommentProfile(profile) {
     return profile == "comment" || profile == "anon";
   }
@@ -18191,20 +18192,21 @@ var DWEditor = (() => {
         el.removeAttribute("data-pm-slice");
     });
   }
+  function closeUserTags(root) {
+    Array.from(root.querySelectorAll("user, lj")).reverse().forEach((el) => {
+      const user = el.ownerDocument.createElement("dw-user");
+      user.setAttribute("data-dw-tag", el.localName);
+      Array.from(el.attributes).forEach(
+        (a) => user.setAttributeNode(el.removeAttributeNode(a))
+      );
+      el.replaceWith(user, ...el.childNodes);
+    });
+  }
   function parseSource(html) {
-    let stripped = false;
-    const source = balanceUserTags(
-      String(html).replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, () => {
-        stripped = true;
-        return "";
-      }).replace(
-        /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
-        "<$1$2></$1>"
-      )
-    );
     const tpl = document.createElement("template");
-    tpl.innerHTML = source;
-    return { tpl, stripped };
+    tpl.innerHTML = String(html);
+    closeUserTags(tpl.content);
+    return tpl;
   }
   function applyPolicy(root, settings) {
     let changed = false;
@@ -18212,13 +18214,14 @@ var DWEditor = (() => {
       const tag = el.localName;
       const dropped = DROPPED_TAGS.has(tag);
       const cut = tag == "cut" || tag == "lj-cut";
+      const wrapper = cut || POLL_PLACEHOLDER.test(tag);
       const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
-      if (!dropped && !cut && (table || allows(settings, tag)))
+      if (!dropped && !wrapper && (table || allows(settings, tag)))
         return;
       changed = true;
       if (dropped)
         return el.remove();
-      if (!cut && BLOCK_ALIASES.has(tag)) {
+      if (!wrapper && BLOCK_ALIASES.has(tag)) {
         const div = el.ownerDocument.createElement("div");
         const slice2 = el.getAttribute("data-pm-slice");
         if (slice2)
@@ -18234,15 +18237,14 @@ var DWEditor = (() => {
     return changed;
   }
   function filterPastedHTML(html, settings) {
-    const { tpl, stripped } = parseSource(html);
+    const tpl = parseSource(html);
     dropSliceContext(tpl.content, settings);
-    const changed = applyPolicy(tpl.content, settings);
-    return { html: tpl.innerHTML, removed: changed || stripped };
+    const removed = applyPolicy(tpl.content, settings);
+    return { html: tpl.innerHTML, removed };
   }
   function filterSource(html, settings) {
-    const { tpl, stripped } = parseSource(html);
-    const changed = applyPolicy(tpl.content, settings);
-    return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
+    const tpl = parseSource(html);
+    return applyPolicy(tpl.content, settings) ? restoreUserTags(tpl.innerHTML) : null;
   }
   function hasContent2(slice2) {
     let found2 = false;

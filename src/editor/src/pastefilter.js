@@ -24,7 +24,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import { importHTML, balanceUserTags, restoreUserTags, isBlockish } from "./serialize.js";
+import { importHTML, restoreUserTags, isBlockish } from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
@@ -78,6 +78,10 @@ const TABLE_TAGS = new Set([
 ]);
 
 const TABLE_NODES = new Set(["table", "table_row", "table_cell", "table_header"]);
+
+// A posted poll's placeholder, <poll-123>. It is never closed, so what follows
+// it is parsed as its contents.
+const POLL_PLACEHOLDER = /^(?:lj-)?poll-\d+$/;
 
 export function isCommentProfile(profile) {
     return profile == "comment" || profile == "anon";
@@ -169,27 +173,29 @@ function dropSliceContext(root, settings) {
     });
 }
 
-// HTML parsed, inertly, ready for the policy. stripped: a posted poll's
-// placeholder, never closed, was taken out of the source.
-function parseSource(html) {
-    let stripped = false;
-    const source = balanceUserTags(
-        String(html)
-            .replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, () => {
-                stripped = true;
-                return "";
-            })
-            // Self-closing syntax means nothing to the parser: it would take
-            // everything after one of these for its contents.
-            .replace(
-                /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
-                "<$1$2></$1>"
-            )
-    );
+// Dreamwidth's user tag is written unclosed too: put what the parser took for
+// its contents back after it, and have the editor's placeholder stand for it.
+function closeUserTags(root) {
+    Array.from(root.querySelectorAll("user, lj"))
+        .reverse()
+        .forEach((el) => {
+            const user = el.ownerDocument.createElement("dw-user");
+            user.setAttribute("data-dw-tag", el.localName);
+            // moved as they are: some names the parser reads can't be set
+            Array.from(el.attributes).forEach((a) =>
+                user.setAttributeNode(el.removeAttributeNode(a))
+            );
+            el.replaceWith(user, ...el.childNodes);
+        });
+}
 
+// HTML parsed, inertly, ready for the policy. The source is never rewritten
+// first: what looks like a tag in an attribute's value has to stay as it is.
+function parseSource(html) {
     const tpl = document.createElement("template");
-    tpl.innerHTML = source;
-    return { tpl, stripped };
+    tpl.innerHTML = String(html);
+    closeUserTags(tpl.content);
+    return tpl;
 }
 
 // Cut parsed HTML down to what the comment can hold, in place. Returns whether
@@ -204,13 +210,15 @@ function applyPolicy(root, settings) {
             const tag = el.localName;
             const dropped = DROPPED_TAGS.has(tag);
             const cut = tag == "cut" || tag == "lj-cut";
+            // Taken away, keeping what is in them.
+            const wrapper = cut || POLL_PLACEHOLDER.test(tag);
             // Anonymous tables are flattened below, as a whole.
             const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
-            if (!dropped && !cut && (table || allows(settings, tag))) return;
+            if (!dropped && !wrapper && (table || allows(settings, tag))) return;
 
             changed = true;
             if (dropped) return el.remove();
-            if (!cut && BLOCK_ALIASES.has(tag)) {
+            if (!wrapper && BLOCK_ALIASES.has(tag)) {
                 const div = el.ownerDocument.createElement("div");
                 const slice = el.getAttribute("data-pm-slice");
                 if (slice) div.setAttribute("data-pm-slice", slice);
@@ -227,18 +235,17 @@ function applyPolicy(root, settings) {
 // Pasted (or dropped-in) HTML, before the editor parses it. removed: something
 // was taken out of it.
 export function filterPastedHTML(html, settings) {
-    const { tpl, stripped } = parseSource(html);
+    const tpl = parseSource(html);
     dropSliceContext(tpl.content, settings);
-    const changed = applyPolicy(tpl.content, settings);
-    return { html: tpl.innerHTML, removed: changed || stripped };
+    const removed = applyPolicy(tpl.content, settings);
+    return { html: tpl.innerHTML, removed };
 }
 
 // The source an HTML block (or inline piece of raw HTML) carries, under the same
 // policy. null if all of it is allowed, so that it can stay exactly as written.
 function filterSource(html, settings) {
-    const { tpl, stripped } = parseSource(html);
-    const changed = applyPolicy(tpl.content, settings);
-    return changed || stripped ? restoreUserTags(tpl.innerHTML) : null;
+    const tpl = parseSource(html);
+    return applyPolicy(tpl.content, settings) ? restoreUserTags(tpl.innerHTML) : null;
 }
 
 // Whether there is any text, or anything such as an image or a rule, in a slice.

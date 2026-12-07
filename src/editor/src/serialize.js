@@ -141,7 +141,7 @@ const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
 // <lj user= >, <lj comm= >, optional self-closing slashes, and stray close
 // tags. The lookahead keeps <lj-cut> etc. from matching. The original tag
 // name rides along so restoreUserTags can undo this inside raw chunks.
-export function balanceUserTags(html) {
+function balanceUserTags(html) {
     return html
         .replace(/<\/(?:lj|user)>/gi, "")
         .replace(
