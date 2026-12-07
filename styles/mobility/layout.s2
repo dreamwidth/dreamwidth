@@ -635,11 +635,6 @@ function print_stylesheet () {
             overflow-wrap: break-word;
         }
 
-        .entry-content,
-        .comment-content {
-            clear: both;
-        }
-
         .one-column-split .module-cuttagcontrols .module-content {
             display: inline-block;
         }
@@ -649,6 +644,11 @@ function print_stylesheet () {
         .module-content {
             box-sizing: border-box;
             max-width: 100%;
+        }
+
+        .entry .contents > .inner,
+        .comment .contents > .inner,
+        .module-content {
             overflow-x: auto;
         }
     }

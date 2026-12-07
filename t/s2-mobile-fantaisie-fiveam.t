@@ -148,13 +148,12 @@ S2
             my $module = declarations_for( $mobile, '#content .module' );
             like( $module, qr/\bmax-width:\s*100%;/, 'fixed-width modules can shrink to fit' );
             like( $module, qr/\bbox-sizing:\s*border-box;/, 'module width includes its padding' );
-            like( declarations_for( $mobile, '.page-read .has-userpic .entry-content' ),
-                qr/\bpadding-inline:\s*0;/,
-                'reading-page text no longer reserves space for the userpic' );
+            unlike( declarations_for( $mobile, '.page-read .has-userpic .entry-content' ),
+                qr/\bpadding/, 'reading-page text keeps its column beside the userpic' );
         }
         else {
-            like( declarations_for( $mobile, '.has-userpic .entry .contents' ),
-                qr/\bmargin-inline:\s*0;/, 'entry text no longer reserves space for the userpic' );
+            is( declarations_for( $mobile, '.has-userpic .entry .contents' ),
+                '', 'entry text keeps its column beside the userpic' );
             like( declarations_for( $mobile, '.entry .datetime' ),
                 qr/\bfloat:\s*none;/,
                 'timestamp does not compete with the entry subject for width' );
@@ -166,16 +165,30 @@ S2
                 qr/\boverflow-wrap:\s*break-word;/,
                 "$kind header wraps long subjects"
             );
-            like( declarations_for( $mobile, ".$kind-content" ),
-                qr/\bclear:\s*both;/, "$kind text starts below the userpic float" );
+            unlike( declarations_for( $mobile, ".$kind-content" ),
+                qr/\bclear:/, "$kind text starts beside the userpic" );
         }
 
         for my $kind (qw(entry comment module)) {
             my $content = declarations_for( $mobile, ".$kind-content" );
-            like( $content, qr/\boverflow-x:\s*auto;/, "$kind content scrolls independently" );
-            like( $content, qr/\bmax-width:\s*100%;/,  "$kind content is bounded by its parent" );
+            like( $content, qr/\bmax-width:\s*100%;/, "$kind content is bounded by its parent" );
             like( $content, qr/\bbox-sizing:\s*border-box;/, "$kind width includes its padding" );
         }
+
+        # Where text wraps around a floated userpic, the box holding both must be
+        # the one that scrolls. Five AM's entry column does not wrap a float, and
+        # its userpic hangs outside .contents, so there the text scrolls itself.
+        my $entry_scroller =
+            $layout eq 'fantaisie' ? '.entry .contents > .inner' : '.entry-content';
+        for my $selector ( $entry_scroller, '.comment .contents > .inner', '.module-content' ) {
+            like(
+                declarations_for( $mobile, $selector ),
+                qr/\boverflow-x:\s*auto;/,
+                "$selector scrolls wide content"
+            );
+        }
+        unlike( declarations_for( $mobile, '.comment-content' ),
+            qr/\boverflow-x:/, 'comment text can wrap around the userpic' );
     };
 }
 

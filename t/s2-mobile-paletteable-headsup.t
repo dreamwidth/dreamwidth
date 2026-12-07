@@ -92,15 +92,22 @@ for my $layout (qw(paletteable headsup)) {
         is( $header->{'margin-inline'}, '0', "$layout: $type header has room for the subject" );
         is( $header->{'overflow-wrap'}, 'break-word', "$layout: long $type subjects can wrap" );
         my $text = declarations_for( $css, ".$type-content" );
-        is( $text->{clear}, 'both', "$layout: $type text scrolls below its floated userpic" );
+        is_deeply(
+            [ @$text{qw(clear overflow-x)} ],
+            [ undef, undef ],
+            "$layout: $type text can wrap around its userpic"
+        );
+        is( declarations_for( $css, ".$type .contents > .inner" )->{'overflow-x'},
+            'auto', "$layout: wide $type content can scroll" );
     }
 
     for my $type (qw(entry comment module)) {
         my $content = declarations_for( $css, ".$type-content" );
-        is( $content->{'overflow-x'}, 'auto',       "$layout: wide $type content can scroll" );
         is( $content->{'max-width'},  '100%',       "$layout: $type content fits its container" );
         is( $content->{'box-sizing'}, 'border-box', "$layout: padding cannot widen $type content" );
     }
+    is( declarations_for( $css, '.module-content' )->{'overflow-x'},
+        'auto', "$layout: wide module content can scroll" );
 }
 
 done_testing;

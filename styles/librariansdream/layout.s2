@@ -933,11 +933,6 @@ ul.userlite-interaction-links li {
         overflow-wrap: break-word;
     }
 
-    .entry-content,
-    .comment-content {
-        clear: both;
-    }
-
     #content .module {
         margin-inline: 0;
     }
@@ -950,8 +945,8 @@ ul.userlite-interaction-links li {
         max-width: 100%;
     }
 
-    .entry-content,
-    .comment-content,
+    .entry .contents > .inner,
+    .comment .contents > .inner,
     .module-content {
         overflow-x: auto;
     }

@@ -93,7 +93,6 @@ sub check_mobile_rules {
 
     for my $kind (qw(entry comment module)) {
         my $body = $rules->{".$kind-content"} // '';
-        like( $body, qr/\boverflow-x:\s*auto;/,       "$kind text scrolls independently" );
         like( $body, qr/\bmax-width:\s*100%;/,        "$kind text fits its column" );
         like( $body, qr/\bbox-sizing:\s*border-box;/, "$kind text width includes its padding" );
     }
@@ -104,11 +103,16 @@ sub check_mobile_rules {
             qr/\boverflow-wrap:\s*break-word;/,
             "long $kind subjects wrap"
         );
-        like( $rules->{".$kind-content"} // '',
-            qr/\bclear:\s*both;/, "$kind text scrolls below either userpic float" );
-        unlike( $rules->{".$kind .contents > .inner"} // '',
-            qr/\boverflow-x:/, "$kind userpic wrapper does not scroll" );
+        unlike( $rules->{".$kind-content"} // '',
+            qr/\b(?:clear|overflow-x):/, "$kind text can wrap around either userpic float" );
+        like( $rules->{".$kind .contents > .inner"} // '',
+            qr/\boverflow-x:\s*auto;/, "wide $kind content scrolls" );
     }
+    like(
+        $rules->{'.module-content'} // '',
+        qr/\boverflow-x:\s*auto;/,
+        'wide module content scrolls'
+    );
 }
 
 sub check_custom_breakpoints {
