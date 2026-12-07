@@ -31,6 +31,9 @@ any subdomain of one, goes through that domain's proxy. An http URL is fetched a
 the proxy only ever sees CONNECT. Redirects are treated the same way. Requests for other
 hosts are left alone.
 
+A proxy URL may carry credentials (C<http://user:password@host:port>, percent-encoded where
+needed), which LWP sends with the CONNECT as basic auth.
+
 =cut
 
 use strict;

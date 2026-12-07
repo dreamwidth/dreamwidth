@@ -24,6 +24,7 @@ use File::Temp;
 use HTTP::Response;
 use IO::Socket::INET;
 use LWP::UserAgent;
+use MIME::Base64 qw( encode_base64 );
 
 use DW::Importer::Logger;
 use DW::Importer::Source::LiveJournal::Transport;
@@ -147,36 +148,42 @@ sub fetch_each_way {
 }
 
 {
-    # a stand-in proxy that notes each request line and refuses it
+    # a stand-in proxy that notes each request and the credentials with it, then refuses it
     my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
         or die "can't listen: $!";
     my $seen = File::Temp->new;
     my $pid  = fork // die "can't fork: $!";
     unless ($pid) {
         while ( my $client = $listener->accept ) {
-            my $request = <$client>;
-            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n" }
+            my ($note) = <$client> =~ /^(\S+ \S+)/;
+            while ( defined( my $line = <$client> ) ) {
+                last if $line eq "\r\n";
+                $note .= " $1" if $line =~ /^Proxy-Authorization: (.*?)\r$/i;
+            }
             open my $fh, '>>', $seen->filename or die "can't note request: $!";
-            print $fh $request;
+            print $fh "$note\n";
             close $fh;
             print $client "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
         }
     }
 
-    local %LJ::IMPORTER_PROXY = ( 'remote.example' => 'http://127.0.0.1:' . $listener->sockport );
+    local %LJ::IMPORTER_PROXY =
+        ( 'remote.example' => 'http://importer:p%40ss@127.0.0.1:' . $listener->sockport );
     fetch_each_way();
     kill 'TERM', $pid;
     waitpid $pid, 0;
 
     open my $fh, '<', $seen->filename or die "can't read requests: $!";
+    chomp( my @requests = <$fh> );
+    my $auth = 'Basic ' . encode_base64( 'importer:p@ss', '' );
     is_deeply(
-        [ map { /^(\S+ \S+)/ } <$fh> ],
+        \@requests,
         [
-            ('CONNECT remote.example:443') x 4,
-            'CONNECT www.remote.example:443',
-            'CONNECT someone.remote.example:443',
+            ("CONNECT remote.example:443 $auth") x 4,
+            "CONNECT www.remote.example:443 $auth",
+            "CONNECT someone.remote.example:443 $auth",
         ],
-        'the domain and its subdomains go through the proxy, http as https'
+        'the domain and its subdomains go through the proxy, http as https, with its password'
     );
 }
 
