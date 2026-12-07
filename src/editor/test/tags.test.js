@@ -15,8 +15,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-// The tokenizer jsdom parses with; here to check ours against, never bundled.
-import { Tokenizer, TokenizerMode } from "parse5";
+// The parser jsdom parses with; here to check ours against, never bundled.
+import { Parser } from "parse5";
 import { roundTrip } from "./helpers.js";
 import { replaceTags } from "../src/tags.js";
 
@@ -58,47 +58,41 @@ test('a user tag with ">" in a value survives a table kept as source', () => {
     );
 });
 
-// ---- Against a real tokenizer --------------------------------------------
-
-// A tokenizer on its own doesn't know which elements hold text; a parser tells
-// it, as here (noscript as a browser running scripts has it).
-const TEXT_MODES = {
-    textarea: TokenizerMode.RCDATA,
-    title: TokenizerMode.RCDATA,
-    iframe: TokenizerMode.RAWTEXT,
-    noembed: TokenizerMode.RAWTEXT,
-    noframes: TokenizerMode.RAWTEXT,
-    noscript: TokenizerMode.RAWTEXT,
-    style: TokenizerMode.RAWTEXT,
-    xmp: TokenizerMode.RAWTEXT,
-    script: TokenizerMode.SCRIPT_DATA,
-    plaintext: TokenizerMode.PLAINTEXT,
-};
-
-// The [start, end] of every tag, as the real tokenizer and then ours see it.
-function realTags(html) {
-    const tags = [];
-    const add = (token) => tags.push([token.location.startOffset, token.location.endOffset]);
-    const ignore = () => {};
-    const tokenizer = new Tokenizer(
-        { sourceCodeLocationInfo: true },
-        {
-            onStartTag(token) {
-                add(token);
-                if (Object.hasOwn(TEXT_MODES, token.tagName))
-                    tokenizer.state = TEXT_MODES[token.tagName];
-            },
-            onEndTag: add,
-            onComment: ignore,
-            onDoctype: ignore,
-            onCharacter: ignore,
-            onNullCharacter: ignore,
-            onWhitespaceCharacter: ignore,
-            onEof: ignore,
-        }
+test("SVG's <title> doesn't turn what follows into text", () => {
+    const svg = "<svg><title/></svg>";
+    const saved = "<svg><title></title></svg>\n\n";
+    assert.equal(
+        roundTrip(svg + "<p>Visible <cut>first hidden</p><p>second hidden</cut></p>"),
+        saved + "<p>Visible <cut>first hidden</p><p>second hidden</p></cut>"
     );
-    tokenizer.write(html, true);
-    return tags;
+    assert.equal(roundTrip(svg + "<p>" + TAGS), saved + "<p>" + SAVED);
+});
+
+test('a script\'s "<!--<script>" keeps the next </script> inside it', () => {
+    const html = '<script type="text/html"><!--<script></script/><cut>Template text</cut></script>';
+    assert.equal(roundTrip(html), html);
+});
+
+// ---- Against a real parser -----------------------------------------------
+
+// The [start, end] of every tag, as the real parser and then ours see it. The
+// whole parser, since it tells its tokenizer which elements hold text.
+function realTags(html) {
+    const tags = new Map(); // a tag can be handled twice
+    const add = ({ location }) => tags.set(location.startOffset, location.endOffset);
+    class Recorder extends Parser {
+        onStartTag(token) {
+            add(token);
+            super.onStartTag(token);
+        }
+        onEndTag(token) {
+            add(token);
+            super.onEndTag(token);
+        }
+    }
+    // in a <template>, as the importer parses
+    Recorder.getFragmentParser(null, { sourceCodeLocationInfo: true }).tokenizer.write(html, true);
+    return [...tags];
 }
 
 function ourTags(html) {
@@ -112,7 +106,7 @@ function ourTags(html) {
 
 const agree = (html) => assert.deepEqual(ourTags(html), realTags(html), JSON.stringify(html));
 
-test("tags are found where a browser's tokenizer finds them", () => {
+test("tags are found where a browser finds them", () => {
     [
         "<p title=query='spring>before</p><iframe/><p>after</p>",
         "<!-- note --!><user name=y><poll-1>",
@@ -148,6 +142,69 @@ test("tags are found where a browser's tokenizer finds them", () => {
     ].forEach(agree);
 });
 
+test("a script's text ends where a browser ends it", () => {
+    [
+        '<script type="text/html"><!--<script></script/><cut>Template text</cut></script><b>',
+        "<script><!--></script><b>",
+        "<script><!---><script></script><b>",
+        "<script><!--<script>--></script><b>",
+        "<script><!--<script></script></script><b>",
+        "<script><!--<scripts></script><b>",
+        "<script><!--x--><script></script><b>",
+        "<script><!--<SCRIPT\n></script x><i></script/><b>",
+        "<script><!--<!--<script></script></script><b>",
+        "<script><!--<script --!></script><i>--></script><b>",
+        "<script><script></script><b>",
+        "<script><!--<script><b>",
+    ].forEach(agree);
+});
+
+test("inside <svg> and <math>, and out of them again", () => {
+    [
+        "<svg><title/></svg><b>",
+        "<svg><title><b></b></title></svg><title><i></title><u>",
+        "<svg><style><b></style><script><i></script></svg><textarea><u></textarea><s>",
+        "<svg><textarea></svg><textarea><b></textarea><i>",
+        "<svg/><style><b></style><math/><xmp><i></xmp><u>",
+        "<math><style><b></style></math><style><i></style><u>",
+        "<math><mi><style><b></style></mi><style><i></style></math><u>",
+        "<math><mtext><mglyph><style><b></style></mglyph></mtext></math><u>",
+        '<math><annotation-xml encoding="TEXT/HTML"><style><b></style></annotation-xml></math>',
+        "<math><annotation-xml><style><b></style></annotation-xml></math>",
+        "<math><annotation-xml><svg><title/></svg></annotation-xml><xmp><b></xmp></math>",
+        "<svg><foreignObject><textarea><b></textarea><svg><style><i></style></svg>" +
+            "</foreignObject><style><u></style></svg><xmp><s></xmp><q>",
+        "<svg><desc><title><b></title></desc><title><i></title></svg>",
+        "<svg><foreignObject><p><div></div></foreignObject><style><b></style></svg>",
+        "<svg><foreignObject><br><img></foreignObject><style><b></style></svg>",
+        "<svg><foreignObject></svg><style><b></style></foreignObject><style><i></style>",
+        "<svg><p><style><b></style><i>",
+        "<svg></p><style><b></style><i>",
+        "<svg></br><style><b></style><i>",
+        "<svg><font color=red><style><b></style><i>",
+        "<svg><font x='color='><style><b></style><i>",
+        "<div><svg><g></div><style><b></style><i>",
+        "<div><svg><foreignObject></div><style><b></style></foreignObject><style><i></style>",
+        "<table><tr><td><svg></td></tr></table><style><b></style><i>",
+        "<div><table><tr><td></table><svg></div><style><b></style><i>",
+        "<svg><g a=1/><style><b></style></g><g a='1'/><style><i></style></svg><style><u></style>",
+        "<svg><![CDATA[<b>]]><i></svg><![CDATA[<u>]]><s>",
+        "<svg><script><!--<script></script><b></script></svg><i>",
+    ].forEach(agree);
+});
+
+// Jumbles of the pieces, the same ones every run.
+function jumbles(pieces, count, longest, check) {
+    let seed = 1;
+    const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < count; i++) {
+        let html = "";
+        for (let length = 1 + random(longest); length; length--)
+            html += pieces[random(pieces.length)];
+        check(html);
+    }
+}
+
 test("and in any jumble of the pieces that make that awkward", () => {
     const pieces = [
         ..."< > / ! - = \" ' ? a b".split(" "),
@@ -164,12 +221,17 @@ test("and in any jumble of the pieces that make that awkward", () => {
         "</xmp",
         "<title",
         "</title",
+        "<script",
+        "<script>",
+        "</script",
+        "</script>",
+        "<!--<script>",
     ];
-    let seed = 1; // the same jumbles every run
-    const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
-    for (let i = 0; i < 20000; i++) {
-        let html = "";
-        for (let length = 1 + random(14); length; length--) html += pieces[random(pieces.length)];
-        agree(html);
-    }
+    jumbles(pieces, 20000, 14, agree);
+});
+
+test("and in any nesting of foreign and HTML elements", () => {
+    const names = "svg math title style textarea script foreignObject desc mi g p div".split(" ");
+    const pieces = names.flatMap((name) => [`<${name}>`, `</${name}>`]);
+    jumbles([...pieces, "<g/>", "<title/>", "<br>", "x", "<cut>"], 20000, 12, agree);
 });
