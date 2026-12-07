@@ -545,6 +545,15 @@ test("a pasted poll goes altogether, questions and all", () => {
     }
 });
 
+test("a paste whose slice record isn't a list still goes in", () => {
+    for (const context of ["{}", "null", "5", "&quot;cut&quot;"]) {
+        withEditor("comment", "", ({ id, view }) => {
+            paste(view, `<p data-pm-slice="1 1 ${context}">words</p>`);
+            assert.equal(getHTML(id), "<p>words</p>", context);
+        });
+    }
+});
+
 test("a paste or drop that filters to nothing leaves the selection alone", () => {
     const nothing = [
         '<site-embed id="1"></site-embed>',

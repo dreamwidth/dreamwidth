@@ -18184,6 +18184,8 @@ var DWEditor = (() => {
         context = JSON.parse(m[2]);
       } catch (e) {
       }
+      if (!Array.isArray(context))
+        return el.removeAttribute("data-pm-slice");
       const rebuilds = context.some(
         (name) => name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name)
       );
