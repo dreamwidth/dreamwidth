@@ -1053,9 +1053,13 @@ h2.module-header {
 
 .ContextualPopup {
     background: $*color_entry_background;
-    border: 1px solid $*color_entry_text;
-    color: $*color_entry_text; 
+    color: $*color_entry_text;
     font-size: 1em;
+}
+
+/* two classes, to outrank the jQuery UI theme's widget border */
+.ContextualPopup.ui-widget {
+    border: 2px solid $*color_entry_text;
 }
 
 .ContextualPopup .Userpic {
