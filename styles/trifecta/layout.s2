@@ -1377,14 +1377,14 @@ table.month td {
     }
 
     .entry .header,
-    .entry-poster,
-    .entry-content,
-    .entry .metadata,
+    .no-userpic .entry-poster,
+    .no-userpic .entry-content,
+    .no-userpic .entry .metadata,
     .entry .footer,
     .comment .header,
-    .full .comment .poster,
-    .poster-ip,
-    .comment-content,
+    .no-userpic.full .comment .poster,
+    .no-userpic .poster-ip,
+    .no-userpic .comment-content,
     .comment .footer,
     .comment-pages.toppages {
         margin-inline: 0;
@@ -1397,8 +1397,8 @@ table.month td {
         overflow-wrap: anywhere;
     }
 
-    .entry .userpic,
-    .comment .userpic {
+    .no-userpic .entry .userpic,
+    .no-userpic .comment .userpic {
         float: none;
     }
 
@@ -1414,9 +1414,14 @@ table.month td {
     .entry-content,
     .comment-content,
     .module-content {
-        overflow-x: auto;
         max-width: 100%;
         box-sizing: border-box;
+    }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
     }
 
     .entry-content img,

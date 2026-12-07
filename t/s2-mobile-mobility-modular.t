@@ -102,10 +102,18 @@ for my $layout (qw(mobility modular)) {
 
     for my $kind (qw(entry comment module)) {
         my $content = $rules->{".$kind-content"} // '';
-        like( $content, qr/overflow-x:\s*auto;/, "$layout: $kind overflow scrolls locally" );
-        like( $content, qr/max-width:\s*100%;/,  "$layout: $kind content fits its container" );
+        like( $content, qr/max-width:\s*100%;/, "$layout: $kind content fits its container" );
         like( $content, qr/box-sizing:\s*border-box;/, "$layout: $kind includes padding in width" );
     }
+
+    for my $kind (qw(entry comment)) {
+        unlike( $rules->{".$kind-content"} // '',
+            qr/(?:clear|overflow-x):/, "$layout: $kind text can wrap around its userpic" );
+        like( $rules->{".$kind .contents > .inner"} // '',
+            qr/overflow-x:\s*auto;/, "$layout: wide $kind content scrolls" );
+    }
+    like( $rules->{'.module-content'} // '',
+        qr/overflow-x:\s*auto;/, "$layout: wide module content scrolls" );
 
     if ( $layout eq 'mobility' ) {
         like( $rules->{'.entry .header'} // '',

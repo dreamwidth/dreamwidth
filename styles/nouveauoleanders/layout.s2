@@ -1072,16 +1072,16 @@ $navlinks_css
     }
 
     .entry-content,
-    .comment-content {
-        clear: both;
-    }
-
-    .entry-content,
     .comment-content,
     .module-content {
-        overflow-x: auto;
         max-width: 100%;
         box-sizing: border-box;
+    }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
     }
 
     .entry-content blockquote,

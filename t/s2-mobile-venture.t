@@ -127,15 +127,23 @@ for my $kind (qw(entry comment)) {
     for my $selector ( ".$kind .header", ".$kind .$kind-title" ) {
         like( $rules->{$selector} // '', qr/overflow-wrap:\s*anywhere;/, "$selector wraps" );
     }
-    like(
-        $rules->{".$kind .header > .inner"} // '',
-        qr/display:\s*flow-root;/,
-        "$kind header contains its floated icon"
-    );
     my $icon = $rules->{".$kind .userpic"} // '';
     like( $icon, qr/clear:\s*both;/,     "$kind icon starts below other floats" );
     like( $icon, qr/\bmargin:\s*\.5em;/, "$kind icon does not overlap the subject" );
 }
+
+# Entry text wraps around the icon in the header, so nothing between them may
+# contain the float; comment text has always started below it.
+ok( !exists $rules->{'.entry .header > .inner'}, 'entry header lets its icon float into the text' );
+like(
+    $rules->{'.comment .header > .inner'} // '',
+    qr/display:\s*flow-root;/,
+    'comment header contains its floated icon'
+);
+unlike( $rules->{'.entry-content'} // '', qr/overflow-x:/, 'entry text can wrap around the icon' );
+my $entry_box = $rules->{'.entry > .inner:first-child'} // '';
+like( $entry_box, qr/display:\s*block;/,   'the box around icon and entry text can scroll' );
+like( $entry_box, qr/overflow-x:\s*auto;/, 'wide entry content scrolls' );
 
 like( $rules->{'.comment-wrapper'} // '', qr/min-width:\s*0;/, 'comment wrappers can shrink' );
 like( $rules->{'.comment-depth-10 .dwexpcomment'} // '',
@@ -153,7 +161,9 @@ like( $rules->{'.one-column #content .module'} // '',
 
 for my $selector ( '.entry-content', '.comment-content', '#canvas .module-content' ) {
     my $content = $rules->{$selector} // '';
-    like( $content, qr/overflow-x:\s*auto;/,       "$selector scrolls locally" );
+    if ( $selector ne '.entry-content' ) {
+        like( $content, qr/overflow-x:\s*auto;/, "$selector scrolls locally" );
+    }
     like( $content, qr/max-width:\s*100%;/,        "$selector fits its panel" );
     like( $content, qr/box-sizing:\s*border-box;/, "$selector width includes padding and borders" );
 }

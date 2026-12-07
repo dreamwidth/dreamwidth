@@ -104,18 +104,21 @@ for my $layout (qw(motion nouveauoleanders)) {
 
         for my $kind (qw(entry comment module)) {
             my $content = $rules->{".$kind-content"} // '';
-            like( $content, qr/overflow-x:\s*auto;/, 'scrolls wide ' . $kind . ' content locally' );
-            like( $content, qr/max-width:\s*100%;/,  "$kind content fits its container" );
+            like( $content, qr/max-width:\s*100%;/,        "$kind content fits its container" );
             like( $content, qr/box-sizing:\s*border-box;/, "$kind content width includes padding" );
             if ( $kind ne 'module' ) {
-                like( $content, qr/clear:\s*both;/, "$kind body can use full width below userpic" );
+                unlike( $content, qr/(?:clear|overflow-x):/,
+                    "$kind text can wrap around its userpic" );
+                like( $rules->{".$kind .contents > .inner"} // '',
+                    qr/overflow-x:\s*auto;/, "wide $kind content scrolls" );
                 like(
                     $rules->{".$kind .header"} // '',
                     qr/overflow-wrap:\s*break-word;/,
                     "long $kind subjects wrap"
                 );
-                unlike( $rules->{".$kind .contents"} // '',
-                    qr/overflow/, "$kind userpic wrapper is not a scroll container" );
+            }
+            else {
+                like( $content, qr/overflow-x:\s*auto;/, 'scrolls wide module content locally' );
             }
         }
 

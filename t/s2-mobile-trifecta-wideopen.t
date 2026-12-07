@@ -129,7 +129,13 @@ for my $layout (qw(trifecta wideopen)) {
             my $userpic = declarations_for( $mobile, ".$kind .userpic" );
             if ( $layout eq 'trifecta' ) {
                 like( $header, qr/\bmargin-inline:\s*0;/, "$kind header uses the full width" );
-                like( $userpic, qr/\bfloat:\s*none;/, "$kind icon does not float beside content" );
+                unlike( $userpic, qr/\bfloat:/, "$kind icon keeps the configured side" );
+                like( declarations_for( $mobile, ".no-userpic .$kind .userpic" ),
+                    qr/\bfloat:\s*none;/, "$kind placeholder does not float" );
+                unlike( declarations_for( $mobile, ".$kind-content" ),
+                    qr/\bmargin/, "$kind text keeps its column beside the icon" );
+                like( declarations_for( $mobile, ".no-userpic .$kind-content" ),
+                    qr/\bmargin-inline:\s*0;/, "$kind text without an icon uses the full width" );
             }
             else {
                 like(
@@ -150,8 +156,13 @@ for my $layout (qw(trifecta wideopen)) {
 
         for my $kind (qw(entry comment module)) {
             my $content = declarations_for( $mobile, ".$kind-content" );
-            like( $content, qr/\boverflow-x:\s*auto;/, "$kind content scrolls independently" );
-            like( $content, qr/\bmax-width:\s*100%;/,  "$kind content is bounded by its parent" );
+            my $scroller =
+                $layout eq 'trifecta' && $kind ne 'module'
+                ? ".$kind .contents > .inner"
+                : ".$kind-content";
+            like( declarations_for( $mobile, $scroller ),
+                qr/\boverflow-x:\s*auto;/, "wide $kind content scrolls" );
+            like( $content, qr/\bmax-width:\s*100%;/, "$kind content is bounded by its parent" );
             like( $content, qr/\bbox-sizing:\s*border-box;/, "$kind width includes its padding" );
             my $image = declarations_for( $mobile, ".$kind-content img" );
             like( $image, qr/\bmax-width:\s*100%;/, "$kind images fit their container" );

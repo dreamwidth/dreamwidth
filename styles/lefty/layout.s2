@@ -1141,11 +1141,6 @@ $userpic_css
         overflow-wrap: break-word;
     }
 
-    .entry-content,
-    .comment-content {
-        clear: both;
-    }
-
     #content .module,
     .entry-content,
     .comment-content,
@@ -1154,8 +1149,8 @@ $userpic_css
         max-width: 100%;
     }
 
-    .entry-content,
-    .comment-content,
+    .entry .contents > .inner,
+    .comment .contents > .inner,
     .module-content {
         overflow-x: auto;
     }

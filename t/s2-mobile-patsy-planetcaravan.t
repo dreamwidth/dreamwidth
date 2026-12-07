@@ -125,8 +125,16 @@ for my $layout (qw(patsy planetcaravan)) {
 
         for my $kind (qw(entry comment module)) {
             my $content = declarations_for( $mobile, ".$kind-content" );
-            like( $content, qr/\boverflow-x:\s*auto;/, "$kind content scrolls independently" );
-            like( $content, qr/\bmax-width:\s*100%;/,  "$kind content is bounded by its parent" );
+            if ( $layout eq 'patsy' || $kind eq 'module' ) {
+                like( $content, qr/\boverflow-x:\s*auto;/, "$kind content scrolls independently" );
+            }
+            else {
+                unlike( $content, qr/\b(?:clear|overflow-x):/,
+                    "$kind text can wrap around its userpic" );
+                like( declarations_for( $mobile, ".$kind .contents > .inner" ),
+                    qr/\boverflow-x:\s*auto;/, "wide $kind content scrolls" );
+            }
+            like( $content, qr/\bmax-width:\s*100%;/, "$kind content is bounded by its parent" );
             like( $content, qr/\bbox-sizing:\s*border-box;/, "$kind width includes its padding" );
         }
     };
