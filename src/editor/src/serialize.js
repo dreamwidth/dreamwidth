@@ -136,38 +136,18 @@ const INLINE_PARENTS = new Set([
 
 const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
 
-// For rewriting tags in source before a browser parses it. Comments and
-// raw-text elements are matched only to be passed over whole, so what looks
-// like a tag inside one, or inside an attribute's value, isn't taken for one.
-// A quote opens a value only after "=", and one never closed runs to the end.
-const IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
-const SOURCE_TOKEN = new RegExp(
-    [
-        /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
-        /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
-        "(</?[a-z]" + IN_TAG + ">)", // a tag
-        "</?[a-z]" + IN_TAG + "=\\s*[\"'][\\s\\S]*", // one with a value never closed
-    ].join("|"),
-    "gi"
-);
-
-// Replace each real start and end tag in html with what fn returns for it.
-export function replaceTags(html, fn) {
-    return html.replace(SOURCE_TOKEN, (m, raw, tag) => (tag ? fn(tag) : m));
-}
-
 // Rewrite DW user tags into balanced placeholder elements the browser can
 // parse without swallowing trailing content. Handles <user name= >,
 // <lj user= >, <lj comm= >, optional self-closing slashes, and stray close
 // tags. The lookahead keeps <lj-cut> etc. from matching. The original tag
 // name rides along so restoreUserTags can undo this inside raw chunks.
 export function balanceUserTags(html) {
-    return replaceTags(html, (tag) => {
-        if (/^<\/(?:lj|user)>$/i.test(tag)) return "";
-        const m = /^<(user|lj)(?=[\s/>])([\s\S]*?)\/?>$/i.exec(tag);
-        if (!m) return tag;
-        return '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>";
-    });
+    return html
+        .replace(/<\/(?:lj|user)>/gi, "")
+        .replace(
+            /<(user|lj)(?=[\s/>])([^>]*?)\/?>/gi,
+            (m, tag, attrs) => '<dw-user data-dw-tag="' + tag.toLowerCase() + '"' + attrs + "></dw-user>"
+        );
 }
 
 // A posted poll is stored as a placeholder tag, <poll-123>, which is never
@@ -175,20 +155,36 @@ export function balanceUserTags(html) {
 // would take it for an element still open and put everything after it inside,
 // so it's swapped for a closed placeholder before parsing.
 function balancePollTags(html) {
-    return replaceTags(html, (tag) => {
-        const m = /^<((?:lj-)?poll-\d+)>$/.exec(tag);
-        return m ? '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>' : tag;
-    });
+    return html.replace(
+        /<((?:lj-)?poll-\d+)>/g,
+        (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'
+    );
 }
 
 // To the site, which reads tags, <site-embed id="1"/> is a whole embed. A
 // browser takes it for one still open and puts everything after it inside, so
 // it's swapped for a closed placeholder holding the tag as written.
+//
+// Comments, raw-text elements and every other tag are matched as well, only to
+// be passed over whole: what looks like an embed inside one of them, such as in
+// an attribute's value, isn't a tag. A quote opens a value only after "=", and
+// one never closed runs to the end.
+const IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
+const VOID_EMBED = new RegExp(
+    [
+        /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
+        /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
+        "(<(?:site|lj)-embed(?=[\\s/])" + IN_TAG + "/>)",
+        "</?[a-z]" + IN_TAG + "(?:=\\s*[\"'][\\s\\S]*|>)?",
+    ].join("|"),
+    "gi"
+);
+
 function balanceVoidEmbeds(html) {
-    return replaceTags(html, (tag) =>
-        /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag)
-            ? '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>'
-            : tag
+    return html.replace(VOID_EMBED, (m, raw, embed) =>
+        embed
+            ? '<dw-void-embed data-dw-src="' + encodeURIComponent(embed) + '"></dw-void-embed>'
+            : m
     );
 }
 
@@ -1241,7 +1237,7 @@ export function exportHTML(schema, doc, opts) {
             document.createTextNode("\u0001DWRAW" + ph.getAttribute("data-key") + "\u0001")
         );
     });
-    let markup = replaceTags(div.innerHTML, (tag) => (tag == "</user>" ? "" : tag));
+    let markup = div.innerHTML.replace(/<\/user>/g, "");
     // Casual HTML: each list item on its own line. A newline between items
     // would be a <br /> in the list, so it goes inside the tags instead,
     // where it's only whitespace: <ul\n><li>one</li\n><li>two</li\n></ul>.
