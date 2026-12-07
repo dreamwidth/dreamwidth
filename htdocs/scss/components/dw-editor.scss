@@ -1,7 +1,7 @@
 /* htdocs/scss/components/dw-editor.scss
  *
  * Styles for the rich text editor (DWEditor / ProseMirror).
- * Used on the entry forms when the "Rich Text" format is selected.
+ * Used on the entry and comment forms when the "Rich Text" format is selected.
  *
  * Colors come from custom properties (--dw-editor-*), which each site scheme
  * sets from its own form colors in skins/_skin-colors.scss. The fallbacks
@@ -16,6 +16,8 @@
  * the same terms as Perl itself.  For a copy of the license, please reference
  * 'perldoc perlartistic' or 'perldoc perlgpl'.
  */
+
+@import "foundation/base";
 
 /* === ProseMirror base styles (from prosemirror-view/style/prosemirror.css) === */
 
@@ -127,6 +129,35 @@ img.ProseMirror-separator {
     // Markup carried through from an existing entry keeps its own style
     // attributes; keep position:fixed/absolute ones from escaping the editor.
     contain: paint;
+}
+
+/* Disregard a width left by desktop resizing when the form is narrow. */
+@media #{$small-only} {
+    #js-post-entry .dw-editor .ProseMirror {
+        min-width: 100%;
+        max-width: 100%;
+    }
+}
+
+/* The frame takes the box's width, so the toolbar follows. Inline-size
+ * containment keeps the toolbar and the entry's own content (a wide table or
+ * image) from setting that width. */
+@supports (contain: inline-size) {
+    @media #{$medium-up} {
+        #js-post-entry .dw-editor {
+            width: fit-content;
+            min-width: 100%;
+        }
+
+        #js-post-entry .dw-editor-toolbar {
+            contain: inline-size;
+        }
+
+        #js-post-entry .dw-editor .ProseMirror {
+            resize: both;
+            contain: paint inline-size;
+        }
+    }
 }
 
 .dw-editor .ProseMirror p {
@@ -242,6 +273,34 @@ img.ProseMirror-separator {
     font-weight: bold;
     letter-spacing: 0.02em;
     text-align: center;
+}
+
+/* === Comment forms === */
+
+/* The height of a comment's text box, for when there isn't one on the page to
+ * measure (the quick reply form before it's opened). */
+.dw-editor.dw-editor-comment .ProseMirror {
+    height: 12em;
+}
+
+.dw-editor-comment .ProseMirror img {
+    max-width: 100%;
+}
+
+// The reply forms give their controls margins; the toolbar has none.
+#qrformdiv .dw-editor-toolbar {
+    button,
+    select,
+    input {
+        margin: 0;
+    }
+}
+
+// An anonymous commenter's image: its address, looking like the link it will
+// be shown as.
+.dw-editor-image-link {
+    text-decoration: underline;
+    word-break: break-all;
 }
 
 /* === Toolbar === */

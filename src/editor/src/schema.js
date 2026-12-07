@@ -416,26 +416,19 @@ const nodes = {
         definingAsContext: true,
         isolating: true,
         parseDOM: [{ tag: "div[data-dw-mixed]", getAttrs: extraOf }],
+        // The live view and the clipboard; serialize.js draws it for export.
+        // The live element gets formatting and direction only: an imported
+        // class or attribute could hide it or stop it being edited. The rest
+        // rides in data-dw-x, which copy and paste read.
         toDOM(node) {
             const extra = node.attrs.extra;
-            if (!render.raw) {
-                // The live element gets formatting and direction only: an
-                // imported class or attribute could hide it or stop it being
-                // edited. The rest rides in data-dw-x, which copy and paste
-                // read.
-                const attrs = { "data-dw-mixed": "1" };
-                const style = formatStyle(wrapperStyle(extra));
-                if (style) attrs.style = style;
-                const dir = wrapperDirection(extra);
-                if (dir) attrs.dir = dir;
-                if (extra) attrs["data-dw-x"] = JSON.stringify(extra);
-                return ["div", attrs, 0];
-            }
-            // Set one at a time: an attribute spec would rewrite the style.
-            const dom = document.createElement("div");
-            Object.keys(extra || {}).forEach((name) => dom.setAttribute(name, extra[name]));
-            dom.dwMixed = true;
-            return { dom, contentDOM: dom };
+            const attrs = { "data-dw-mixed": "1" };
+            const style = formatStyle(wrapperStyle(extra));
+            if (style) attrs.style = style;
+            const dir = wrapperDirection(extra);
+            if (dir) attrs.dir = dir;
+            if (extra) attrs["data-dw-x"] = JSON.stringify(extra);
+            return ["div", attrs, 0];
         },
     },
 

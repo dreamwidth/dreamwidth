@@ -117,6 +117,13 @@ for my $layout (qw(trifecta wideopen)) {
             like( declarations_for( $mobile, '.page-read .entry' ),
                 qr/\bpadding-inline:\s*0;/, 'entry pages also give back the reserved icon column' );
         }
+        else {
+            like(
+                declarations_for( $mobile, '.comment' ),
+                qr/\bpadding-inline:\s*max\(0px,\s*calc\(1em - 8px\)\);/,
+                'comments give back the width the canvas gutter takes'
+            );
+        }
 
         for my $kind (qw(entry comment)) {
             my $header = declarations_for( $mobile, ".$kind .header" );

@@ -1,8 +1,9 @@
 // src/editor/src/nodeviews.js
 //
-// In-editor rendering for the Dreamwidth-specific nodes. These control only
-// what the editor shows while writing; the stored markup comes from the
-// schema's toDOM via serialize.js.
+// In-editor rendering for the Dreamwidth-specific nodes (and, for anonymous
+// commenters, anything that would load an image). These control only what the
+// editor shows while writing; the stored markup comes from the schema's toDOM
+// via serialize.js.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -15,6 +16,8 @@
 
 import { Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
+import { DOMSerializer } from "prosemirror-model";
+import { safeForView, schema } from "./schema.js";
 
 // <cut>: a bordered region whose header holds the cut's link text, editable
 // in place.
@@ -316,15 +319,83 @@ export class HtmlInlineView {
     }
 }
 
-export function buildNodeViews(options) {
+// An anonymous comment shows an image as a link, so the editor does the same:
+// the address as plain text. No <img> is made, so nothing is fetched.
+export class ImageLinkView {
+    constructor(node, strings) {
+        this.strings = strings;
+        this.dom = document.createElement("span");
+        this.dom.className = "dw-editor-image-link";
+        this.dom.contentEditable = "false";
+        this.render(node);
+    }
+
+    render(node) {
+        const src = node.attrs.src;
+        this.dom.textContent = safeForView(src) ? src : this.strings.image;
+        this.dom.title = node.attrs.alt || "";
+    }
+
+    update(node) {
+        if (node.type.name != "image") return false;
+        this.render(node);
+        return true;
+    }
+}
+
+// What a style value can load an image with. var() counts because a custom
+// property can carry the url().
+const CSS_LOADS = /url\(|image-set\(|var\(/i;
+
+// Take what would load an image off a drawn element, before it's in the page.
+// Reading the declarations back from the element's own style object means the
+// browser has already resolved any escapes and comments in the source.
+function stopLoads(el) {
+    el.removeAttribute("background");
+    if (!el.hasAttribute("style")) return;
+    Array.from(el.style).forEach((prop) => {
+        if (CSS_LOADS.test(el.style.getPropertyValue(prop))) el.style.removeProperty(prop);
+    });
+    // A shorthand holding var() has no value of its own to find that way.
+    if (CSS_LOADS.test(el.style.cssText)) el.removeAttribute("style");
+}
+
+// An anonymous comment gets no images, so neither does a style or a table
+// background that came in with its source. Only the drawn element changes;
+// the node or mark keeps its attributes.
+function drawWithoutLoads(item, inline) {
+    const drawn = DOMSerializer.renderSpec(
+        document,
+        item.type.spec.toDOM(item, inline),
+        null,
+        item.attrs
+    );
+    [drawn.dom, ...drawn.dom.querySelectorAll("*")].forEach(stopLoads);
+    return drawn;
+}
+
+// The view's nodeViews and markViews for a profile.
+export function buildViews(options) {
     const strings = options.strings;
     const icons = options.icons;
-    return {
+    const nodeViews = {
         cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
         user: (node) => new UserView(node, icons),
         html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
         html_inline: (node) => new HtmlInlineView(node),
     };
+    const markViews = {};
+    if (options.profile == "anon") {
+        nodeViews.image = (node) => new ImageLinkView(node, strings);
+        Object.values(schema.nodes).forEach((type) => {
+            if (type.spec.toDOM && !nodeViews[type.name])
+                nodeViews[type.name] = (node) => drawWithoutLoads(node);
+        });
+        Object.values(schema.marks).forEach((type) => {
+            markViews[type.name] = (mark, view, inline) => drawWithoutLoads(mark, inline);
+        });
+    }
+    return { nodeViews, markViews };
 }
 
 // A cut that starts partway through a paragraph: its link text goes where the

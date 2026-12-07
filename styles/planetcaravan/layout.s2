@@ -818,6 +818,42 @@ $navlinks_css
     .entry .contents > .inner, .comment .contents > .inner, .module-content {
         overflow-x: auto;
     }
+
+    /* Core2 moves comment text below the userpic when less than this width is free beside it. */
+    .comment-content:before { width: min(8em, 100%); }
+
+    /* The commenter line takes the space beside the userpic, or moves below it with the text. */
+    .comment-wrapper.full.has-userpic .comment-poster {
+        display: flow-root;
+        min-width: min(100%, calc(8em + 12px));
+        margin-left: 0;
+        text-indent: 1em;
+        overflow-wrap: break-word;
+        overflow-wrap: anywhere;
+    }
+
+    /* A long username wraps with the profile icon still beside its first line. */
+    .comment-wrapper.full.has-userpic .comment-poster .ljuser {
+        display: inline-flex;
+        align-items: baseline;
+        max-width: 100%;
+        text-indent: 0;
+    }
+
+    .comment-wrapper.full.has-userpic .comment-poster .ljuser a:first-child { flex: none; }
+
+    .comment-wrapper.full.has-userpic .comment-poster .ljuser a + a {
+        min-width: 0;
+        white-space: normal;
+    }
+
+    /* A floated IP address too wide for that space would land in the middle of the text. */
+    .comment-wrapper.full.has-userpic .poster-ip {
+        display: block;
+        float: none;
+    }
+
+    .comment-wrapper.full.has-userpic .poster-ip + .comment-content { margin-top: .25em; }
 }
 
     """;

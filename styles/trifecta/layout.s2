@@ -1372,6 +1372,11 @@ table.month td {
         padding-inline: 8px;
     }
 
+    /* The canvas gutter comes out of the comment's padding, so text keeps its width. */
+    .comment {
+        padding-inline: max(0px, calc(1em - 8px));
+    }
+
     #header-content {
         border-right: 0;
     }

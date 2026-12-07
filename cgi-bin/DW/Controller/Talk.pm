@@ -202,6 +202,10 @@ sub talkpost_do_handler {
     # Track form_auth specially, since we want to bail on some things if it fails.
     my $form_auth_ok = 0;
 
+    # Whether this browser wrote what's in $POST. If it may not have (anything
+    # can be sent here from another site), the redisplayed form mustn't render it.
+    my $own_draft = 0;
+
     # First, make sure we've got POST data and confirm that it's from a legit
     # local form (and not some CSRF shenanigans). Usually that's a real POST,
     # but sometimes it's a saved POST that we set aside while an OpenID
@@ -209,6 +213,7 @@ sub talkpost_do_handler {
     if ( $r->did_post ) {
         $form_auth_ok = LJ::check_form_auth( $POST->{lj_form_auth} );
         push @errors, LJ::Lang::ml('/talkpost_do.tt.error.invalidform') unless $form_auth_ok;
+        $own_draft = $form_auth_ok;
     }
     elsif ( my $mode = $GET->{'openid.mode'} ) {
 
@@ -270,6 +275,10 @@ sub talkpost_do_handler {
             unless defined $pendkey && $pendkey eq $GET->{pendkey};
 
         $POST = $penddata->{form};
+
+        # Any browser can be sent to this URL, so a saved draft is only its own
+        # if the form auth saved with it is.
+        $own_draft = LJ::check_form_auth( $POST->{lj_form_auth} );
 
         # Not fatal, maybe just decided to be someone else for this comment:
         push @errors, "You chose to cancel your identity verification"
@@ -434,6 +443,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => @errors ? \@errors : undef,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
 
@@ -454,10 +464,16 @@ sub talkpost_do_handler {
         my $dbcr = LJ::get_cluster_def_reader($journalu);
         return error_ml('/talkpost_do.tt.error.nodb') unless $dbcr;
 
-        $sth = $dbcr->prepare(
-            "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
-        $sth->execute( $journalu->{userid}, $POST->{itemid} + 0 );
-        $parpost = $sth->fetchrow_hashref;
+        # Only a parent on this entry that the form's viewer can see, as on the
+        # reply page: the form offers to unscreen one it's told is screened.
+        if (   $parenttalkid
+            && $entry->visible_comment( $parenttalkid * 256 + $entry->anum, LJ::get_remote() ) )
+        {
+            $sth = $dbcr->prepare(
+                "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
+            $sth->execute( $journalu->{userid}, $parenttalkid );
+            $parpost = $sth->fetchrow_hashref;
+        }
 
         # yer a reply page, Harry. (keep consistent behavior by loading same
         # JS/CSS as journal pages.)
@@ -477,6 +493,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => \@errors,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
         $vars->{title} = '.title.error';
@@ -903,11 +920,13 @@ sub preview_comment_args {
     my $cleansubject = $comment->{subject};
     LJ::CleanHTML::clean_subject( \$cleansubject );
 
-    my $cleanbody = $comment->{body};
+    my $cleanbody    = $comment->{body};
+    my $anon_comment = LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal );
     LJ::CleanHTML::clean_comment(
         \$cleanbody,
         {
-            anon_comment => LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal ),
+            anon_comment => $anon_comment,
+            nocss        => $anon_comment,
             preformatted => $comment->{preformat},
             admin_post   => $comment->{admin_post},
             editor       => $comment->{editor},
