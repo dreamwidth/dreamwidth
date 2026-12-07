@@ -45,6 +45,7 @@ import { buildToolbar } from "./menu.js";
 import { trailingNode, appendTrailingParagraph } from "./trailingnode.js";
 import { pastePlugin, insertRawBlock } from "./paste.js";
 import { newImage } from "./image.js";
+import { imageResize } from "./imageresize.js";
 
 export { imageSizeFields } from "./image.js";
 
@@ -224,6 +225,7 @@ export function mount(id, opts) {
             activeHtmlBlock(),
             cutJoins(schema),
             cutChips(strings),
+            imageResize(),
         ],
     });
 
