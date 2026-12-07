@@ -7502,10 +7502,10 @@ var DWEditor = (() => {
       super(parent, node, outerDeco, innerDeco, dom, null, nodeDOM, view, 0);
     }
     parseRule() {
-      let skip = this.nodeDOM.parentNode;
-      while (skip && skip != this.dom && !skip.pmIsDeco)
-        skip = skip.parentNode;
-      return { skip: skip || true };
+      let skip2 = this.nodeDOM.parentNode;
+      while (skip2 && skip2 != this.dom && !skip2.pmIsDeco)
+        skip2 = skip2.parentNode;
+      return { skip: skip2 || true };
     }
     update(node, outerDeco, innerDeco, view) {
       if (this.dirty == NODE_DIRTY || this.dirty != NOT_DIRTY && !this.inParent() || !node.sameMarkup(this.node))
@@ -10662,9 +10662,9 @@ var DWEditor = (() => {
       return desc.parseRule();
     } else if (dom.nodeName == "BR" && dom.parentNode) {
       if (safari && /^(ul|ol)$/i.test(dom.parentNode.nodeName)) {
-        let skip = document.createElement("div");
-        skip.appendChild(document.createElement("li"));
-        return { skip };
+        let skip2 = document.createElement("div");
+        skip2.appendChild(document.createElement("li"));
+        return { skip: skip2 };
       } else if (dom.parentNode.lastChild == dom || safari && /^(tr|table)$/i.test(dom.parentNode.nodeName)) {
         return { ignore: true };
       }
@@ -15002,6 +15002,102 @@ var DWEditor = (() => {
   };
   var schema = new Schema({ nodes, marks });
 
+  // src/tags.js
+  var TEXT_ONLY = new Set(
+    "iframe noembed noframes noscript plaintext script style textarea title xmp".split(" ")
+  );
+  var TAG_NAME = /[^\t\n\f\r />]*/y;
+  var BEFORE_ATTRIBUTE = /[\t\n\f\r /]*/y;
+  var ATTRIBUTE_NAME = /[^\t\n\f\r />][^\t\n\f\r />=]*/y;
+  var SPACE = /[\t\n\f\r ]*/y;
+  var UNQUOTED_VALUE = /[^\t\n\f\r >]*/y;
+  function skip(pattern, html, i) {
+    pattern.lastIndex = i;
+    return pattern.test(html) ? pattern.lastIndex : i;
+  }
+  function pastNext(html, i) {
+    const at = html.indexOf(">", i);
+    return at < 0 ? html.length : at + 1;
+  }
+  function commentEnd(html, start) {
+    const from2 = start + "<!--".length;
+    if (html[from2] == ">")
+      return from2 + 1;
+    if (html.startsWith("->", from2))
+      return from2 + 2;
+    const end = /--!?>/g;
+    end.lastIndex = from2;
+    return end.test(html) ? end.lastIndex : html.length;
+  }
+  function tagEnd(html, i) {
+    for (; ; ) {
+      i = skip(BEFORE_ATTRIBUTE, html, i);
+      if (i >= html.length)
+        return -1;
+      if (html[i] == ">")
+        return i + 1;
+      i = skip(SPACE, html, skip(ATTRIBUTE_NAME, html, i));
+      if (html[i] != "=")
+        continue;
+      i = skip(SPACE, html, i + 1);
+      if (html[i] == '"' || html[i] == "'") {
+        const close2 = html.indexOf(html[i], i + 1);
+        if (close2 < 0)
+          return -1;
+        i = close2 + 1;
+      } else {
+        i = skip(UNQUOTED_VALUE, html, i);
+      }
+    }
+  }
+  function textEnd(html, i, name) {
+    if (name == "plaintext")
+      return html.length;
+    const end = new RegExp("</" + name + "(?=[\\t\\n\\f\\r />])", "gi");
+    end.lastIndex = i;
+    const found2 = end.exec(html);
+    return found2 ? found2.index : html.length;
+  }
+  function replaceTags(html, fn) {
+    let out = "";
+    let copied = 0;
+    let at = 0;
+    while ((at = html.indexOf("<", at)) >= 0) {
+      if (html.startsWith("<!--", at)) {
+        at = commentEnd(html, at);
+        continue;
+      }
+      if (html[at + 1] == "!" || html[at + 1] == "?") {
+        at = pastNext(html, at + 2);
+        continue;
+      }
+      const closing = html[at + 1] == "/";
+      const nameStart = at + (closing ? 2 : 1);
+      if (!/[a-zA-Z]/.test(html.charAt(nameStart))) {
+        at = closing && nameStart < html.length ? pastNext(html, nameStart) : at + 1;
+        continue;
+      }
+      const nameEnd = skip(TAG_NAME, html, nameStart);
+      const end = tagEnd(html, nameEnd);
+      if (end < 0)
+        break;
+      const tag = html.slice(at, end);
+      const replacement = fn(tag, at);
+      if (replacement !== tag) {
+        out += html.slice(copied, at) + replacement;
+        copied = end;
+      }
+      at = end;
+      const name = html.slice(nameStart, nameEnd).toLowerCase();
+      if (closing || !TEXT_ONLY.has(name))
+        continue;
+      if (replacement !== tag && replacement.toLowerCase().endsWith(`</${name}>`))
+        continue;
+      at = textEnd(html, at, name);
+    }
+    return out + html.slice(copied);
+  }
+
   // src/serialize.js
   var RAW_BLOCK_TAGS = /* @__PURE__ */ new Set([
     "table",
@@ -15082,21 +15178,6 @@ var DWEditor = (() => {
     "dw-user"
   ]);
   var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
-  var IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
-  var SOURCE_TOKEN = new RegExp(
-    [
-      /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
-      /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
-      "(</?[a-z]" + IN_TAG + ">)",
-      // a tag
-      "</?[a-z]" + IN_TAG + `=\\s*["'][\\s\\S]*`
-      // one with a value never closed
-    ].join("|"),
-    "gi"
-  );
-  function replaceTags(html, fn) {
-    return html.replace(SOURCE_TOKEN, (m, raw, tag) => tag ? fn(tag) : m);
-  }
   function balanceUserTags(html) {
     return replaceTags(html, (tag) => {
       if (/^<\/(?:lj|user)>$/i.test(tag))
@@ -15336,10 +15417,19 @@ var DWEditor = (() => {
       setJoin(cut, "tail", tail);
   }
   function restoreUserTags(html) {
-    return html.replace(
-      /<dw-user data-dw-tag="(user|lj)"([^>]*)><\/dw-user>/g,
-      (m, tag, attrs) => "<" + tag + attrs + ">"
-    ).replace(
+    let open = 0;
+    const users = replaceTags(html, (tag) => {
+      const m = /^<dw-user data-dw-tag="(user|lj)"([\s\S]*)>$/.exec(tag);
+      if (m) {
+        open++;
+        return "<" + m[1] + m[2] + ">";
+      }
+      if (tag != "</dw-user>" || !open)
+        return tag;
+      open--;
+      return "";
+    });
+    return users.replace(
       /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
       (m, tag) => "<" + tag + ">"
     ).replace(
@@ -17855,10 +17945,10 @@ var DWEditor = (() => {
         return null;
       const fullStart = start + match[0].indexOf(match[1]);
       const textStart = fullStart + match[1].indexOf(match[2]);
-      const textEnd = textStart + match[2].length;
+      const textEnd2 = textStart + match[2].length;
       let tr = state.tr;
-      if (textEnd < end)
-        tr.delete(textEnd, end);
+      if (textEnd2 < end)
+        tr.delete(textEnd2, end);
       if (textStart > fullStart)
         tr.delete(fullStart, textStart);
       tr.addMark(fullStart, fullStart + match[2].length, markType.create());

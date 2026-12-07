@@ -17,6 +17,7 @@ editor's output is untrusted input like any other.
 | `src/schema.js` | Document schema, including DW-specific nodes (`cut`, `user`, `html_block`), tables (`prosemirror-tables`), the `text_style` mark (color, highlight, size), and the generic pieces that carry unmodeled markup (`extra` attributes, `html_textblock`, `html_container`, `html_mark`, `html_inline`) |
 | `src/serialize.js` | HTML import/export: `<user>` tag balancing, the import pre-pass that preserves unknown markup, casual-HTML/Markdown conversion, raw-HTML block capture |
 | `src/paste.js` | Entries: pasted poll/embed markup becomes an HTML block. Comments: paste, drop and clipboard handling; `insertRawBlock` |
+| `src/tags.js` | Finds the tags in HTML source as the browser would, for rewriting them before it parses |
 | `src/pastefilter.js` | Cuts pasted or dropped content down to what a comment can hold |
 | `src/nodeviews.js` | In-editor rendering for cut tags, user mentions, and HTML blocks |
 | `src/mentions.js` | `@username` autocomplete (circle-scoped; see `/__rpc_general?mode=list_circle`) |
