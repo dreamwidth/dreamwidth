@@ -181,33 +181,58 @@ my %comment_strings = (
     converting           => 'converting',
 );
 
-# JSON for the comment forms' editor script (js/pages/comment/editor.js), which
-# the templates put in a data attribute. $remote is the viewer, if logged in.
-sub comment_config {
-    my ($remote) = @_;
+# The comment strings a form needs before the editor has been downloaded.
+my @page_strings = qw( converting cancel convertFailed markdownConfirm );
+
+# { name => text } for those of %comment_strings, looked up in one go.
+sub _strings {
+    my ( $lang, @names ) = @_;
+
+    my %code = map { $_ => "/entry/form.tt.rte.$comment_strings{$_}" } @names;
+    my $text = LJ::Lang::get_text_multi( $lang, undef, [ values %code ] );
 
     my %strings;
-    while ( my ( $name, $key ) = each %comment_strings ) {
+    foreach my $name (@names) {
+        my $code = $code{$name};
 
-        # [[id]] is filled in by the editor
-        $strings{$name} = LJ::Lang::ml( "/entry/form.tt.rte.$key", { id => '[[id]]' } );
+        # get_text also picks up a string that's only in the .text file so far.
+        # Any [[variable]] stays as it is, for the editor to fill in.
+        $strings{$name} =
+              LJ::Lang::is_missing_string( $text->{$code} )
+            ? LJ::Lang::get_text( $lang, $code )
+            : $text->{$code};
     }
+    return \%strings;
+}
+
+# JSON for the comment forms' editor script (js/pages/comment/editor.js), which
+# the templates put in a data attribute of every page with a comment form, so it
+# holds only what's needed before rich text is chosen. $remote is the viewer, if
+# logged in.
+sub comment_config {
+    my ($remote) = @_;
+    my $lang = LJ::Lang::get_effective_lang();
 
     return to_json(
         {
-            strings     => \%strings,
-            icons       => user_icons(),
+            strings     => _strings( $lang, @page_strings ),
+            resources   => "/__rpc_comment_editor?lang=" . LJ::eurl($lang),
             allowedTags => [ LJ::CleanHTML::get_okay_comment_tags() ],
-
-            # @mention suggestions come from the viewer's own circle
-            circleUrl => $remote ? '/__rpc_general?mode=list_circle' : '',
-            openid    => LJ::JSON->to_boolean( $remote && $remote->is_identity ),
+            circleUrl   => $remote ? '/__rpc_general?mode=list_circle' : '',
+            openid      => LJ::JSON->to_boolean( $remote && $remote->is_identity ),
 
             # loaded only once rich text is wanted
             js  => LJ::res_url('js/vendor/dw-editor.js'),
             css => LJ::res_url('stc/css/components/dw-editor.css'),
         }
     );
+}
+
+# The rest of what the comment editor needs, fetched along with it: every label
+# and the user-chip icons, in $lang.
+sub comment_resources {
+    my ($lang) = @_;
+    return { strings => _strings( $lang, keys %comment_strings ), icons => user_icons() };
 }
 
 1;

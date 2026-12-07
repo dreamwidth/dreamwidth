@@ -42,8 +42,9 @@ with_fake_memcache {
     no warnings 'redefine';
     local *LJ::gearman_client = sub { return $gearman };
 
-    my $icons = DW::RichText::comment_config(undef);
-    ok( $icons, "built the comment editor's config" );
+    # what a reply form builds, and what its editor then asks for
+    ok( DW::RichText::comment_config(undef),   "built the comment editor's config" );
+    ok( DW::RichText::comment_resources('en'), "and its resources" );
 
     # An account lookup leaves a cache entry behind, found or not.
     my @looked_up = grep {

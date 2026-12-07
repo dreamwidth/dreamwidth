@@ -6,9 +6,10 @@
  * the format select is on 'rte1', and unmounts it (writing the HTML back into
  * the box) for any other format.
  *
- * The editor and its stylesheet are only downloaded once rich text is wanted.
- * Until they arrive the old format stays selected with the old text in the box,
- * so whatever is posted in the meantime still means what it says.
+ * The editor, its stylesheet, and its labels and icons are only downloaded once
+ * rich text is wanted. Until they all arrive the old format stays selected with
+ * the old text in the box, so whatever is posted in the meantime still means
+ * what it says.
  *
  * Who the comment is from picks the toolbar: anonymous commenters get the
  * smaller one.
@@ -24,41 +25,58 @@
  */
 
 (function () {
-    var loads = {};         // url -> promise of that script or stylesheet
-    var loaded = false;     // both are here
+    var loads = {};         // url -> promise of what's there
+    var resources = null;   // the labels and icons, once all of it is here
 
-    function loadOnce(url, element) {
+    function loadOnce(url, load) {
         if (!loads[url]) {
-            loads[url] = new Promise(function (resolve, reject) {
-                var el = element(url);
-                el.onload = resolve;
-                el.onerror = function () {
-                    el.parentNode.removeChild(el);
-                    delete loads[url];      // so that it can be tried again
-                    reject(new Error('could not load ' + url));
-                };
-                document.head.appendChild(el);
+            loads[url] = load(url).catch(function (error) {
+                delete loads[url];      // so that it can be tried again
+                throw error;
             });
         }
         return loads[url];
     }
 
+    function addElement(element) {
+        return new Promise(function (resolve, reject) {
+            element.onload = resolve;
+            element.onerror = function () {
+                element.parentNode.removeChild(element);
+                reject(new Error('could not load ' + (element.src || element.href)));
+            };
+            document.head.appendChild(element);
+        });
+    }
+
+    function loadScript(url) {
+        var script = document.createElement('script');
+        script.src = url;
+        return addElement(script);
+    }
+
+    function loadStylesheet(url) {
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = url;
+        return addElement(link);
+    }
+
+    function loadJSON(url) {
+        return window.fetch(url, { credentials: 'same-origin' }).then(function (response) {
+            if (!response.ok) throw new Error('could not load ' + url);
+            return response.json();
+        });
+    }
+
     function loadEditor(conf) {
         return Promise.all([
-            loadOnce(conf.js, function (url) {
-                var script = document.createElement('script');
-                script.src = url;
-                return script;
-            }),
-            loadOnce(conf.css, function (url) {
-                var link = document.createElement('link');
-                link.rel = 'stylesheet';
-                link.href = url;
-                return link;
-            })
-        ]).then(function () {
+            loadOnce(conf.resources, loadJSON),
+            loadOnce(conf.js, loadScript),
+            loadOnce(conf.css, loadStylesheet)
+        ]).then(function (arrived) {
             if (!window.DWEditor) throw new Error('no editor');
-            loaded = true;
+            resources = arrived[0];
         });
     }
 
@@ -109,8 +127,8 @@
                     profile: profile(),
                     allowedTags: conf.allowedTags,
                     circleUrl: conf.circleUrl,
-                    strings: conf.strings,
-                    icons: conf.icons,
+                    strings: resources.strings,
+                    icons: resources.icons,
                     fromFormat: fromFormat,
                     autolink: autolink()
                 });
@@ -210,7 +228,7 @@
                 return;
             }
 
-            if (loaded) {
+            if (resources) {
                 if (mount(prev)) {
                     lastFormat = format;
                 } else {

@@ -1,7 +1,7 @@
 // src/editor/test/commentglue.test.js
 //
-// htdocs/js/pages/comment/editor.js when the editor can't be mounted over the
-// text: the format and the text must go on matching.
+// htdocs/js/pages/comment/editor.js when the editor can't be downloaded or
+// mounted over the text: the format and the text must go on matching.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -37,12 +37,18 @@ async function commentForm(format) {
     document.body.textContent = "";
     const config = JSON.stringify({
         strings: { converting: "converting", cancel: "cancel", convertFailed: "failed" },
-        icons: {},
+        resources: "/resources",
         allowedTags: [],
         circleUrl: "",
         js: "/editor.js",
         css: "/editor.css",
     });
+    const requests = [];
+    const answer = { ok: true };
+    window.fetch = async (url) => {
+        requests.push(url);
+        return { ok: answer.ok, json: async () => ({ strings: {}, icons: {} }) };
+    };
     document.body.innerHTML =
         '<form><div hidden></div><div><textarea name="body" id="body"></textarea></div>' +
         '<select name="prop_editor"><option>html_casual1</option><option>rte1</option>' +
@@ -61,7 +67,7 @@ async function commentForm(format) {
         document.head.querySelectorAll("script, link").forEach((el) => el.onload());
         await tick();
     };
-    return { textarea, select, alerts, arrive };
+    return { textarea, select, alerts, arrive, answer, requests };
 }
 
 function choose(select, format) {
@@ -75,6 +81,22 @@ function assertUnmounted(textarea) {
     assert.equal(textarea.readOnly, false);
     assert.equal(document.querySelector(".dw-editor, .dw-editor-busy"), null);
 }
+
+test("rich text waits for its labels, and can be tried again without them", async () => {
+    const { textarea, select, alerts, arrive, answer, requests } =
+        await commentForm("html_casual1");
+
+    answer.ok = false;
+    choose(select, "rte1");
+    await arrive();
+    assert.equal(select.value, "html_casual1");
+    assertUnmounted(textarea);
+    assert.deepEqual(alerts, ["failed"]);
+
+    choose(select, "rte1");
+    await arrive();
+    assert.deepEqual(requests, ["/resources", "/resources"]);
+});
 
 test("switching to rich text that can't be mounted restores the old format", async () => {
     const { textarea, select, alerts, arrive } = await commentForm("html_casual1");
