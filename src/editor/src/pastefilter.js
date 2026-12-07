@@ -24,13 +24,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import {
-    importHTML,
-    parseWithPlaceholders,
-    balanceUserTags,
-    restoreUserTags,
-    isBlockish,
-} from "./serialize.js";
+import { importHTML, balanceUserTags, restoreUserTags, isBlockish } from "./serialize.js";
 import { replaceTags } from "./tags.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
@@ -180,20 +174,23 @@ function dropSliceContext(root, settings) {
 // placeholder, never closed, was taken out of the source.
 function parseSource(html) {
     let stripped = false;
-    const source = replaceTags(String(html), (tag) => {
-        if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
-            stripped = true;
-            return "";
-        }
-        // Self-closing syntax means nothing to the parser: it would take
-        // everything after one of these for its contents.
-        return tag.replace(
-            /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
-            "<$1$2></$1>"
-        );
-    });
+    const source = balanceUserTags(
+        replaceTags(String(html), (tag) => {
+            if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
+                stripped = true;
+                return "";
+            }
+            // Self-closing syntax means nothing to the parser: it would take
+            // everything after one of these for its contents.
+            return tag.replace(
+                /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
+                "<$1$2></$1>"
+            );
+        })
+    );
 
-    const { tpl } = parseWithPlaceholders(source, [balanceUserTags]);
+    const tpl = document.createElement("template");
+    tpl.innerHTML = source;
     return { tpl, stripped };
 }
 

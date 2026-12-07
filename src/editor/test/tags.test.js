@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { Parser } from "parse5";
 import { roundTrip } from "./helpers.js";
 import { replaceTags } from "../src/tags.js";
-import { parseWithPlaceholders } from "../src/serialize.js";
 
 const { filterPastedHTML } = await import("../src/pastefilter.js");
 
@@ -72,56 +71,6 @@ test("SVG's <title> doesn't turn what follows into text", () => {
 test('a script\'s "<!--<script>" keeps the next </script> inside it', () => {
     const html = '<script type="text/html"><!--<script></script/><cut>Template text</cut></script>';
     assert.equal(roundTrip(html), html);
-});
-
-const TEMPLATE = '<script type="text/html"><cut>Template text</cut></script>';
-
-test("a character reference in annotation-xml's encoding is read", () => {
-    const math = (encoding) =>
-        `<math><annotation-xml encoding="${encoding}">${TEMPLATE}</annotation-xml></math>`;
-    assert.equal(roundTrip(math("text&#47;html")), math("text/html"));
-});
-
-// The end of a table also ends the SVG left open in it, which isn't followed
-// here: the script after it is taken for more SVG.
-test("where tags are misjudged, a script is still left as written", () => {
-    const before = "<table><tr><td><svg><desc><svg>Chart</table>";
-    const saved =
-        "<table><tbody><tr><td><svg><desc><svg>Chart</svg></desc></svg></td></tr></tbody></table>\n\n";
-    for (const script of [
-        TEMPLATE,
-        '<script type="text/html"><user name=x></user><lj user=y></lj><poll-1>' +
-            '<site-embed id="1"/><lj-cut text="a">t</lj-cut></script>',
-        '<script type="text/html"><table><cut><tr><td>x</td></tr></cut></table></script>',
-    ])
-        assert.equal(roundTrip(before + script), saved + script);
-
-    // and the tags after it are still found
-    assert.equal(
-        roundTrip(before + "<textarea><cut>t</cut></textarea><p>a <cut>b</cut></p>"),
-        saved + "<textarea>&lt;cut&gt;t&lt;/cut&gt;</textarea>\n\n<p>a <cut>b</cut></p>"
-    );
-});
-
-test("a placeholder written where no tag could be is taken back out", () => {
-    // swaps every <cut>, wherever it is, as a scanner that had lost its place would
-    const blind = (html, swap) =>
-        html.replace(/<cut>/g, (cut) =>
-            swap(cut, '<dw-cut-open data-dw-tag="cut"></dw-cut-open>')
-        );
-    for (const [source, read] of [
-        ["<script><cut></script>", (root) => root.querySelector("script").textContent],
-        ["<textarea><cut></textarea>", (root) => root.querySelector("textarea").textContent],
-        ['<p title="<cut>">x</p>', (root) => root.querySelector("p").title],
-        ["<p title='<cut>'>x</p>", (root) => root.querySelector("p").title],
-        ["<p title=<cut>>x</p>", (root) => root.querySelector("p").title + ">"],
-        ["<!--<cut>-->", (root) => root.firstChild.data],
-    ]) {
-        const { tpl } = parseWithPlaceholders(source + "<p><cut></p>", [blind]);
-        assert.equal(read(tpl.content), "<cut>", source);
-        // the one that is a tag still has its placeholder
-        assert.equal(tpl.content.querySelectorAll("dw-cut-open").length, 1, source);
-    }
 });
 
 // ---- Against a real parser -----------------------------------------------
@@ -222,17 +171,6 @@ test("inside <svg> and <math>, and out of them again", () => {
         "<math><mtext><mglyph><style><b></style></mglyph></mtext></math><u>",
         '<math><annotation-xml encoding="TEXT/HTML"><style><b></style></annotation-xml></math>',
         "<math><annotation-xml><style><b></style></annotation-xml></math>",
-        ...[
-            "text&#47;html",
-            "text&#x2F;html",
-            "text&#47html",
-            "&#116;ext/html",
-            "text&sol;html",
-            "application&sol;xhtml&plus;xml",
-            "text&solhtml",
-            "text&#99999999;html",
-            "text&amp;#47;html",
-        ].map((type) => `<math><annotation-xml encoding="${type}"><style><b></style></math>`),
         "<math><annotation-xml><svg><title/></svg></annotation-xml><xmp><b></xmp></math>",
         "<svg><foreignObject><textarea><b></textarea><svg><style><i></style></svg>" +
             "</foreignObject><style><u></style></svg><xmp><s></xmp><q>",

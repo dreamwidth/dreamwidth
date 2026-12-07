@@ -15105,21 +15105,8 @@ var DWEditor = (() => {
   var TABLE_ENDS = words("table tbody tfoot thead tr");
   var MATH_TEXT = words("mi mo mn ms mtext");
   var SVG_HTML = words("desc foreignobject title");
-  function decodeType(value = "") {
-    return value.replace(
-      /&#[xX]([0-9a-fA-F]+);?|&#(\d+);?|&sol;|&plus;/g,
-      (reference, hex, decimal) => {
-        if (!hex && !decimal)
-          return reference == "&sol;" ? "/" : "+";
-        const code = hex ? parseInt(hex, 16) : Number(decimal);
-        return code > 1114111 ? "\uFFFD" : String.fromCodePoint(code);
-      }
-    );
-  }
   function element(name, ns, attributes) {
-    const holdsHTML = ns == "svg" ? SVG_HTML.has(name) : ns == "math" && (MATH_TEXT.has(name) || name == "annotation-xml" && /^(text\/html|application\/xhtml\+xml)$/i.test(
-      decodeType(attributes.get("encoding"))
-    ));
+    const holdsHTML = ns == "svg" ? SVG_HTML.has(name) : ns == "math" && (MATH_TEXT.has(name) || name == "annotation-xml" && /^(text\/html|application\/xhtml\+xml)$/i.test(attributes.get("encoding")));
     return { name, ns, holdsHTML };
   }
   function isForeign(top, name) {
@@ -15318,78 +15305,26 @@ var DWEditor = (() => {
     "dw-user"
   ]);
   var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
-  function takeMarks(node, found2) {
-    Array.from(node.childNodes).forEach((child) => {
-      if (child.nodeType == 1) {
-        takeMarks(child.localName == "template" && child.content || child, found2);
-      } else if (child.nodeType == 8 && child.data[0] == "") {
-        found2.add(child.data.slice(1));
-        const { previousSibling: before, nextSibling: after } = child;
-        child.remove();
-        if (before && before.nodeType == 3 && after && after.nodeType == 3) {
-          after.data = before.data + after.data;
-          before.remove();
-        }
-      }
-    });
-  }
-  function parseWithPlaceholders(html, passes) {
-    const asWritten = passes.map(() => /* @__PURE__ */ new Set());
-    for (; ; ) {
-      const swapped = [];
-      const aside = [];
-      const source = passes.reduce((text, pass, p) => {
-        let n = 0;
-        const swap = (original, placeholder) => {
-          const number = n++;
-          if (asWritten[p].has(number))
-            return original;
-          swapped.push([p, number]);
-          return "<!--" + p + "." + number + "-->" + placeholder;
-        };
-        return pass(text, swap, aside);
-      }, html);
-      const tpl = document.createElement("template");
-      tpl.innerHTML = source;
-      const found2 = /* @__PURE__ */ new Set();
-      takeMarks(tpl.content, found2);
-      aside.forEach(
-        (chunk) => chunk.replace(/<!--\u0001([\d.]+)-->/g, (m, key2) => found2.add(key2))
-      );
-      const lost = swapped.filter(([p, number]) => !found2.has(p + "." + number));
-      if (!lost.length)
-        return { tpl, aside };
-      const first = Math.min(...lost.map(([p]) => p));
-      lost.forEach(([p, number]) => p == first && asWritten[p].add(number));
-      asWritten.slice(first + 1).forEach((numbers) => numbers.clear());
-    }
-  }
-  function balanceUserTags(html, swap) {
+  function balanceUserTags(html) {
     return replaceTags(html, (tag) => {
       if (/^<\/(?:lj|user)>$/i.test(tag))
-        return swap(tag, "");
+        return "";
       const m = /^<(user|lj)(?=[\s/>])([\s\S]*?)\/?>$/i.exec(tag);
       if (!m)
         return tag;
-      return swap(
-        tag,
-        '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>"
-      );
+      return '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>";
     });
   }
-  function balancePollTags(html, swap) {
+  function balancePollTags(html) {
     return replaceTags(html, (tag) => {
       const m = /^<((?:lj-)?poll-\d+)>$/.exec(tag);
-      return m ? swap(tag, '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>') : tag;
+      return m ? '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>' : tag;
     });
   }
-  function balanceVoidEmbeds(html, swap) {
+  function balanceVoidEmbeds(html) {
     return replaceTags(
       html,
-      (tag) => /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag) ? swap(
-        tag,
-        '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>'
-      ) : tag
+      (tag) => /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag) ? '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>' : tag
     );
   }
   var TAG_PARTS = /^<(\/?)([^\t\n\f\r />]+)([^]*)>$/;
@@ -15398,7 +15333,7 @@ var DWEditor = (() => {
     return { close: slash == "/", name: name.toLowerCase(), rest };
   }
   var keptTables = [];
-  function keepTablesWithStrayCuts(html, swap, aside) {
+  function keepTablesWithStrayCuts(html) {
     const stack = [];
     const bad = [];
     const endCell = (t) => {
@@ -15447,29 +15382,20 @@ var DWEditor = (() => {
       if (start < at)
         return;
       out += html.slice(at, start);
-      const table = html.slice(start, end);
-      const written = swap(
-        table,
-        '<dw-kept-table data-key="' + aside.length + '"></dw-kept-table>'
-      );
-      if (written != table)
-        aside.push(table);
-      out += written;
+      out += '<dw-kept-table data-key="' + keptTables.length + '"></dw-kept-table>';
+      keptTables.push(html.slice(start, end));
       at = end;
     });
     return out + html.slice(at);
   }
-  function markCutTags(html, swap) {
+  function markCutTags(html) {
     return replaceTags(html, (tag) => {
       const { close: close2, name, rest } = tagParts(tag);
       if (name != "cut" && name != "lj-cut")
         return tag;
       if (close2)
-        return swap(tag, '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>');
-      return swap(
-        tag,
-        '<dw-cut-open data-dw-tag="' + name + '" data-dw-attrs="' + rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"></dw-cut-open>'
-      );
+        return '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>';
+      return '<dw-cut-open data-dw-tag="' + name + '" data-dw-attrs="' + rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"></dw-cut-open>';
     });
   }
   function isParagraph(node) {
@@ -15633,7 +15559,7 @@ var DWEditor = (() => {
     ).replace(
       /<dw-void-embed data-dw-src="([^"]*)"><\/dw-void-embed>/g,
       (m, src) => decodeURIComponent(src)
-    ).replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1").replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1").replace(/<!--\u0001[\d.]+-->/g, "");
+    ).replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1").replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1");
   }
   function rawBlock(html) {
     const block = document.createElement("dw-html-block");
@@ -16072,14 +15998,10 @@ var DWEditor = (() => {
     let source = String(html == null ? "" : html);
     if (opts.casual)
       source = source.replace(/\s+$/, "");
-    const { tpl, aside } = parseWithPlaceholders(source, [
-      balanceVoidEmbeds,
-      balancePollTags,
-      balanceUserTags,
-      keepTablesWithStrayCuts,
-      markCutTags
-    ]);
-    keptTables = aside;
+    const tpl = document.createElement("template");
+    keptTables = [];
+    const balanced = balanceUserTags(balancePollTags(balanceVoidEmbeds(source)));
+    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanced));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
     if (opts.casual)
@@ -18516,17 +18438,20 @@ var DWEditor = (() => {
   }
   function parseSource(html) {
     let stripped = false;
-    const source = replaceTags(String(html), (tag) => {
-      if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
-        stripped = true;
-        return "";
-      }
-      return tag.replace(
-        /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
-        "<$1$2></$1>"
-      );
-    });
-    const { tpl } = parseWithPlaceholders(source, [balanceUserTags]);
+    const source = balanceUserTags(
+      replaceTags(String(html), (tag) => {
+        if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
+          stripped = true;
+          return "";
+        }
+        return tag.replace(
+          /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
+          "<$1$2></$1>"
+        );
+      })
+    );
+    const tpl = document.createElement("template");
+    tpl.innerHTML = source;
     return { tpl, stripped };
   }
   function applyPolicy(root, settings) {
