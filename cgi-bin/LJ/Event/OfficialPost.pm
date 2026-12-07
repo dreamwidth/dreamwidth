@@ -30,7 +30,11 @@ sub content {
         cuturl        => $self->entry->url
         };
 
-    return $self->entry->event_html($args);
+    my $event_html = $self->entry->event_html($args);
+    return $event_html if $opts{full};
+
+    # imageshrink only applies to Inbox content inside .Body
+    return "<div class='Body'>$event_html</div>";
 }
 
 sub zero_journalid_subs_means { 'all' }
