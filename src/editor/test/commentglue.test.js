@@ -50,10 +50,11 @@ async function commentForm(format) {
         return { ok: answer.ok, json: async () => ({ strings: {}, icons: {} }) };
     };
     document.body.innerHTML =
-        '<form><div hidden></div><div><textarea name="body" id="body"></textarea></div>' +
+        '<form><script type="application/json" data-dw-comment-editor></script>' +
+        '<div><textarea name="body" id="body"></textarea></div>' +
         '<select name="prop_editor"><option>html_casual1</option><option>rte1</option>' +
         "</select></form>";
-    document.querySelector("div[hidden]").setAttribute("data-dw-comment-editor", config);
+    document.querySelector("script[data-dw-comment-editor]").textContent = config;
     const textarea = document.querySelector("textarea");
     const select = document.querySelector("select");
     textarea.value = SOURCE;
@@ -62,7 +63,7 @@ async function commentForm(format) {
     window.alert = (message) => alerts.push(message);
     console.error = () => {}; // the glue logs the failure these tests cause
 
-    new Function(glue)();
+    (0, eval)(glue); // at global scope, as a script tag runs it
     const arrive = async () => {
         document.head.querySelectorAll("script, link").forEach((el) => el.onload());
         await tick();
