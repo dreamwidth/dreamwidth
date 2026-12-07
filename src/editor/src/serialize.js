@@ -163,10 +163,22 @@ function balancePollTags(html) {
 
 // To the site, which reads tags, <site-embed id="1"/> is a whole embed. A
 // browser takes it for one still open and puts everything after it inside, so
-// it's swapped for a closed placeholder holding the tag as written. Comments
-// and raw-text elements are passed over.
-const VOID_EMBED =
-    /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|(<(?:site|lj)-embed(?=[\s/])(?:"[^"]*"|'[^']*'|[^<>"'])*\/>)/gi;
+// it's swapped for a closed placeholder holding the tag as written.
+//
+// Comments, raw-text elements and every other tag are matched as well, only to
+// be passed over whole: what looks like an embed inside one of them, such as in
+// an attribute's value, isn't a tag. A quote opens a value only after "=", and
+// one never closed runs to the end.
+const IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
+const VOID_EMBED = new RegExp(
+    [
+        /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
+        /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
+        "(<(?:site|lj)-embed(?=[\\s/])" + IN_TAG + "/>)",
+        "</?[a-z]" + IN_TAG + "(?:=\\s*[\"'][\\s\\S]*|>)?",
+    ].join("|"),
+    "gi"
+);
 
 function balanceVoidEmbeds(html) {
     return html.replace(VOID_EMBED, (m, raw, embed) =>

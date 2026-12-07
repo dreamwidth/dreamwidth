@@ -233,6 +233,9 @@ test("a self-closed embed doesn't take in what follows it", () => {
         '<lj-embed id="2" />\n\n<p>after</p>',
         '<p>a <site-embed id="1"/> b</p>\n\n<p>after</p>',
         '<table><tbody><tr><td><site-embed id="1"/></td><td>next</td></tr></tbody></table>',
+        // not tags at all, inside an attribute's value
+        '<p title="Example <site-embed id=\'1\'/> end">hello</p>',
+        '<p title="a > <lj-embed id=\'1\'/>">x <site-embed id="2"/></p>',
     ].forEach((html) => assert.equal(roundTrip(html), html));
 
     const doc = importHTML(schema, '<site-embed id="1"/><p>after</p>');
