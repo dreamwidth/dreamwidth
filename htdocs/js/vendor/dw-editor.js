@@ -15094,16 +15094,7 @@ var DWEditor = (() => {
       (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'
     );
   }
-  var IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
-  var VOID_EMBED = new RegExp(
-    [
-      /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
-      /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
-      "(<(?:site|lj)-embed(?=[\\s/])" + IN_TAG + "/>)",
-      "</?[a-z]" + IN_TAG + `(?:=\\s*["'][\\s\\S]*|>)?`
-    ].join("|"),
-    "gi"
-  );
+  var VOID_EMBED = /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|(<(?:site|lj)-embed(?=[\s/])(?:"[^"]*"|'[^']*'|[^<>"'])*\/>)/gi;
   function balanceVoidEmbeds(html) {
     return html.replace(
       VOID_EMBED,
