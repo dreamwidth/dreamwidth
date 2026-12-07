@@ -17,6 +17,8 @@
 //      <dw-block>/<dw-textblock>/<dw-inline> placeholders that remember the
 //      original tag and attributes; every other attribute the schema doesn't
 //      model (class, style, id, align, ...) is stashed in data-dw-x.
+//   4. A top-level <div> mixing lines of text with a cut tag full of more
+//      lines (old-editor markup) keeps the text editable; see isMixedWrapper.
 //
 // Export: ProseMirror document -> HTML string. Raw chunks are emitted verbatim
 // via placeholder substitution (DOMSerializer alone can't emit raw markup),
@@ -36,8 +38,8 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
-import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
-import { textStyleFromCSS } from "./style.js";
+import { render, safeForView, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
+import { parseStyle, textStyleFromCSS } from "./style.js";
 
 // Block-level markup we preserve as literal HTML rather than parse lossily.
 // Dreamwidth's own block tags are here too: polls and embeds round-trip as
@@ -303,6 +305,9 @@ function cutFromMarker(marker) {
     return cut;
 }
 
+// Cuts that crossed element boundaries, and the elements they split.
+let splitByCut = new WeakSet();
+
 // Turn each open/close marker pair into a <cut> around what's between them.
 // An open without a close runs to the end (as the site treats it); a close
 // without an open is dropped.
@@ -350,6 +355,7 @@ function pairCutMarkers(root) {
         const before = childOf(ancestor, open);
         const after = childOf(ancestor, close);
         ancestor.insertBefore(cut, before.nextSibling);
+        [cut, before, after].forEach((node) => node && splitByCut.add(node));
         open.remove();
         close.remove();
         if (isParagraph(before)) {
@@ -723,6 +729,167 @@ function visitTable(table) {
     });
 }
 
+// ---- Mixed wrappers ------------------------------------------------------
+//
+// A <div> holding both loose lines and blocks has no ordinary model, so it is
+// normally kept verbatim. One shape old entries have, lines of text above a
+// cut tag full of lines of links, can be opened up: each run of loose text gets
+// a "bare" paragraph to be edited in, which exportHTML takes out again.
+//
+// What's accepted is that shape plus what the toolbar writes when its text is
+// edited (formatting, paragraphs, headings, alignment). Anything else leaves
+// the whole <div> verbatim. exportHTML applies the same test, so loose text is
+// only written where it will be recognized again.
+
+const WRAPPER_MARKS = new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
+// Only what the schema's own nodes and marks hold, which copy and paste keep.
+const WRAPPER_ATTRS = new Map([
+    ["a", ["href", "title"]],
+    ["img", ["src", "alt", "title", "width", "height"]],
+]);
+// A paragraph or heading, including a bare one on its way out.
+const WRAPPER_BLOCK = /^(?:p|h[1-6]|dw-bare)$/;
+
+// False while converting casual HTML, whose newlines are line breaks too.
+let openWrappers = false;
+
+// Whitespace as HTML counts it; a &nbsp; is text.
+function isSpace(node) {
+    return node.nodeType == 3 && !/[^ \t\n\r\f]/.test(node.data);
+}
+
+// Text, line breaks, character formatting, links, images and user tags.
+function isPlainLine(node) {
+    if (node.nodeType == 3) return true;
+    if (node.nodeType != 1) return false;
+    // On the way out, a piece kept verbatim in running text: judge its markup.
+    if (node.dwInline !== undefined) {
+        const piece = document.createElement("template");
+        piece.innerHTML = node.dwInline;
+        return Array.from(piece.content.childNodes).every(isPlainLine);
+    }
+    const tag = node.localName;
+    if (tag == "dw-user" || tag == "user") return true;
+    // The model can collapse or reorder nested superscript and subscript.
+    if ((tag == "sup" || tag == "sub") && node.parentElement?.closest("sup, sub")) return false;
+    const allowed = WRAPPER_ATTRS.get(tag);
+    if (allowed) {
+        // The serializer drops empty optional attributes, including an
+        // explicit alt="" on a decorative image.
+        const fits = (a) =>
+            allowed.includes(a.name) && safeForView(a.value) &&
+            (a.value !== "" || a.name == "href" || a.name == "src");
+        if (!Array.from(node.attributes).every(fits)) return false;
+        if (tag == "img") return node.hasAttribute("src");
+        if (!node.hasAttribute("href")) return false;
+    } else if (tag == "br") {
+        return !node.attributes.length;
+    } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length) && !isTextStyleSpan(node)) {
+        return false;
+    }
+    return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
+}
+
+// A paragraph or heading with at most the alignment and indent the toolbar sets.
+function isLineBlock(node) {
+    if (!WRAPPER_BLOCK.test(node.localName)) return false;
+    const plain = Array.from(node.attributes).every((a) => {
+        const decls = a.name == "style" && parseStyle(a.value);
+        return !!decls && decls.every(([prop]) => prop == "text-align" || prop == "margin-left");
+    });
+    return plain && Array.from(node.childNodes).every(isPlainLine);
+}
+
+// Whether the line is broken at the start (or end) of this node. A bare
+// paragraph doesn't count: it may be about to become loose text.
+function breaksLine(el, atEnd) {
+    for (let node = el; node; node = atEnd ? node.lastChild : node.firstChild)
+        if (/^(?:br|p|h[1-6])$/.test(node.localName)) return true;
+    return false;
+}
+
+// A cut is a box of its own in the editor, so text beside it must be on
+// another line on the page too.
+function atLineBreak(cut, before) {
+    const step = before ? "previousSibling" : "nextSibling";
+    let near = cut[step];
+    while (near && isSpace(near)) near = near[step];
+    return !near || near.localName == "cut" || breaksLine(near, before) || breaksLine(cut, !before);
+}
+
+function isWrapperCut(cut) {
+    return (
+        Array.from(cut.attributes).every((a) => a.name == "text") &&
+        hasContent(cut) &&
+        Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child))
+    );
+}
+
+// Whether everything in a <div> is something a mixed wrapper can hold, with a
+// cut among it. Used on stored markup and again on what's about to be saved.
+function holdsWrapperContent(el) {
+    return (
+        Array.from(el.children).some((child) => child.localName == "cut") &&
+        Array.from(el.childNodes).every((child) =>
+            child.localName == "cut"
+                ? isWrapperCut(child)
+                : isLineBlock(child) || isPlainLine(child)
+        )
+    );
+}
+
+// Only looks; nothing may change before every part has been accepted.
+// kind is what classifyBlock made of the <div>.
+function isMixedWrapper(el, kind) {
+    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
+    const unsafe = (a) => /^(?:id|name)$|^on|^data-dw-/i.test(a.name) || !safeForView(a.value);
+    if (Array.from(el.attributes).some(unsafe)) return false;
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
+    const children = Array.from(el.childNodes);
+    if (children.some((child) => splitByCut.has(child))) return false;
+    const cuts = children.filter((child) => child.localName == "cut");
+    if (!cuts.every((cut) => atLineBreak(cut, true) && atLineBreak(cut, false))) return false;
+    // All blocks, with no loose lines in the cuts either, is an ordinary
+    // container already.
+    const loose = (node) => !isSpace(node) && !WRAPPER_BLOCK.test(node.localName);
+    return kind == "raw" || cuts.some((cut) => Array.from(cut.childNodes).some(loose));
+}
+
+function wrapLines(parent) {
+    const lines = [];
+    let line = null;
+    Array.from(parent.childNodes).forEach((node) => {
+        if (node.localName == "cut") {
+            line = null;
+        } else if (WRAPPER_BLOCK.test(node.localName)) {
+            line = null;
+            visit(node);
+        } else if (line || !isSpace(node)) {
+            if (!line) {
+                line = document.createElement("p");
+                line.setAttribute("data-dw-bare", "1");
+                parent.insertBefore(line, node);
+                lines.push(line);
+            }
+            line.appendChild(node);
+        }
+    });
+    lines.forEach(walk);
+}
+
+function openMixedWrapper(el) {
+    Array.from(el.children)
+        .filter((child) => child.localName == "cut")
+        .forEach(wrapLines);
+    wrapLines(el);
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("data-dw-mixed", "1");
+    const extra = allAttrs(el);
+    if (Object.keys(extra).length) wrapper.setAttribute("data-dw-x", JSON.stringify(extra));
+    while (el.firstChild) wrapper.appendChild(el.firstChild);
+    el.replaceWith(wrapper);
+}
+
 function visit(el) {
     const tag = el.localName;
 
@@ -806,6 +973,7 @@ function visit(el) {
 
     if (GENERIC_BLOCK.has(tag)) {
         const kind = classifyBlock(el);
+        if (isMixedWrapper(el, kind)) return openMixedWrapper(el);
         if (kind == "raw") return replaceRaw(el, true);
         toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
         return;
@@ -932,6 +1100,8 @@ export function importHTML(schema, html, opts) {
 
     const tpl = document.createElement("template");
     keptTables = [];
+    splitByCut = new WeakSet();
+    openWrappers = !opts.casual;
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
@@ -974,6 +1144,43 @@ function unwrapTightCells(root) {
     });
 }
 
+// Whether a bare paragraph can go back to being loose text: it is still in
+// its wrapper, nothing was set on it, the wrapper will be read the same way
+// next time (which only a top-level one is), and what's beside the line still
+// ends it.
+function staysLoose(el, root) {
+    const parent = el.parentNode;
+    const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
+    if (!wrapper.dwMixed || wrapper.parentNode != root) return false;
+    if (el.attributes.length || !el.childNodes.length) return false;
+    // A line that is all the wrapper holds reads back as an ordinary <div>.
+    const alone = wrapper == parent && wrapper.childNodes.length == 1;
+    if (!alone && !holdsWrapperContent(wrapper)) return false;
+    return [true, false].every((before) => {
+        const near = before ? el.previousElementSibling : el.nextElementSibling;
+        if (!near) return true;
+        if (near.localName == "cut")
+            return breaksLine(el, !before) || breaksLine(near, before);
+        // A paragraph or heading ends the line; another bare one doesn't.
+        return near.localName != "dw-bare";
+    });
+}
+
+// The reverse of wrapLines. A bare paragraph that can't be loose text any
+// more is an ordinary paragraph.
+function unwrapBare(root) {
+    const bare = Array.from(root.querySelectorAll("dw-bare"));
+    // Decided for all of them before any changes.
+    const loose = new Set(bare.filter((el) => staysLoose(el, root)));
+    bare.forEach((el) => {
+        if (loose.has(el)) return el.replaceWith(...el.childNodes);
+        const p = document.createElement("p");
+        Array.from(el.attributes).forEach((a) => p.setAttribute(a.name, a.value));
+        p.append(...el.childNodes);
+        el.replaceWith(p);
+    });
+}
+
 function buildSerializer(schema, rawChunks) {
     const nodes = DOMSerializer.nodesFromSchema(schema);
     const placeholder = (html) => {
@@ -982,7 +1189,11 @@ function buildSerializer(schema, rawChunks) {
         return el;
     };
     nodes.html_block = (node) => placeholder(node.textContent);
-    nodes.html_inline = (node) => placeholder(node.attrs.html);
+    nodes.html_inline = (node) => {
+        const el = placeholder(node.attrs.html);
+        el.dwInline = node.attrs.html;
+        return el;
+    };
     return new DOMSerializer(nodes, DOMSerializer.marksFromSchema(schema));
 }
 
@@ -1167,6 +1378,10 @@ export function exportHTML(schema, doc, opts) {
     } finally {
         render.raw = wasRaw;
     }
+
+    // First, so that what's left of a bare paragraph is a plain <p> to the
+    // steps below.
+    unwrapBare(div);
 
     // List items serialize as <li><p>text</p></li>, but a block <p> inside
     // an <li> makes the browser drop the marker onto its own line with the

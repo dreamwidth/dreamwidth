@@ -133,6 +133,16 @@ img.ProseMirror-separator {
     margin: 0 0 0.75em;
 }
 
+/* A line of loose text in an old entry's wrapper is saved without a paragraph
+ * around it, unless another paragraph is put beside it. */
+.dw-editor .ProseMirror p[data-dw-bare]:not([style]) {
+    margin-bottom: 0;
+}
+
+.dw-editor .ProseMirror p[data-dw-bare] + p {
+    margin-top: 0.75em;
+}
+
 /* The selected image's resize handle. The box that takes the pointer lies
  * mostly outside the image's corner, leaving the image its own clicks and
  * drags; the square drawn in it is centred on the corner. */

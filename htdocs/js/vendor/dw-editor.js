@@ -14555,13 +14555,27 @@ var DWEditor = (() => {
   }
   var nodes = {
     doc: { content: "block+" },
+    // bare: a line of loose text in an html_mixed wrapper. The view keeps the
+    // marker so copying and pasting it within the editor does too.
     paragraph: {
-      attrs: EXTRA,
+      attrs: { extra: { default: null }, bare: { default: false } },
       content: "inline*",
       group: "block",
-      parseDOM: [{ tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) }],
+      parseDOM: [
+        {
+          tag: "p[data-dw-bare]",
+          getAttrs: (dom) => ({ extra: blockExtra(dom), bare: true })
+        },
+        { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) }
+      ],
       toDOM(node) {
-        return ["p", withExtra({}, node.attrs.extra), 0];
+        const attrs = withExtra({}, node.attrs.extra);
+        if (!node.attrs.bare)
+          return ["p", attrs, 0];
+        if (render.raw)
+          return ["dw-bare", attrs, 0];
+        attrs["data-dw-bare"] = "1";
+        return ["p", attrs, 0];
       }
     },
     blockquote: {
@@ -14706,6 +14720,31 @@ var DWEditor = (() => {
       parseDOM: [{ tag: "dw-block", getAttrs: genericAttrs(BLOCK_SET, "div") }],
       toDOM(node) {
         return [genericTag(node, BLOCK_SET, "div"), withExtra({}, node.attrs.extra), 0];
+      }
+    },
+    // A <div> with loose lines among its blocks (see serialize.js). Isolating,
+    // so editing at its edges can't split it in two or spill its lines out. It
+    // stays when its contents are replaced, but text copied out of it doesn't
+    // take it along.
+    html_mixed: {
+      attrs: EXTRA,
+      content: "block+",
+      group: "block",
+      definingAsContext: true,
+      isolating: true,
+      parseDOM: [{ tag: "div[data-dw-mixed]", getAttrs: extraOf }],
+      toDOM(node) {
+        const extra = node.attrs.extra;
+        if (!render.raw) {
+          const attrs = withExtra({ "data-dw-mixed": "1" }, extra);
+          if (extra)
+            attrs["data-dw-x"] = JSON.stringify(extra);
+          return ["div", attrs, 0];
+        }
+        const dom = document.createElement("div");
+        Object.keys(extra || {}).forEach((name) => dom.setAttribute(name, extra[name]));
+        dom.dwMixed = true;
+        return { dom, contentDOM: dom };
       }
     },
     // An empty inline element kept verbatim, e.g. <a name="top"></a>. Shown as
@@ -15202,6 +15241,7 @@ var DWEditor = (() => {
       });
     return cut;
   }
+  var splitByCut = /* @__PURE__ */ new WeakSet();
   function pairCutMarkers(root) {
     const pairs = [];
     const stack = [];
@@ -15242,6 +15282,7 @@ var DWEditor = (() => {
       const before = childOf(ancestor, open);
       const after = childOf(ancestor, close2);
       ancestor.insertBefore(cut, before.nextSibling);
+      [cut, before, after].forEach((node) => node && splitByCut.add(node));
       open.remove();
       close2.remove();
       if (isParagraph(before)) {
@@ -15565,6 +15606,128 @@ var DWEditor = (() => {
       });
     });
   }
+  var WRAPPER_MARKS = /* @__PURE__ */ new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
+  var WRAPPER_ATTRS = /* @__PURE__ */ new Map([
+    ["a", ["href", "title"]],
+    ["img", ["src", "alt", "title", "width", "height"]]
+  ]);
+  var WRAPPER_BLOCK = /^(?:p|h[1-6]|dw-bare)$/;
+  var openWrappers = false;
+  function isSpace(node) {
+    return node.nodeType == 3 && !/[^ \t\n\r\f]/.test(node.data);
+  }
+  function isPlainLine(node) {
+    var _a;
+    if (node.nodeType == 3)
+      return true;
+    if (node.nodeType != 1)
+      return false;
+    if (node.dwInline !== void 0) {
+      const piece = document.createElement("template");
+      piece.innerHTML = node.dwInline;
+      return Array.from(piece.content.childNodes).every(isPlainLine);
+    }
+    const tag = node.localName;
+    if (tag == "dw-user" || tag == "user")
+      return true;
+    if ((tag == "sup" || tag == "sub") && ((_a = node.parentElement) == null ? void 0 : _a.closest("sup, sub")))
+      return false;
+    const allowed = WRAPPER_ATTRS.get(tag);
+    if (allowed) {
+      const fits = (a) => allowed.includes(a.name) && safeForView(a.value) && (a.value !== "" || a.name == "href" || a.name == "src");
+      if (!Array.from(node.attributes).every(fits))
+        return false;
+      if (tag == "img")
+        return node.hasAttribute("src");
+      if (!node.hasAttribute("href"))
+        return false;
+    } else if (tag == "br") {
+      return !node.attributes.length;
+    } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length) && !isTextStyleSpan(node)) {
+      return false;
+    }
+    return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
+  }
+  function isLineBlock(node) {
+    if (!WRAPPER_BLOCK.test(node.localName))
+      return false;
+    const plain = Array.from(node.attributes).every((a) => {
+      const decls = a.name == "style" && parseStyle(a.value);
+      return !!decls && decls.every(([prop]) => prop == "text-align" || prop == "margin-left");
+    });
+    return plain && Array.from(node.childNodes).every(isPlainLine);
+  }
+  function breaksLine(el, atEnd) {
+    for (let node = el; node; node = atEnd ? node.lastChild : node.firstChild)
+      if (/^(?:br|p|h[1-6])$/.test(node.localName))
+        return true;
+    return false;
+  }
+  function atLineBreak(cut, before) {
+    const step = before ? "previousSibling" : "nextSibling";
+    let near = cut[step];
+    while (near && isSpace(near))
+      near = near[step];
+    return !near || near.localName == "cut" || breaksLine(near, before) || breaksLine(cut, !before);
+  }
+  function isWrapperCut(cut) {
+    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child));
+  }
+  function holdsWrapperContent(el) {
+    return Array.from(el.children).some((child) => child.localName == "cut") && Array.from(el.childNodes).every(
+      (child) => child.localName == "cut" ? isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
+    );
+  }
+  function isMixedWrapper(el, kind) {
+    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11)
+      return false;
+    const unsafe = (a) => /^(?:id|name)$|^on|^data-dw-/i.test(a.name) || !safeForView(a.value);
+    if (Array.from(el.attributes).some(unsafe))
+      return false;
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el))
+      return false;
+    const children = Array.from(el.childNodes);
+    if (children.some((child) => splitByCut.has(child)))
+      return false;
+    const cuts = children.filter((child) => child.localName == "cut");
+    if (!cuts.every((cut) => atLineBreak(cut, true) && atLineBreak(cut, false)))
+      return false;
+    const loose = (node) => !isSpace(node) && !WRAPPER_BLOCK.test(node.localName);
+    return kind == "raw" || cuts.some((cut) => Array.from(cut.childNodes).some(loose));
+  }
+  function wrapLines(parent) {
+    const lines = [];
+    let line = null;
+    Array.from(parent.childNodes).forEach((node) => {
+      if (node.localName == "cut") {
+        line = null;
+      } else if (WRAPPER_BLOCK.test(node.localName)) {
+        line = null;
+        visit(node);
+      } else if (line || !isSpace(node)) {
+        if (!line) {
+          line = document.createElement("p");
+          line.setAttribute("data-dw-bare", "1");
+          parent.insertBefore(line, node);
+          lines.push(line);
+        }
+        line.appendChild(node);
+      }
+    });
+    lines.forEach(walk);
+  }
+  function openMixedWrapper(el) {
+    Array.from(el.children).filter((child) => child.localName == "cut").forEach(wrapLines);
+    wrapLines(el);
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("data-dw-mixed", "1");
+    const extra = allAttrs(el);
+    if (Object.keys(extra).length)
+      wrapper.setAttribute("data-dw-x", JSON.stringify(extra));
+    while (el.firstChild)
+      wrapper.appendChild(el.firstChild);
+    el.replaceWith(wrapper);
+  }
   function visit(el) {
     const tag = el.localName;
     if (tag == "dw-user")
@@ -15644,6 +15807,8 @@ var DWEditor = (() => {
     }
     if (GENERIC_BLOCK.has(tag)) {
       const kind = classifyBlock(el);
+      if (isMixedWrapper(el, kind))
+        return openMixedWrapper(el);
       if (kind == "raw")
         return replaceRaw(el, true);
       toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
@@ -15755,6 +15920,8 @@ var DWEditor = (() => {
       source = source.replace(/\s+$/, "");
     const tpl = document.createElement("template");
     keptTables = [];
+    splitByCut = /* @__PURE__ */ new WeakSet();
+    openWrappers = !opts.casual;
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
@@ -15789,6 +15956,37 @@ var DWEditor = (() => {
       cell.removeChild(first);
     });
   }
+  function staysLoose(el, root) {
+    const parent = el.parentNode;
+    const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
+    if (!wrapper.dwMixed || wrapper.parentNode != root)
+      return false;
+    if (el.attributes.length || !el.childNodes.length)
+      return false;
+    const alone = wrapper == parent && wrapper.childNodes.length == 1;
+    if (!alone && !holdsWrapperContent(wrapper))
+      return false;
+    return [true, false].every((before) => {
+      const near = before ? el.previousElementSibling : el.nextElementSibling;
+      if (!near)
+        return true;
+      if (near.localName == "cut")
+        return breaksLine(el, !before) || breaksLine(near, before);
+      return near.localName != "dw-bare";
+    });
+  }
+  function unwrapBare(root) {
+    const bare = Array.from(root.querySelectorAll("dw-bare"));
+    const loose = new Set(bare.filter((el) => staysLoose(el, root)));
+    bare.forEach((el) => {
+      if (loose.has(el))
+        return el.replaceWith(...el.childNodes);
+      const p = document.createElement("p");
+      Array.from(el.attributes).forEach((a) => p.setAttribute(a.name, a.value));
+      p.append(...el.childNodes);
+      el.replaceWith(p);
+    });
+  }
   function buildSerializer(schema2, rawChunks) {
     const nodes2 = DOMSerializer.nodesFromSchema(schema2);
     const placeholder = (html) => {
@@ -15797,7 +15995,11 @@ var DWEditor = (() => {
       return el;
     };
     nodes2.html_block = (node) => placeholder(node.textContent);
-    nodes2.html_inline = (node) => placeholder(node.attrs.html);
+    nodes2.html_inline = (node) => {
+      const el = placeholder(node.attrs.html);
+      el.dwInline = node.attrs.html;
+      return el;
+    };
     return new DOMSerializer(nodes2, DOMSerializer.marksFromSchema(schema2));
   }
   function flattenNewlines(html) {
@@ -15911,6 +16113,7 @@ var DWEditor = (() => {
     } finally {
       render.raw = wasRaw;
     }
+    unwrapBare(div);
     unwrapTightListItems(div);
     unwrapTightCells(div);
     const joinCuts = markCutJoins(div);
@@ -18189,9 +18392,23 @@ var DWEditor = (() => {
     view.dispatch(rawBlockTransaction(view.state, html).scrollIntoView());
     view.focus();
   }
+  function keepBareBreaks(html) {
+    if (html.indexOf("data-dw-bare") < 0)
+      return html;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const ends = Array.from(tpl.content.querySelectorAll("p[data-dw-bare]")).filter(
+      (p) => p.lastChild && p.lastChild.nodeName == "BR"
+    );
+    if (!ends.length)
+      return html;
+    ends.forEach((p) => p.appendChild(document.createElement("span")));
+    return tpl.innerHTML;
+  }
   function pastePlugin() {
     return new Plugin({
       props: {
+        transformPastedHTML: keepBareBreaks,
         handlePaste(view, event) {
           if (!event.clipboardData)
             return false;

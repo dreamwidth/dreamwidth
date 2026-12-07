@@ -51,6 +51,13 @@ literal blocks are restored to the spelling they had. The round-trip tests in
 `test/` pin this down: add a case there whenever you teach the editor a new kind
 of markup.
 
+A `<div>` mixing loose text with blocks is normally one literal block. One shape
+old entries have is opened up instead, at the top level only: lines of text above
+a cut tag that holds lines of links. Each run of loose text is a "bare" paragraph
+that is saved without its `<p>`. Editing the text with the toolbar keeps it that
+way; if something else is put in the `<div>`, its lines are saved as paragraphs so
+that it still opens as rich text.
+
 An entry opened and saved without edits is stored byte-for-byte as it was; the
 textarea is only rewritten once the document changes (or a format conversion
 makes the old text meaningless).

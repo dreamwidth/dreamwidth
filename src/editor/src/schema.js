@@ -24,6 +24,8 @@
 //                    schema doesn't model itself (class, style, id, align...)
 //   html_textblock — <div>, <center>, ... holding inline content
 //   html_container — <div>, <center>, ... holding blocks
+//   html_mixed     — a <div> whose loose lines sit among blocks; the lines are
+//                    "bare" paragraphs, unwrapped again on export
 //   html_mark      — <span>, <font>, <small>, <a name>, ... around inline text
 //   html_inline    — an empty inline element (<a name="x"></a>) kept verbatim
 //
@@ -225,13 +227,25 @@ function genericTag(node, allowed, fallback) {
 const nodes = {
     doc: { content: "block+" },
 
+    // bare: a line of loose text in an html_mixed wrapper. The view keeps the
+    // marker so copying and pasting it within the editor does too.
     paragraph: {
-        attrs: EXTRA,
+        attrs: { extra: { default: null }, bare: { default: false } },
         content: "inline*",
         group: "block",
-        parseDOM: [{ tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) }],
+        parseDOM: [
+            {
+                tag: "p[data-dw-bare]",
+                getAttrs: (dom) => ({ extra: blockExtra(dom), bare: true }),
+            },
+            { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) },
+        ],
         toDOM(node) {
-            return ["p", withExtra({}, node.attrs.extra), 0];
+            const attrs = withExtra({}, node.attrs.extra);
+            if (!node.attrs.bare) return ["p", attrs, 0];
+            if (render.raw) return ["dw-bare", attrs, 0];
+            attrs["data-dw-bare"] = "1";
+            return ["p", attrs, 0];
         },
     },
 
@@ -381,6 +395,32 @@ const nodes = {
         parseDOM: [{ tag: "dw-block", getAttrs: genericAttrs(BLOCK_SET, "div") }],
         toDOM(node) {
             return [genericTag(node, BLOCK_SET, "div"), withExtra({}, node.attrs.extra), 0];
+        },
+    },
+
+    // A <div> with loose lines among its blocks (see serialize.js). Isolating,
+    // so editing at its edges can't split it in two or spill its lines out. It
+    // stays when its contents are replaced, but text copied out of it doesn't
+    // take it along.
+    html_mixed: {
+        attrs: EXTRA,
+        content: "block+",
+        group: "block",
+        definingAsContext: true,
+        isolating: true,
+        parseDOM: [{ tag: "div[data-dw-mixed]", getAttrs: extraOf }],
+        toDOM(node) {
+            const extra = node.attrs.extra;
+            if (!render.raw) {
+                const attrs = withExtra({ "data-dw-mixed": "1" }, extra);
+                if (extra) attrs["data-dw-x"] = JSON.stringify(extra);
+                return ["div", attrs, 0];
+            }
+            // Set one at a time: an attribute spec would rewrite the style.
+            const dom = document.createElement("div");
+            Object.keys(extra || {}).forEach((name) => dom.setAttribute(name, extra[name]));
+            dom.dwMixed = true;
+            return { dom, contentDOM: dom };
         },
     },
 
