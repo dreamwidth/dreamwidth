@@ -242,3 +242,10 @@ test("a self-closed embed doesn't take in what follows it", () => {
     assert.equal(doc.lastChild.type.name, "paragraph");
     assert.equal(doc.lastChild.textContent, "after");
 });
+
+test("what only looks like a user tag or poll inside an attribute is left alone", () => {
+    [
+        '<p title="see <user name=y> and <poll-1>">x</p>',
+        '<p title="a </user> or </lj> b">x</p>',
+    ].forEach((html) => assert.equal(roundTrip(html), html));
+});

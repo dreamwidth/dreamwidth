@@ -15082,32 +15082,41 @@ var DWEditor = (() => {
     "dw-user"
   ]);
   var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
-  function balanceUserTags(html) {
-    return html.replace(/<\/(?:lj|user)>/gi, "").replace(
-      /<(user|lj)(?=[\s/>])([^>]*?)\/?>/gi,
-      (m, tag, attrs) => '<dw-user data-dw-tag="' + tag.toLowerCase() + '"' + attrs + "></dw-user>"
-    );
-  }
-  function balancePollTags(html) {
-    return html.replace(
-      /<((?:lj-)?poll-\d+)>/g,
-      (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'
-    );
-  }
   var IN_TAG = /(?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*/.source;
-  var VOID_EMBED = new RegExp(
+  var SOURCE_TOKEN = new RegExp(
     [
       /<!--(?:-?>|[\s\S]*?(?:-->|$))/.source,
       /<(script|style|textarea|xmp|title)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/.source,
-      "(<(?:site|lj)-embed(?=[\\s/])" + IN_TAG + "/>)",
-      "</?[a-z]" + IN_TAG + `(?:=\\s*["'][\\s\\S]*|>)?`
+      "(</?[a-z]" + IN_TAG + ">)",
+      // a tag
+      "</?[a-z]" + IN_TAG + `=\\s*["'][\\s\\S]*`
+      // one with a value never closed
     ].join("|"),
     "gi"
   );
+  function replaceTags(html, fn) {
+    return html.replace(SOURCE_TOKEN, (m, raw, tag) => tag ? fn(tag) : m);
+  }
+  function balanceUserTags(html) {
+    return replaceTags(html, (tag) => {
+      if (/^<\/(?:lj|user)>$/i.test(tag))
+        return "";
+      const m = /^<(user|lj)(?=[\s/>])([\s\S]*?)\/?>$/i.exec(tag);
+      if (!m)
+        return tag;
+      return '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>";
+    });
+  }
+  function balancePollTags(html) {
+    return replaceTags(html, (tag) => {
+      const m = /^<((?:lj-)?poll-\d+)>$/.exec(tag);
+      return m ? '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>' : tag;
+    });
+  }
   function balanceVoidEmbeds(html) {
-    return html.replace(
-      VOID_EMBED,
-      (m, raw, embed) => embed ? '<dw-void-embed data-dw-src="' + encodeURIComponent(embed) + '"></dw-void-embed>' : m
+    return replaceTags(
+      html,
+      (tag) => /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag) ? '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>' : tag
     );
   }
   var ATTRS = `((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>`;
@@ -15951,7 +15960,7 @@ var DWEditor = (() => {
         document.createTextNode("DWRAW" + ph.getAttribute("data-key") + "")
       );
     });
-    let markup = div.innerHTML.replace(/<\/user>/g, "");
+    let markup = replaceTags(div.innerHTML, (tag) => tag == "</user>" ? "" : tag);
     if (opts.flatten)
       markup = markup.replace(/<((?:ul|ol)\b[^>]*)>(?=<li[\s>])/g, "<$1>").replace(/<\/li>(?=<(?:li[\s>]|\/ul>|\/ol>))/g, "</li>");
     const html = joinCuts(markup).replace(
