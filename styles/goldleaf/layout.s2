@@ -2543,10 +2543,6 @@ ul.userlite-interaction-links.icon-links li{
     margin: 4px 59px 4px 4px;
     border-radius: 40px 0 40px 0;
     -webkit-border-radius: 40px 0 40px 0;
-}
-
-/* two classes, to outrank the jQuery UI theme's widget border */
-.ContextualPopup.ui-widget {
     border:0;
 }
 

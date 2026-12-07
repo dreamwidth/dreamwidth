@@ -32,12 +32,8 @@
 	font-family: Verdana,Arial,sans-serif;
 	font-size: 1em;
 }
-.ui-widget.ui-widget-content {
-	/* Dreamwidth: no width here, so tooltips take theirs from jquery.ui.tooltip.css or
-	   journal CSS; .ui-widget-content below gives other widgets 1px */
-	border-style: solid;
-	border-color: #d3d3d3;
-}
+/* Dreamwidth: upstream's ".ui-widget.ui-widget-content" border rule is left out, as it
+   outranks the popup borders that journal and layout CSS set */
 .ui-widget-content {
 	border: 1px solid #aaaaaa;
 	background: #ffffff;

@@ -36,7 +36,7 @@
   background-color:#F2F2F2;
   background-image: none;
 }
-.ui-widget.ui-widget-content, .ui-widget-content, .ui-sortable {
+.ui-widget-content, .ui-sortable {
   border-color: #ccc
 }
 /* jQuery UI calls the highlighted menu item "active"; show it as a focused item */
