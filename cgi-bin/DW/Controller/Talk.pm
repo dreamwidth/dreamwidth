@@ -444,10 +444,16 @@ sub talkpost_do_handler {
         my $dbcr = LJ::get_cluster_def_reader($journalu);
         return error_ml('/talkpost_do.tt.error.nodb') unless $dbcr;
 
-        $sth = $dbcr->prepare(
-            "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
-        $sth->execute( $journalu->{userid}, $parenttalkid );
-        $parpost = $sth->fetchrow_hashref;
+        # Only a parent on this entry that the form's viewer can see, as on the
+        # reply page: the form offers to unscreen one it's told is screened.
+        if (   $parenttalkid
+            && $entry->visible_comment( $parenttalkid * 256 + $entry->anum, LJ::get_remote() ) )
+        {
+            $sth = $dbcr->prepare(
+                "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
+            $sth->execute( $journalu->{userid}, $parenttalkid );
+            $parpost = $sth->fetchrow_hashref;
+        }
 
         # yer a reply page, Harry. (keep consistent behavior by loading same
         # JS/CSS as journal pages.)

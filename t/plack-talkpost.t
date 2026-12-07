@@ -142,6 +142,16 @@ with_fake_memcache {
             'the reply form shown with errors offers to unscreen the parent'
         );
 
+        # But not for a screened comment on some other entry: whoever can
+        # moderate this entry mustn't learn that one is screened.
+        my $elsewhere = $owner->t_post_fake_entry->t_enter_comment( u => $author, state => 'S' );
+        $res = $talkpost->( $owner, $public, $elsewhere, body => '' );
+        unlike(
+            $res->content,
+            qr/name=['"]unscreen_parent['"]/,
+            'no unscreen offer for a parent from another entry'
+        );
+
         # 3. A preview strips what publishing would: an anonymous comment gets
         #    no inline styles, while a user's keeps them.
         my $styled    = '<p style="color: red">STYLED_TOKEN</p>';
