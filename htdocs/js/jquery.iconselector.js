@@ -135,6 +135,8 @@
             } else if ($originalTarget.is("a")) {
                 return;
             }
+            // closing refocuses the browse button, which this same Enter would then press
+            if ($.fn.iconselector.selectedKeyword && ! $(event.target).is("a")) event.preventDefault();
             _selectCurrent();
         }
     }
@@ -175,8 +177,11 @@
         if ( ! $.fn.iconselector.instance ) {
             $.fn.iconselector.instance = $(_dialogHTML());
 
-            $.fn.iconselector.instance.dialog( { title: opts.title, width: opts.width, height: opts.height, dialogClass: "iconselector", modal: true,
-                close: function() { $("#iconselect").focus(); },
+            $.fn.iconselector.instance.dialog( { title: opts.title, width: opts.width, height: opts.height, classes: { "ui-dialog": "ui-corner-all iconselector" }, modal: true,
+                close: function() {
+                    $(document).off("keydown.dialog-overlay");
+                    $("#iconselect").focus();
+                },
                 resize: function() {
                     $("#iconselector_icons").height(
                         $.fn.iconselector.instance.height() -
@@ -198,7 +203,7 @@
                 }
 
                 //refocus
-                $("#iconselector_image_size_toggle a:visible:first").focus();
+                $("#iconselector_image_size_toggle a").filter(":visible").first().focus();
 
                 return false;
             }).filter( opts.smallicons ? ".half_image" : ":not(.half_image)" )
@@ -214,7 +219,7 @@
                 }
 
                 // refocus because we just hid the link we clicked on
-                $("#iconselector_image_text_toggle a:visible:first").focus();
+                $("#iconselector_image_text_toggle a").filter(":visible").first().focus();
 
                 return false;
             }).filter( opts.metatext ? ":not(.no_meta_text)" : ".no_meta_text" )
@@ -226,9 +231,8 @@
                 - 5
             );
 
-            $("button", $.fn.iconselector.instance.siblings()).prop("disabled", true);
             $(":input", $.fn.iconselector.instance).prop("disabled", true);
-            $("#iconselector_search", $.fn.iconselector.instance).bind("keyup click", _filterPics);
+            $("#iconselector_search", $.fn.iconselector.instance).on("keyup click", _filterPics);
 
             var url = Site.currentJournalBase ? "/" + Site.currentJournal + "/__rpc_userpicselect" : "/__rpc_userpicselect";
             $.getJSON(url,
@@ -278,7 +282,6 @@
 
                     $("#iconselector_icons").empty().append($iconslist);
 
-                    $("button", $.fn.iconselector.instance.siblings()).prop("disabled", false);
                     $(":input:not([id='iconselector_select'])", $.fn.iconselector.instance).prop("disabled", false);
                     $("#iconselector_icons_list")
                         .click(_selectByClick)
@@ -298,7 +301,7 @@
                     $("#iconselector_search").focus();
 
                     $("#iconselector_select").click(_selectCurrent);
-                    $(document).bind("keydown.dialog-overlay", _selectByEnter);
+                    $(document).on("keydown.dialog-overlay", _selectByEnter);
 
                     // initialize
                     _selectByKeyword($.fn.iconselector.owner.val());
@@ -309,7 +312,7 @@
             $.fn.iconselector.instance.dialog("open");
             $("#iconselector_search").focus();
 
-            $(document).bind("keydown.dialog-overlay", _selectByEnter);
+            $(document).on("keydown.dialog-overlay", _selectByEnter);
         }
     };
 

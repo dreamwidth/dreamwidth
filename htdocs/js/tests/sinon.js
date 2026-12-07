@@ -1446,6 +1446,11 @@ sinon.FakeXMLHttpRequest = (function () {
             if (typeof this.onreadystatechange == "function") {
                 this.onreadystatechange();
             }
+
+            // Dreamwidth patch: jQuery 3 completes a request from onload
+            if (state == FakeXMLHttpRequest.DONE && !this.errorFlag && typeof this.onload == "function") {
+                this.onload();
+            }
         },
 
         setRequestHeader: function setRequestHeader(header, value) {

@@ -6,7 +6,8 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
 
         loadingContent: undefined,
 
-        tooltipClass: "ajaxtip",
+        // replaces the tooltip's default classes, which add a theme drop shadow
+        classes: { "ui-tooltip": "ui-corner-all ajaxtip" },
         position: {
             my: "left top+10",
             at: "left bottom",
@@ -14,8 +15,12 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         }
     },
     _create: function() {
-        // we override completely because we want to control what events trigger this widget
         var self = this;
+
+        // we want to control what events trigger this widget, so remove the
+        // tooltip's hover and focus triggers once it has set itself up
+        this._super();
+        this._off( this.element, "mouseover focusin" );
 
         // attach (and remove) custom handlers
         this._on({
@@ -33,8 +38,15 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             }
         });
 
-        this.tooltips = {};
         this.requests = [];
+    },
+    close: function(event) {
+        // a focused trigger keeps its tooltip when the pointer moves away
+        if ( event && event.type === "mouseleave"
+                && this.document[0].activeElement === event.currentTarget ) {
+            return;
+        }
+        this._superApply( arguments );
     },
     // close everything except the target (if it was a tooltip)
     closeinactive: function($target) {
@@ -59,11 +71,11 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         var self = this;
         self.option("content", msg);
         self.open();
-        $.each(self.tooltips, function(id, element) {
+        $.each(self.tooltips, function(id, data) {
             // auto-close handlers on the tooltip itself:
-            self._off($('#' + id), "mouseleave focusout");
+            self._off(data.tooltip, "mouseleave focusout");
             // auto-close handlers on the trigger element:
-            element.off("mouseleave focusout");
+            data.element.off("mouseleave focusout");
         });
     },
     abort: function () {
@@ -102,7 +114,7 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             self.open();
         }
 
-        $.each( $.isArray( args ) ? args : [ args ], function (i, opts) {
+        $.each( Array.isArray( args ) ? args : [ args ], function (i, opts) {
             var endpoint_url = $.endpoint( opts["endpoint"] );
 
             var deferred = $.ajax( $.extend({

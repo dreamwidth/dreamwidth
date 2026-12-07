@@ -1,6 +1,6 @@
 (function($) {
     $.fn.relatedSetting = function() {
-        this.bind('setting_change', function(e) {
+        this.on('setting_change', function(e) {
             var $this = $(this);
 
             var toggleOn = $this.data("related-setting-on");
