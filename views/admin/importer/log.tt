@@ -27,12 +27,12 @@ the same terms as Perl itself.  For a copy of the license, please reference
     ) %]
 </p>
 <p>
-    <a href="[% site.root %]/admin/importer/history?user=[% u.user | uri %]">[% '.back' | ml %]</a> |
+    <a href="[% site.root %]/admin/importer/history/?user=[% u.user | uri %]&amp;focus=[% log.import_data_id | uri %]#import-[% log.import_data_id | uri %]">[% '.back' | ml %]</a> |
     <a href="[% site.root %]/admin/importer/log?user=[% u.user | uri %]&amp;logid=[% log.logid %]&amp;format=text">[% '.download' | ml %]</a>
 </p>
 
 [%- IF missing -%]
-<div class="alert-box warning radius">[% '.missing' | ml( count = missing ) %]</div>
+<div class="alert-box radius">[% '.missing' | ml( count = missing ) %]</div>
 [%- END -%]
 
 <pre style="white-space: pre-wrap; overflow-wrap: anywhere;">[% text | html %]</pre>

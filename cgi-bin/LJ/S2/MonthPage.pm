@@ -99,6 +99,10 @@ sub MonthPage {
 
     my $opt_text_subjects = S2::get_property_value( $ctx, "page_month_textsubjects" );
 
+    # load the slugs (for entry links) of all listed entries at once
+    LJ::Entry->preload_slugs(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{jitemid} * 256 + $_->{anum} ) } @items ] );
+
     # we only want the subjects, not the body
     my $entry_opts = { %{ $opts || {} }, no_entry_body => 1 };
 

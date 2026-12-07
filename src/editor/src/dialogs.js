@@ -69,6 +69,58 @@ function buildDialog(title, fields, strings) {
     dialog.appendChild(form);
     document.body.appendChild(dialog);
 
+    // Older browsers have no <dialog>: there it's shown as a fixed box over a
+    // backdrop, and does by hand what showModal and method="dialog" do --
+    // which, left to such a browser, would submit the page's form instead.
+    if (typeof dialog.showModal != "function") {
+        const backdrop = document.createElement("div");
+        backdrop.className = "dw-editor-dialog-backdrop";
+        dialog.classList.add("dw-editor-dialog-fallback");
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.returnValue = "";
+        // A modal keeps the focus inside it and answers Escape wherever the
+        // focus is; without these, a click on the backdrop or a Tab sends
+        // keys to the editor behind the dialog.
+        const onKey = (e) => {
+            if (e.key != "Escape" && e.key != "Esc") return;
+            e.preventDefault();
+            e.stopPropagation();
+            dialog.returnValue = "";
+            dialog.close();
+        };
+        const onFocus = (e) => {
+            if (dialog.contains(e.target)) return;
+            e.stopPropagation();
+            const field = dialog.querySelector("input, textarea");
+            if (field) field.focus();
+        };
+        const keepFocus = (e) => e.preventDefault();
+        // ...and, closed, gives the focus back to where it was (the editor).
+        let returnTo = null;
+        dialog.close = () => {
+            if (!dialog.parentNode) return;
+            document.removeEventListener("keydown", onKey, true);
+            document.removeEventListener("focusin", onFocus, true);
+            backdrop.remove();
+            dialog.dispatchEvent(new dialog.ownerDocument.defaultView.Event("close"));
+            if (returnTo && document.contains(returnTo)) returnTo.focus();
+        };
+        dialog.showModal = () => {
+            returnTo = document.activeElement;
+            dialog.setAttribute("open", "");
+            document.body.insertBefore(backdrop, dialog);
+            document.addEventListener("keydown", onKey, true);
+            document.addEventListener("focusin", onFocus, true);
+        };
+        backdrop.addEventListener("mousedown", keepFocus);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            dialog.returnValue = "ok";
+            dialog.close();
+        });
+    }
+
     return new Promise((resolve) => {
         dialog.addEventListener("close", () => {
             const values = {};
@@ -79,8 +131,12 @@ function buildDialog(title, fields, strings) {
             resolve(dialog.returnValue == "ok" ? values : null);
         });
         dialog.showModal();
-        const first = fields.find((f) => !f.value);
-        if (first) inputs[first.name].focus();
+        // Without a real modal dialog, the editor takes the focus back once
+        // the toolbar click is done; so focus the field after that.
+        const first = fields.find((f) => !f.value) || fields[0];
+        const focus = () => first && inputs[first.name].focus();
+        focus();
+        if (dialog.classList.contains("dw-editor-dialog-fallback")) setTimeout(focus, 0);
     });
 }
 

@@ -536,16 +536,17 @@ sub comm_join_request {
     return $aa;
 }
 
-# Get membership and posting level settings for a community
+# Get membership and posting level settings for a community.  $cached is the
+# community's entry from get_comm_management_cache_multi, if the caller has one.
 sub get_comm_settings {
-    my ($c) = @_;
+    my ( $c, $cached ) = @_;
     return undef unless LJ::isu($c);
 
     my $cid = $c->userid;
     my ( $membership, $postlevel );
     my $memkey = [ $cid, "commsettings:$cid" ];
 
-    my $memval = LJ::MemCache::get($memkey);
+    my $memval = $cached ? $cached->{commsettings} : LJ::MemCache::get($memkey);
     ( $membership, $postlevel ) = @$memval if $memval;
     return ( $membership, $postlevel )
         if ( $membership && $postlevel );
@@ -653,11 +654,12 @@ sub maintainer_linkbar {
     return $in_foundation_page ? $ret : "<p style='margin-bottom: 20px;'>$ret</p>";
 }
 
+# $cached is as for get_comm_settings
 sub get_mod_queue_count {
-    my ($cu) = @_;
+    my ( $cu, $cached ) = @_;
     return 0 unless LJ::isu($cu) && $cu->is_community;
 
-    my $mqcount = $cu->memc_get('mqcount');
+    my $mqcount = $cached ? $cached->{mqcount} : $cu->memc_get('mqcount');
     return $mqcount if defined $mqcount;
 
     # if it's not in memcache, hit the db
@@ -670,11 +672,12 @@ sub get_mod_queue_count {
     return $mqcount;
 }
 
+# $cached is as for get_comm_settings
 sub get_pending_members_count {
-    my ($cu) = @_;
+    my ( $cu, $cached ) = @_;
     return 0 unless LJ::isu($cu) && $cu->is_community;
 
-    my $pending_count = $cu->memc_get('pendingmemct');
+    my $pending_count = $cached ? $cached->{pendingmemct} : $cu->memc_get('pendingmemct');
     return $pending_count if defined $pending_count;
 
     # seems to be doing some additional parsing, which would make this
@@ -684,6 +687,30 @@ sub get_pending_members_count {
     $cu->memc_set( 'pendingmemct' => $pending_count, 600 );
 
     return $pending_count;
+}
+
+# Get what memcache has of the settings, moderation queue count and pending
+# members count of several communities, with one lookup.  Returns a hashref
+# from userid to a hashref with the commsettings, mqcount and pendingmemct
+# values found; pass one of these to get_comm_settings, get_mod_queue_count or
+# get_pending_members_count, which then load what memcache didn't have.
+sub get_comm_management_cache_multi {
+    my ( $class, @cus ) = @_;
+
+    my @keys = qw( commsettings mqcount pendingmemct );
+    my $got  = LJ::MemCache::get_multi(
+        map {
+            my $id = $_->userid;
+            map { [ $id, "$_:$id" ] } @keys
+        } @cus
+    ) || {};
+
+    my %cached;
+    foreach my $cu (@cus) {
+        my $id = $cu->userid;
+        $cached{$id} = { map { $_ => $got->{"$_:$id"} } @keys };
+    }
+    return \%cached;
 }
 
 # returns the membership level of a community

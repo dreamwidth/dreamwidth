@@ -16,6 +16,8 @@ use LJ::Lang;
 
 package LJ::S2;
 
+use List::Util qw( uniq );
+
 sub RecentPage {
     my ( $u, $remote, $opts ) = @_;
 
@@ -218,11 +220,18 @@ sub RecentPage {
         }
     }
 
+    # load the slugs (for entry links) of all listed entries at once
+    LJ::Entry->preload_slugs(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items ] );
+
     my $lastdate  = "";
     my $itemnum   = 0;
     my $lastentry = undef;
 
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_journal') );
+
+    # load the users who posted the listed entries at once, not one at a time
+    LJ::load_userids( uniq map { $_->{posterid} } @items );
 
     my $sticky_entries = { map { $_ => 1 } $u->sticky_entry_active_ids };
 

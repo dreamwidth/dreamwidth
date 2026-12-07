@@ -11,6 +11,10 @@ on:
     - cron: "0 8 * * *"
   workflow_dispatch:
 
+# The suite only reads the code it tests; the Discord notice uses its own webhook.
+permissions:
+  contents: read
+
 jobs:
   full-suite:
     if: github.repository == 'dreamwidth/dreamwidth'

@@ -61,6 +61,7 @@ sub users {
     my @users = grep { $_ } map { $us->{$_} } $self->userids;
 
     # show only users who the remote user should see
+    LJ::User->preload_search_result_props( \@users );
     return grep { $_->should_show_in_search_results( for => $remote ) } @users;
 }
 

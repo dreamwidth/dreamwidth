@@ -39,7 +39,7 @@ our %regex_choices = (
     api  => []
 );
 our %api_endpoints;         # ver => { string => hash }
-our %api_rest_endpoints;    # ver => { string => hash }
+our %api_rest_endpoints;    # ver => [ hash, ... ] in registration order
 
 our $T_TESTING_ERRORS;
 
@@ -78,10 +78,25 @@ This method should be directly returned by the caller if defined.
 =cut
 
 sub call {
-    my $class     = shift;
-    my $call_opts = $class->get_call_opts(@_);
+    my ( $class, %opts ) = @_;
 
+    # A journal page on a user subdomain looks for a user route twice for the
+    # same path: in app.psgi, then in DW::Controller::Journal->render. For a
+    # call with only a username and a path, whether a route matches depends
+    # only on the path, so remember those misses for the rest of the request.
+    my $r = DW::Request->get;
+    my ( $misses, $miss_key );
+    if ( $r && $opts{username} && !grep { $_ ne 'username' && $_ ne 'uri' } keys %opts ) {
+        $misses = $r->pnote('routing_misses');
+        $r->pnote( routing_misses => $misses = {} ) unless $misses;
+        $miss_key = $opts{uri} || $r->uri;
+        return undef if $misses->{$miss_key};
+    }
+
+    my $call_opts = $class->get_call_opts(%opts);
     return $class->call_hash($call_opts) if defined $call_opts;
+
+    $misses->{$miss_key} = 1 if $misses;
     return undef;
 }
 
@@ -154,12 +169,11 @@ sub get_call_opts {
         if ($endpoints_for_version) {
 
             # check for a match for each regex in this version
-            foreach my $regex ( keys %{$endpoints_for_version} ) {
+            foreach my $call_def ( @{$endpoints_for_version} ) {
 
                 # this actually checks the regex and, if there's a match,
                 # populates the @args with matched groups
-                if ( ( my @args = $uri =~ $regex ) ) {
-                    my $call_def = $endpoints_for_version->{$regex};
+                if ( ( my @args = $uri =~ $call_def->{regex} ) ) {
                     $call_opts->init_call_opts( $call_def, \@args );
                     return $call_opts;
                 }
@@ -617,6 +631,7 @@ sub register_api_rest_endpoint {
     my $hash = _apply_defaults(
         \%opts,
         {
+            regex  => qr/$string/,
             class  => $controller_class,
             sub    => $sub,
             format => 'json',
@@ -630,8 +645,13 @@ sub register_api_rest_endpoint {
     croak 'register_api_version requires all versions >= 1'
         if grep { $_ <= 0 } @$vers;
 
-    # Now register this string at all versions that they gave us.
-    $api_rest_endpoints{$_}->{$string} = $hash foreach @$vers;
+    # Now register this string at all versions that they gave us. Registering
+    # the same string again replaces the earlier endpoint.
+    foreach my $ver (@$vers) {
+        my $endpoints = $api_rest_endpoints{$ver} ||= [];
+        my ($i) = grep { $endpoints->[$_]->{regex} eq $hash->{regex} } 0 .. $#$endpoints;
+        $endpoints->[ $i // scalar @$endpoints ] = $hash;
+    }
 }
 
 # internal helper for speed construction ...

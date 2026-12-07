@@ -114,11 +114,13 @@ sub verify_password {
         unless $password;
 
     # at least a few characters
-    return LJ::Lang::ml('widget.createaccount.error.password.tooshort')
+    return LJ::Lang::ml( 'widget.createaccount.error.password.minlength',
+        { minlength => $LJ::PASSWORD_MINLENGTH } )
         if length $password < $LJ::PASSWORD_MINLENGTH;
 
     # no more than X characters
-    return LJ::Lang::ml('widget.createaccount.error.password.toolong')
+    return LJ::Lang::ml( 'widget.createaccount.error.password.maxlength',
+        { maxlength => $LJ::PASSWORD_MAXLENGTH } )
         if length $password > $LJ::PASSWORD_MAXLENGTH;
 
     # only ascii characters
@@ -149,8 +151,7 @@ sub verify_password {
     return LJ::Lang::ml('widget.createaccount.error.password.needsmoreuniquechars')
         unless scalar keys %unique_chars >= 4;
 
-    # contains at least one digit or symbol
-    return LJ::Lang::ml('widget.createaccount.error.password.needsnonletter')
+    return LJ::Lang::ml('widget.createaccount.error.password.nonletterrequired')
         if $password =~ /^[A-Za-z]+$/;
 
     # isn't similar to a common password

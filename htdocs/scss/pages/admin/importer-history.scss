@@ -1,0 +1,98 @@
+/*
+ * pages/admin/importer-history.scss
+ *
+ * Layout for the importer history admin page.
+ *
+ * Authors:
+ *     Mark Smith <mark@dreamwidth.org>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is free software; you may redistribute it and/or modify it under
+ * the same terms as Perl itself.  For a copy of the license, please reference
+ * 'perldoc perlartistic' or 'perldoc perlgpl'.
+ */
+
+// This file is built once for every site skin, so colors come from the skin: nothing
+// here sets one, apart from a neutral translucent border.
+.importer-history {
+    .importer-search {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+
+        label,
+        input {
+            margin: 0;
+        }
+
+        input[type="text"] {
+            flex: 0 1 18rem;
+            width: auto;
+        }
+    }
+
+    .importer-run {
+        margin: 1.5rem 0;
+        padding: 1rem;
+        border: 1px solid rgba(128, 128, 128, 0.5);
+        border-radius: 4px;
+    }
+
+    .import-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+
+        form,
+        input {
+            margin: 0;
+        }
+    }
+
+    .importer-table-scroll {
+        overflow-x: auto;
+        margin-bottom: 0.75rem;
+    }
+
+    // fixed layout and the same column widths in every run keep the runs aligned
+    .importer-items {
+        table-layout: fixed;
+        width: 100%;
+        min-width: 56rem;
+        margin: 0;
+
+        th,
+        td {
+            text-align: left;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+        }
+
+        form,
+        input {
+            margin: 0;
+        }
+    }
+
+    .importer-col-item { width: 14%; }
+    .importer-col-status { width: 10%; }
+    .importer-col-created { width: 12%; }
+    .importer-col-lasttouch { width: 12%; }
+    .importer-col-job { width: 25%; }
+    .importer-col-logs { width: 17%; }
+    .importer-col-action { width: 10%; }
+
+    .importer-pager {
+        display: flex;
+        gap: 1rem;
+        margin: 1rem 0;
+
+        .importer-pager-older {
+            margin-left: auto;
+        }
+    }
+}

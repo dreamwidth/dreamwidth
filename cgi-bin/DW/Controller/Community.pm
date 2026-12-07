@@ -177,8 +177,7 @@ sub list_handler {
         my $mod_queue         = $cu->get_mod_queue_count;
         my $should_show_queue = $cu->has_moderated_posting || $mod_queue;
         $comm_representation->{show_mod_queue_count} = $should_show_queue;
-        $comm_representation->{mod_queue_count}      = $cu->get_mod_queue_count
-            if $should_show_queue;
+        $comm_representation->{mod_queue_count}      = $mod_queue if $should_show_queue;
     }
 
     my @sorted_communities = sort { $a cmp $b }
@@ -972,8 +971,13 @@ sub members_edit_handler {
     my $total_pages = ceil( scalar @users / $page_size );
     @users = _items_for_this_page( $page, $page_size, @users );
 
-    # populate with the ljuser tag for display
-    $_->{ljuser} = LJ::ljuser( $_->{name} ) foreach @users;
+    # populate with the ljuser tag for display; fall back to loading by name
+    # if the account by id is missing or no longer has the listed name
+    my $us = LJ::load_userids( map { $_->{userid} } @users );
+    foreach (@users) {
+        my $u = $us->{ $_->{userid} };
+        $_->{ljuser} = LJ::ljuser( $u && $u->user eq $_->{name} ? $u : $_->{name} );
+    }
 
     # figure out what member roles are relevant
     my @available_roles = ('member');
