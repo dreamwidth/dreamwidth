@@ -225,13 +225,22 @@ sub comment_config {
     my ($remote) = @_;
     my $lang = LJ::Lang::get_effective_lang();
 
+    # An OpenID commenter's bare URLs are linked only on journals that give them
+    # access (LJ::Talk::treat_as_anon). Quick reply moves between journals, so
+    # name them all: two lookups, however many entries are on the page.
+    my $link_journals;
+    if ( $remote && $remote->is_identity ) {
+        my $journals = LJ::load_userids( $remote->trusted_by_userids, $remote->member_of_userids );
+        $link_journals = [ sort map { $_->user } values %$journals ];
+    }
+
     my $json = to_json(
         {
             strings     => _strings( $lang, @page_strings ),
             resources   => "/__rpc_comment_editor?lang=" . LJ::eurl($lang),
             allowedTags => [ LJ::CleanHTML::get_okay_comment_tags() ],
             circleUrl   => $remote ? '/__rpc_general?mode=list_circle' : '',
-            openid      => LJ::JSON->to_boolean( $remote && $remote->is_identity ),
+            linkJournals => $link_journals,    # null: wherever they're logged in
 
             # loaded only once rich text is wanted
             js  => LJ::res_url('js/vendor/dw-editor.js'),

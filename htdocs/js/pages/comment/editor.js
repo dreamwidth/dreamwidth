@@ -115,10 +115,17 @@ var DWEditor;
 
         // Whose bare URLs the server links in casual HTML. It doesn't for
         // anonymous commenters, nor for OpenID ones without access to the
-        // journal, which can't be known before posting.
+        // journal being replied to (for one not yet logged in, that can't be
+        // known before posting). conf.linkJournals lists those journals for a
+        // viewer logged in with OpenID.
         function autolink() {
             var type = usertype();
-            return type == 'user' || (type == 'cookieuser' && !conf.openid);
+            if (type == 'user') return true;
+            if (type != 'cookieuser' && type != 'openid_cookie') return false;
+            // quick reply changes the journal as it moves
+            var journal = form.querySelector('input[name="journal"]');
+            return !conf.linkJournals ||
+                (!!journal && conf.linkJournals.indexOf(journal.value) != -1);
         }
 
         function isActive() {
