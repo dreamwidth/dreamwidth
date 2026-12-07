@@ -2,7 +2,8 @@
 #
 # Editing a comment from before comments recorded their format: the edit form
 # offers the format the comment renders in, not the editor's preference, so
-# saving it unchanged leaves it looking as it did.
+# saving it unchanged leaves it looking as it did. Naming a comment in a
+# submission tells someone who may not edit it nothing about it.
 #
 # Authors:
 #      Mark Smith <mark@qq.is>
@@ -72,7 +73,17 @@ with_fake_memcache {
         return $comment->dtalkid;
     };
 
+    # The format a comment form has selected.
+    my $selected = sub {
+        my ($html)   = @_;
+        my ($select) = $html =~ m!<select[^>]*name=["']prop_editor["'][^>]*>(.*?)</select>!s;
+        my ($option) = ( $select || '' ) =~ m!(<option[^>]*\bselected\b[^>]*>)!;
+        my ($value)  = ( $option || '' ) =~ m!value=["']([^"']*)["']!;
+        return $value;
+    };
+
     # The edit form's preselected format.
+    my $edit_form;
     my $offered = sub {
         my ($comment) = @_;
         my $dtalkid = $comment->dtalkid;
@@ -100,10 +111,8 @@ with_fake_memcache {
         S2::Builtin::LJ::ReplyForm__print( $ctx, $page->{form} );
         LJ::set_remote(undef);
 
-        my ($select) = $html =~ m!<select[^>]*name=["']prop_editor["'][^>]*>(.*?)</select>!s;
-        my ($option) = ( $select || '' ) =~ m!(<option[^>]*\bselected\b[^>]*>)!;
-        my ($value)  = ( $option || '' ) =~ m!value=["']([^"']*)["']!;
-        return $value;
+        $edit_form = $html;
+        return $selected->($html);
     };
 
     my @dtalkids = (
@@ -123,10 +132,67 @@ with_fake_memcache {
     my ( $old, $imported, $raw, $recent ) =
         map { LJ::Comment->new( $u, dtalkid => $_ ) } @dtalkids;
 
+    my $reason = 'a private reason for editing';
+    $raw->set_prop( edit_reason => $reason );
+
     is( $offered->($old),      'html_casual0', 'a comment from before @mentions' );
     is( $offered->($imported), 'html_casual0', 'an imported comment' );
     is( $offered->($raw),      'html_raw0',    'a preformatted comment' );
     is( $offered->($recent),   'html_casual1', 'a later comment' );
+
+    $offered->($raw);
+    like( $edit_form, qr/value=["']\Q$reason\E["']/, "the editor's form holds the edit reason" );
+
+    # Someone who can't edit a comment gets the same form naming it as not.
+    my $viewer = temp_user();
+    $viewer->update_self( { status => 'A' } );
+    $viewer->set_prop( comment_editor => 'markdown0' );
+
+    my $screened = $comment_from->( '2018-03-04', opt_preformatted => 1 );
+    LJ::Talk::screen_comment( $u, $entry->jitemid,
+        LJ::Comment->new( $u, dtalkid => $screened )->jtalkid );
+    my $other_entry = $u->t_post_fake_entry;
+    my $elsewhere   = $other_entry->t_enter_comment( u => $u, body => 'on another entry' );
+    $elsewhere->set_prop( opt_preformatted => 1 );
+    $elsewhere->set_prop( edit_reason      => $reason );
+
+    # taken now: the requests below drop the comment objects
+    my @cases = (
+        [ "another user's comment",  $raw->dtalkid ],
+        [ 'a screened comment',      $screened ],
+        [ "another entry's comment", $elsewhere->dtalkid ],
+    );
+
+    test_psgi $app, sub {
+        my $cb = shift;
+
+        # Rejected for lack of form auth, so redisplayed with what was sent.
+        my $redisplay = sub {
+            my (%extra) = @_;
+            my $res = $cb->(
+                POST "http://localhost/talkpost_do?as=" . $viewer->user,
+                Content => [
+                    journal     => $u->user,
+                    itemid      => $entry->ditemid,
+                    usertype    => 'cookieuser',
+                    cookieuser  => $viewer->user,
+                    body        => 'hello',
+                    subjecticon => 'none',
+                    %extra,
+                ],
+            );
+            return $res->decoded_content;
+        };
+
+        is( $selected->( $redisplay->() ), 'markdown0', "the viewer's own format" );
+
+        foreach my $case (@cases) {
+            my ( $name, $dtalkid ) = @$case;
+            my $html = $redisplay->( editid => $dtalkid );
+            is( $selected->($html), 'markdown0', "$name: its format isn't offered" );
+            unlike( $html, qr/\Q$reason\E/, "$name: nor its edit reason" );
+        }
+    };
 
     # Saving what the form offers renders the same.
     test_psgi $app, sub {

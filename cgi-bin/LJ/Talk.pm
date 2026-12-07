@@ -1496,13 +1496,10 @@ sub talkform {
 
     my $remote = LJ::get_remote();
 
+    # Nothing about the comment being edited is looked up here: editid is only
+    # what was asked for. The reply page puts what the form needs in $form, once
+    # it knows this viewer may edit that comment.
     my $editid = $form->{editid} || 0;
-    my $comment;
-
-    if ($editid) {
-        $comment = LJ::Comment->new( $journalu, dtalkid => $editid );
-        return "Cannot load comment information." unless $comment;
-    }
 
     # A few early exit conditions, before we bother with all this other work:
     # make sure journal isn't locked
@@ -1532,10 +1529,9 @@ sub talkform {
         $basesubject = "Re: $basesubject";
     }
 
-    # hashref with "selected" and "items" keys. An edited comment stays in the
-    # format it renders in, even if no editor prop records it.
+    # hashref with "selected" and "items" keys
     my $editors = DW::Formats::select_items(
-        current   => $form->{prop_editor} || ( $comment && $comment->editor_format ),
+        current   => $form->{prop_editor},
         preferred => $remote ? $remote->prop('comment_editor') : '',
         comment   => 1,
     );
@@ -1583,7 +1579,7 @@ sub talkform {
 
         comment => {
             editid      => $editid,
-            editreason  => $form->{editreason} // ( $comment ? $comment->edit_reason : '' ),
+            editreason  => $form->{editreason},
             oidurl      => $form->{oidurl},
             oiddo_login => $form->{oiddo_login},
             user        => $form->{userpost},

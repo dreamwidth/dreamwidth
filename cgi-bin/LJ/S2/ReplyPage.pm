@@ -120,7 +120,10 @@ sub ReplyPage {
         $comment_values{prop_opt_preformatted} = $comment->prop('opt_preformatted');
         $comment_values{prop_admin_post}       = $comment->admin_post;
         $comment_values{prop_picture_keyword}  = $comment->userpic_kw;
-        $comment_values{prop_editor}           = $comment->prop('editor');
+
+        # The format it renders in, even if no editor prop records one.
+        $comment_values{prop_editor} = $comment->editor_format;
+        $comment_values{editreason}  = $comment->edit_reason;
     }
 
     if ($replytoid) {
