@@ -46,7 +46,7 @@ C<comment_body>) and returns its XML, or undef if it could not be fetched.
 =back
 
 A transport belongs to one job: it keeps the login session it makes for the comment
-export, and writes to the job's log why an XML-RPC attempt failed to get an answer.
+export, and writes the HTTP status of each failed XML-RPC attempt to the job's log.
 
 =cut
 
@@ -60,7 +60,7 @@ use XMLRPC::Lite;
 
 use DW::BlobStore;
 
-# seconds; bounds the TCP/TLS connect only, not reads on an established connection
+# seconds for the TCP connect, and again for the TLS handshake, of each address; not for reads
 our $CONNECT_TIMEOUT = 30;
 
 =head2 C<< DW::Importer::Source::LiveJournal::Transport->new( data => $import_data, %opts ) >>
@@ -113,11 +113,14 @@ sub _call_helper {
 
     # call out
     my $res;
+    $xmlrpc->transport->http_response(undef);    # a failure mustn't report the last call's
     eval {
         $res = _with_connect_timeout( sub { $xmlrpc->call( $method, $req ) } );
     };
-    my $error = $@;
+    my $died = $@ ? 1 : 0;
     if ( $res && $res->fault ) {
+        $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1 )
+            unless $xmlrpc->transport->is_success;
         return {
             fault       => 1,
             faultString => $res->fault->{faultString} || 'Unknown error.',
@@ -128,7 +131,7 @@ sub _call_helper {
     # call the xmlrpc method to do the retry. However, if we're actually trying to
     # get a challenge we should call ourselves.
     unless ($res) {
-        $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $error );
+        $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $died );
         if ( $method eq 'LJ.XMLRPC.getchallenge' ) {
             return $self->_call_helper( $xmlrpc, $method, $req, $mode, $hash, $depth + 1 );
         }
@@ -140,18 +143,30 @@ sub _call_helper {
     return $res->result;
 }
 
+# logs the HTTP status and a fixed description, never the exception: SOAP::Lite quotes the
+# body of a reply it can't parse, which can hold a session or our auth response
 sub _log_failed_attempt {
-    my ( $self, $xmlrpc, $method, $attempt, $error ) = @_;
+    my ( $self, $xmlrpc, $method, $attempt, $died ) = @_;
     return unless $self->{logger};
 
-    # no exception means the server answered with nothing, so say what it answered with
-    my $reason = $error || 'empty response: ' . ( $xmlrpc->transport->status // 'no status' );
-    $reason =~ s/\s+/ /g;
+    my ( $problem, $status ) = ( 'no response', 'none' );
+    if ( my $response = $xmlrpc->transport->http_response ) {
+        $problem =
+            ( $response->header('Client-Warning') // '' ) eq 'Internal response'
+            ? 'connection failed or timed out'
+            : !$response->is_success      ? 'HTTP error'
+            : $response->header('X-Died') ? 'reply cut off'
+            : $died                       ? 'unreadable reply'
+            :                               'empty reply';
 
-    # an unparseable answer puts the whole response body in the exception
-    $reason = substr( $reason, 0, 500 ) . ' [cut]' if length $reason > 500;
+        # some Net::HTTP errors quote the reply, and LWP can make one the status message
+        $status = $response->status_line;
+        $status =~
+            s/(Bad chunk-size in HTTP response|Bad header|Missing newline after chunk data):.*/$1/s;
+    }
 
-    $self->{logger}->log( 'XML-RPC %s attempt %d failed: %s', $method, $attempt, $reason );
+    $self->{logger}->log( 'XML-RPC %s attempt %d failed: %s (HTTP status: %s)',
+        $method, $attempt, $problem, $status );
 }
 
 # does the challenge response stuff so we never send the user's password or md5 digest
