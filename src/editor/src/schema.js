@@ -46,7 +46,15 @@
 
 import { Schema } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
-import { parseStyle, formatStyle, TEXT_STYLE_PROPS, textStyleFromCSS } from "./style.js";
+import {
+    parseStyle,
+    formatStyle,
+    textStyleFromCSS,
+    wrapperStyle,
+    wrapperDirection,
+    BLOCK_STYLE_PROPS,
+    TEXT_STYLE_PROPS,
+} from "./style.js";
 
 // Serialization mode. exportHTML sets raw = true while producing the stored
 // markup; for the live editor view event-handler attributes (onclick=...) are
@@ -179,7 +187,6 @@ const PASTED_TABLE_ATTRS = [
     "align",
     "valign",
 ];
-const PASTED_BLOCK_STYLES = ["text-align", "margin-left"];
 
 function tableExtra(dom) {
     const stashed = readExtra(dom);
@@ -195,7 +202,7 @@ function blockExtra(dom) {
     const stashed = readExtra(dom);
     if (stashed) return stashed;
     const decls = (parseStyle(dom.getAttribute("style")) || []).filter(
-        ([prop]) => PASTED_BLOCK_STYLES.indexOf(prop) >= 0
+        ([prop]) => BLOCK_STYLE_PROPS.includes(prop)
     );
     return decls.length ? { style: formatStyle(decls) } : null;
 }
@@ -412,7 +419,15 @@ const nodes = {
         toDOM(node) {
             const extra = node.attrs.extra;
             if (!render.raw) {
-                const attrs = withExtra({ "data-dw-mixed": "1" }, extra);
+                // The live element gets formatting and direction only: an
+                // imported class or attribute could hide it or stop it being
+                // edited. The rest rides in data-dw-x, which copy and paste
+                // read.
+                const attrs = { "data-dw-mixed": "1" };
+                const style = formatStyle(wrapperStyle(extra));
+                if (style) attrs.style = style;
+                const dir = wrapperDirection(extra);
+                if (dir) attrs.dir = dir;
                 if (extra) attrs["data-dw-x"] = JSON.stringify(extra);
                 return ["div", attrs, 0];
             }

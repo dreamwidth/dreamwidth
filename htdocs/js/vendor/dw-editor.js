@@ -14371,6 +14371,45 @@ var DWEditor = (() => {
     "background-color": "background",
     "font-size": "fontSize"
   };
+  var BLOCK_STYLE_PROPS = ["text-align", "margin-left"];
+  var FORMAT_PROPS = [...Object.keys(TEXT_STYLE_PROPS), ...BLOCK_STYLE_PROPS];
+  function appliedStyle(text) {
+    const inert = document.createElement("template").content.ownerDocument;
+    const probe = inert.createElement("div");
+    probe.style.cssText = text || "";
+    return Array.from(probe.style, (prop) => [prop, probe.style.getPropertyValue(prop)]);
+  }
+  function appliesOnly(text, props) {
+    return appliedStyle(text).every(([prop]) => props.includes(prop));
+  }
+  var ALIGNMENTS = ["left", "center", "right", "justify"];
+  function wrapperDirection(extra) {
+    const dir = String(extra && extra.dir || "").toLowerCase();
+    return dir == "rtl" || dir == "ltr" ? dir : null;
+  }
+  function wrapperStyle(extra) {
+    const decls = appliedStyle(extra && extra.style).filter(
+      ([prop]) => FORMAT_PROPS.includes(prop)
+    );
+    if (!extra || getStyleProp(decls, "text-align"))
+      return decls;
+    const align = String(extra.align || "").toLowerCase();
+    if (ALIGNMENTS.includes(align))
+      decls.push(["text-align", align]);
+    else if (wrapperDirection(extra) == "rtl")
+      decls.push(["text-align", "right"]);
+    return decls;
+  }
+  var FROM_START = ["start", "initial", "inherit", "unset", "revert", "revert-layer"];
+  function wrapperAlignment(extra) {
+    const rtl = wrapperDirection(extra) == "rtl";
+    let align = getStyleProp(wrapperStyle(extra), "text-align");
+    if (FROM_START.includes(align))
+      align = rtl ? "right" : "left";
+    else if (align == "end")
+      align = rtl ? "left" : "right";
+    return ALIGNMENTS.includes(align) ? align : null;
+  }
   function textStyleFromCSS(text) {
     const decls = parseStyle(text);
     if (!decls || !decls.length)
@@ -14515,7 +14554,6 @@ var DWEditor = (() => {
     "align",
     "valign"
   ];
-  var PASTED_BLOCK_STYLES = ["text-align", "margin-left"];
   function tableExtra(dom) {
     const stashed = readExtra(dom);
     if (stashed)
@@ -14532,7 +14570,7 @@ var DWEditor = (() => {
     if (stashed)
       return stashed;
     const decls = (parseStyle(dom.getAttribute("style")) || []).filter(
-      ([prop]) => PASTED_BLOCK_STYLES.indexOf(prop) >= 0
+      ([prop]) => BLOCK_STYLE_PROPS.includes(prop)
     );
     return decls.length ? { style: formatStyle(decls) } : null;
   }
@@ -14736,7 +14774,13 @@ var DWEditor = (() => {
       toDOM(node) {
         const extra = node.attrs.extra;
         if (!render.raw) {
-          const attrs = withExtra({ "data-dw-mixed": "1" }, extra);
+          const attrs = { "data-dw-mixed": "1" };
+          const style = formatStyle(wrapperStyle(extra));
+          if (style)
+            attrs.style = style;
+          const dir = wrapperDirection(extra);
+          if (dir)
+            attrs.dir = dir;
           if (extra)
             attrs["data-dw-x"] = JSON.stringify(extra);
           return ["div", attrs, 0];
@@ -15122,11 +15166,43 @@ var DWEditor = (() => {
     "dw-user"
   ]);
   var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
-  function balanceUserTags(html) {
-    return html.replace(/<\/(?:lj|user)>/gi, "").replace(
-      /<(user|lj)(?=[\s/>])([^>]*?)\/?>/gi,
-      (m, tag, attrs) => '<dw-user data-dw-tag="' + tag.toLowerCase() + '"' + attrs + "></dw-user>"
+  var madeHere = "data-dw-made";
+  function chooseMark(source) {
+    const taken = /* @__PURE__ */ new Set();
+    for (const [, number2] of source.matchAll(/data-dw-made(\d*)/gi))
+      taken.add(number2);
+    let number = "";
+    for (let i = 0; taken.has(number); i++)
+      number = String(i);
+    madeHere = "data-dw-made" + number;
+  }
+  var SP = " \\t\\n\\f\\r";
+  var ATTR_VALUE = `"[^"]*"|'[^']*'|[^${SP}>"'][^${SP}>]*(?![^${SP}>])|(?=>)`;
+  var TAG_BODY = `(?:[${SP}/]|[^${SP}/>][^${SP}/>=]*(?![^${SP}/>=])(?:[${SP}]*=[${SP}]*(?:${ATTR_VALUE})|(?![${SP}]*=)))*`;
+  function tagScan(...wanted) {
+    return new RegExp(
+      [
+        // Comments, and what the browser reads as one.
+        "<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))",
+        "<(?:[!?]|/(?![a-z]))[^>]*(?:>|$)",
+        // Elements holding text rather than markup, closed or not.
+        `<(script|style|textarea|xmp|title|iframe|noembed|noframes)(?![^${SP}/>])${TAG_BODY}>[\\s\\S]*?(?:</\\1(?![^${SP}/>])(?:${TAG_BODY}>|[\\s\\S]*$)|$)`,
+        `<plaintext(?![^${SP}/>])[\\s\\S]*$`,
+        ...wanted,
+        // A tag never finished takes the rest.
+        "</?[a-z][\\s\\S]*$"
+      ].join("|"),
+      "gi"
     );
+  }
+  var ANY_TAG = `</?[a-z][^${SP}/>]*(?![^${SP}/>])${TAG_BODY}>`;
+  var USER_SCAN = tagScan(`<(user|lj)(?=[${SP}/>])(${TAG_BODY})>`, ANY_TAG);
+  function balanceUserTags(html) {
+    return html.replace(USER_SCAN, (m, raw, tag, attrs) => {
+      if (!tag)
+        return /^<\/(?:lj|user)>$/i.test(m) ? "" : m;
+      return "<dw-user " + madeHere + '="' + tag.toLowerCase() + '"' + attrs.replace(/\/$/, "") + "></dw-user>";
+    });
   }
   function balancePollTags(html) {
     return html.replace(
@@ -15134,12 +15210,8 @@ var DWEditor = (() => {
       (m, tag) => '<dw-poll-ref data-dw-tag="' + tag + '"></dw-poll-ref>'
     );
   }
-  var ATTRS = `((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>`;
-  var CUT_TAG = new RegExp(
-    "<!--[\\s\\S]*?-->|<(script|style|textarea|xmp|title)\\b[\\s\\S]*?<\\/\\1\\s*>|<(\\/?)(lj-)?cut(?![\\w-])" + ATTRS + "|<\\/?[a-zA-Z][\\w:-]*" + ATTRS.replace("((", "(?:("),
-    "gi"
-  );
-  var TABLE_SCAN = /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|<(\/?)([a-zA-Z][\w:-]*)(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
+  var CUT_TAG = tagScan(`<(/?)(lj-)?cut(?![^${SP}/>])(${TAG_BODY})>`, ANY_TAG);
+  var TABLE_SCAN = tagScan(`<(/?)([a-z][^${SP}/>]*)(?![^${SP}/>])${TAG_BODY}>`);
   var keptTables = [];
   function keepTablesWithStrayCuts(html) {
     const stack = [];
@@ -15194,7 +15266,8 @@ var DWEditor = (() => {
       if (start < at)
         return;
       out += html.slice(at, start);
-      out += '<dw-kept-table data-key="' + keptTables.length + '"></dw-kept-table>';
+      out += "<dw-kept-table " + madeHere + '="" data-key="' + keptTables.length + '">';
+      out += "</dw-kept-table>";
       keptTables.push(html.slice(start, end));
       at = end;
     });
@@ -15349,10 +15422,15 @@ var DWEditor = (() => {
       setJoin(cut, "tail", tail);
   }
   function restoreUserTags(html) {
-    return html.replace(
-      /<dw-user data-dw-tag="(user|lj)"([^>]*)><\/dw-user>/g,
-      (m, tag, attrs) => "<" + tag + attrs + ">"
-    ).replace(
+    const table = new RegExp(
+      "<dw-kept-table " + madeHere + '="" data-key="(\\d+)"></dw-kept-table>',
+      "g"
+    );
+    const user = new RegExp(
+      "<dw-user " + madeHere + '="(user|lj)"(' + TAG_BODY + ")></dw-user>",
+      "g"
+    );
+    return html.replace(table, (m, key2) => keptTables[+key2]).replace(user, (m, tag, attrs) => "<" + tag + attrs + ">").replace(
       /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
       (m, tag) => "<" + tag + ">"
     ).replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1").replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1");
@@ -15607,14 +15685,26 @@ var DWEditor = (() => {
     });
   }
   var WRAPPER_MARKS = /* @__PURE__ */ new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
-  var WRAPPER_ATTRS = /* @__PURE__ */ new Map([
-    ["a", ["href", "title"]],
-    ["img", ["src", "alt", "title", "width", "height"]]
-  ]);
   var WRAPPER_BLOCK = /^(?:p|h[1-6]|dw-bare)$/;
   var openWrappers = false;
   function isSpace(node) {
     return node.nodeType == 3 && !/[^ \t\n\r\f]/.test(node.data);
+  }
+  function isModeledUser(node) {
+    const placeholder = node.localName == "dw-user";
+    if (placeholder && !node.hasAttribute(madeHere) || node.firstChild)
+      return false;
+    let names = 0;
+    const fits = Array.from(node.attributes).every((a) => {
+      if (placeholder && a.name == madeHere)
+        return true;
+      if (/^(?:name|user|comm)$/.test(a.name))
+        names++;
+      else if (a.name != "site")
+        return false;
+      return a.value !== "";
+    });
+    return fits && names == 1;
   }
   function isPlainLine(node) {
     var _a;
@@ -15624,27 +15714,26 @@ var DWEditor = (() => {
       return false;
     if (node.dwInline !== void 0) {
       const piece = document.createElement("template");
-      piece.innerHTML = node.dwInline;
+      chooseMark(node.dwInline);
+      piece.innerHTML = balanceUserTags(node.dwInline);
       return Array.from(piece.content.childNodes).every(isPlainLine);
     }
     const tag = node.localName;
     if (tag == "dw-user" || tag == "user")
-      return true;
+      return isModeledUser(node);
     if ((tag == "sup" || tag == "sub") && ((_a = node.parentElement) == null ? void 0 : _a.closest("sup, sub")))
       return false;
-    const allowed = WRAPPER_ATTRS.get(tag);
-    if (allowed) {
-      const fits = (a) => allowed.includes(a.name) && safeForView(a.value) && (a.value !== "" || a.name == "href" || a.name == "src");
-      if (!Array.from(node.attributes).every(fits))
-        return false;
-      if (tag == "img")
-        return node.hasAttribute("src");
-      if (!node.hasAttribute("href"))
-        return false;
-    } else if (tag == "br") {
+    if (tag == "br")
       return !node.attributes.length;
-    } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length) && !isTextStyleSpan(node)) {
-      return false;
+    if (tag == "a") {
+      const fits = (a) => (a.name == "href" || a.name == "title" && a.value !== "") && safeForView(a.value);
+      if (!node.hasAttribute("href") || !Array.from(node.attributes).every(fits))
+        return false;
+    } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length)) {
+      if (!isTextStyleSpan(node))
+        return false;
+      if (!appliesOnly(node.getAttribute("style"), Object.keys(TEXT_STYLE_PROPS)))
+        return false;
     }
     return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
   }
@@ -15653,7 +15742,8 @@ var DWEditor = (() => {
       return false;
     const plain = Array.from(node.attributes).every((a) => {
       const decls = a.name == "style" && parseStyle(a.value);
-      return !!decls && decls.every(([prop]) => prop == "text-align" || prop == "margin-left");
+      const fits = ([prop, value]) => BLOCK_STYLE_PROPS.includes(prop) && (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+      return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
     });
     return plain && Array.from(node.childNodes).every(isPlainLine);
   }
@@ -15668,21 +15758,54 @@ var DWEditor = (() => {
     let near = cut[step];
     while (near && isSpace(near))
       near = near[step];
-    return !near || near.localName == "cut" || breaksLine(near, before) || breaksLine(cut, !before);
+    return !near || breaksLine(near, before) || breaksLine(cut, !before);
   }
   function isWrapperCut(cut) {
     return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child));
   }
+  function followsCut(cut) {
+    let prev = cut.previousSibling;
+    while (prev && isSpace(prev))
+      prev = prev.previousSibling;
+    return !!prev && prev.localName == "cut";
+  }
   function holdsWrapperContent(el) {
     return Array.from(el.children).some((child) => child.localName == "cut") && Array.from(el.childNodes).every(
-      (child) => child.localName == "cut" ? isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
+      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
     );
   }
-  function isMixedWrapper(el, kind) {
+  function isLoose(node) {
+    if (node.nodeType == 3)
+      return !isSpace(node);
+    return node.nodeType == 1 && !isBlockish(node);
+  }
+  function isCutList(el) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11)
       return false;
-    const unsafe = (a) => /^(?:id|name)$|^on|^data-dw-/i.test(a.name) || !safeForView(a.value);
-    if (Array.from(el.attributes).some(unsafe))
+    const children = Array.from(el.childNodes);
+    if (splitByCut.has(el) || children.some((child) => splitByCut.has(child)))
+      return false;
+    return children.some(
+      (child) => child.localName == "cut" && Array.from(child.childNodes).some(isLoose)
+    );
+  }
+  var NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^data-dw-/i;
+  var HIDING_CLASS = /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
+  function refusedInWrapper(a) {
+    if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value))
+      return true;
+    if (a.name == "style")
+      return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "dir")
+      return !wrapperDirection({ dir: a.value });
+    if (a.name == "class")
+      return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
+    return false;
+  }
+  function isMixedWrapper(el) {
+    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11)
+      return false;
+    if (Array.from(el.attributes).some(refusedInWrapper))
       return false;
     if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el))
       return false;
@@ -15690,10 +15813,7 @@ var DWEditor = (() => {
     if (children.some((child) => splitByCut.has(child)))
       return false;
     const cuts = children.filter((child) => child.localName == "cut");
-    if (!cuts.every((cut) => atLineBreak(cut, true) && atLineBreak(cut, false)))
-      return false;
-    const loose = (node) => !isSpace(node) && !WRAPPER_BLOCK.test(node.localName);
-    return kind == "raw" || cuts.some((cut) => Array.from(cut.childNodes).some(loose));
+    return cuts.every((cut) => atLineBreak(cut, true) && atLineBreak(cut, false));
   }
   function wrapLines(parent) {
     const lines = [];
@@ -15730,9 +15850,9 @@ var DWEditor = (() => {
   }
   function visit(el) {
     const tag = el.localName;
-    if (tag == "dw-user")
+    if (tag == "dw-user" && el.hasAttribute(madeHere))
       return;
-    if (tag == "dw-kept-table") {
+    if (tag == "dw-kept-table" && el.hasAttribute(madeHere)) {
       el.replaceWith(rawBlock(restoreUserTags(keptTables[+el.getAttribute("data-key")])));
       return;
     }
@@ -15807,9 +15927,10 @@ var DWEditor = (() => {
     }
     if (GENERIC_BLOCK.has(tag)) {
       const kind = classifyBlock(el);
-      if (isMixedWrapper(el, kind))
+      const verbatim = kind == "raw" || isCutList(el);
+      if (verbatim && isMixedWrapper(el))
         return openMixedWrapper(el);
-      if (kind == "raw")
+      if (verbatim)
         return replaceRaw(el, true);
       toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
       return;
@@ -15922,6 +16043,7 @@ var DWEditor = (() => {
     keptTables = [];
     splitByCut = /* @__PURE__ */ new WeakSet();
     openWrappers = !opts.casual;
+    chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
@@ -15956,7 +16078,7 @@ var DWEditor = (() => {
       cell.removeChild(first);
     });
   }
-  function staysLoose(el, root) {
+  function staysLoose(el, root, holds) {
     const parent = el.parentNode;
     const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
     if (!wrapper.dwMixed || wrapper.parentNode != root)
@@ -15964,8 +16086,12 @@ var DWEditor = (() => {
     if (el.attributes.length || !el.childNodes.length)
       return false;
     const alone = wrapper == parent && wrapper.childNodes.length == 1;
-    if (!alone && !holdsWrapperContent(wrapper))
-      return false;
+    if (!alone) {
+      if (!holds.has(wrapper))
+        holds.set(wrapper, holdsWrapperContent(wrapper));
+      if (!holds.get(wrapper))
+        return false;
+    }
     return [true, false].every((before) => {
       const near = before ? el.previousElementSibling : el.nextElementSibling;
       if (!near)
@@ -15977,14 +16103,19 @@ var DWEditor = (() => {
   }
   function unwrapBare(root) {
     const bare = Array.from(root.querySelectorAll("dw-bare"));
-    const loose = new Set(bare.filter((el) => staysLoose(el, root)));
+    const holds = /* @__PURE__ */ new Map();
+    const loose = new Set(bare.filter((el) => staysLoose(el, root, holds)));
     bare.forEach((el) => {
-      if (loose.has(el))
-        return el.replaceWith(...el.childNodes);
-      const p = document.createElement("p");
-      Array.from(el.attributes).forEach((a) => p.setAttribute(a.name, a.value));
-      p.append(...el.childNodes);
-      el.replaceWith(p);
+      let into;
+      if (loose.has(el)) {
+        into = document.createDocumentFragment();
+      } else {
+        into = document.createElement("p");
+        Array.from(el.attributes).forEach((a) => into.setAttribute(a.name, a.value));
+      }
+      while (el.firstChild)
+        into.appendChild(el.firstChild);
+      el.replaceWith(into);
     });
   }
   function buildSerializer(schema2, rawChunks) {
@@ -17254,9 +17385,10 @@ var DWEditor = (() => {
       dispatch(tr.scrollIntoView());
     return true;
   }
-  var ALIGNMENTS = ["left", "center", "right", "justify"];
   function ownAlignment(node) {
     const extra = node.attrs.extra;
+    if (node.type.name == "html_mixed")
+      return wrapperAlignment(extra);
     const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
     if (extra && node.type.name != "table")
       candidates.push(extra.align);

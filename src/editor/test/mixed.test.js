@@ -21,7 +21,7 @@ import { wrapInList } from "prosemirror-schema-list";
 import { schema, importHTML, exportHTML, roundTrip } from "./helpers.js";
 
 const { mount, unmount, getHTML } = await import("../src/index.js");
-const { setAlignment } = await import("../src/commands.js");
+const { setAlignment, blockAlignment } = await import("../src/commands.js");
 const { keepBareBreaks } = await import("../src/paste.js");
 
 const LINKS =
@@ -83,6 +83,10 @@ const type = (text) => (state, dispatch) => {
     dispatch(state.tr.insertText(text));
     return true;
 };
+const picture = (state, dispatch) => {
+    dispatch(state.tr.replaceSelectionWith(schema.nodes.image.create({ src: "/pic.png" })));
+    return true;
+};
 
 test("lines above a cut of links in a div are editable and saved as written", () => {
     assert.deepEqual(snippets(importHTML(schema, CUT_LIST)), []);
@@ -108,6 +112,8 @@ test("what the toolbar writes in the div opens as rich text again", () => {
         ],
         "alignment": [[["Master", 0, setAlignment("right")]], /<p style="text-align: right;">/, loose],
         "a heading": [[["Master", 0, setBlockType(schema.nodes.heading, { level: 2 })]], /<h2>/, loose],
+        // No loose form for one: the lines become paragraphs.
+        "an image": [[["ster", 0, picture]], /<img src="\/pic\.png">/, /<cut [^>]*><p>/],
         // The line break between the heading and the cut.
         "deleting a line break": [[[" List", 6, remove]], /<p><strong>Master<\/strong><\/p><cut/, loose],
         // Not something the loose form holds: the lines become paragraphs.
@@ -154,6 +160,25 @@ test("anything else in the div leaves all of it literal", () => {
         '<div><a href="http://example.com/" target="_blank">a</a>' + cut + "</div>",
         '<div onclick="alert(1)">a' + cut + "</div>",
         '<div style="white-space: pre;">a' + cut + "</div>",
+        // Anything that would load or hide in the editor.
+        '<div><img src="/pic.png">a' + cut + "</div>",
+        '<div style="background-image: url(/bg.png);">a' + cut + "</div>",
+        "<div><p style='text-align: center /*\"*/; background-image: url(/p.png); /*\"*/'>a</p>" +
+            cut + "</div>",
+        "<div><span style='color: red /*\"*/; background-image: url(/s.png); /*\"*/'>a</span>" +
+            cut + "</div>",
+        '<div style="display: none;">a' + cut + "</div>",
+        "<div hidden>a" + cut + "</div>",
+        '<div contenteditable="false">a' + cut + "</div>",
+        '<div class="ml hide">a' + cut + "</div>",
+        '<div class="show-for-small-only">a' + cut + "</div>",
+        // A direction or alignment the toolbar couldn't report.
+        '<div dir="auto">a' + cut + "</div>",
+        '<div><p style="text-align: end;">a</p>b' + cut + "</div>",
+        // Cuts with only space between them.
+        "<div>a<br><cut>b</cut> <cut>c</cut></div>",
+        // All blocks outside the cut, loose lines inside it.
+        '<div><p class="x">a</p><cut>b<br></cut></div>',
         // Not a top-level <div>.
         "<center>a" + cut + "</center>",
         "<blockquote><div>a" + cut + "</div></blockquote>",
@@ -184,6 +209,179 @@ test("explicitly empty image and link attributes survive full export", () => {
     ]) {
         const source = '<div title="List">Heading<br><cut>' + line + '</cut></div>';
         assert.equal(roundTrip(source), source, line);
+    }
+});
+
+// Change a paragraph after the markup, then save, reopen and save again.
+function savedTwice(html) {
+    const out = edit(html + "\n\n<p>Tail</p>", ["Tail", 0, type("The ")]);
+    assert.equal(roundTrip(out), out, html);
+    return out;
+}
+
+test("only real user tags are rewritten, and only those are restored", () => {
+    [
+        '<p><a href="/x" title="<user name=bob>">go</a></p>',
+        // Written in the entry, not made by import: nonempty, and posing as ours.
+        '<div>Head<br><cut><dw-user name="alice">text</dw-user><br></cut></div>',
+        '<div>Head<br><cut><user name="bob"><dw-user data-dw-made="user" data-dw-made0="user" ' +
+            'name="eve"></dw-user><br></cut></div>',
+        '<p><user name="bob"> <dw-user data-dw-tag="lj" name="eve"></dw-user></p>',
+        // User tags with more than the editor's user node holds.
+        '<div>Head<br><cut><user name="alice" title="a"><br></cut></div>',
+        '<div>Head<br><cut><user name="alice" data-dw-tag="user"><br></cut></div>',
+        // A table kept as written, and one inside a list kept as written.
+        '<table><cut><tr><td><user name="alice" title="a>b"></td></tr></cut></table>',
+        "<div><cut>a<br></cut><table><cut><tr><td>kept</td></tr></cut></table></div>",
+        '<table><cut><tr><td title="</table>">kept</td></tr></cut></table>',
+    ].forEach((html) => assert.equal(savedTwice(html), html + "\n\n<p>The Tail</p>"));
+    // Text in a textarea comes back escaped, still text, even where a quoted
+    // value looks like the end of the textarea.
+    [
+        ["<textarea>", '<user name="alice">'],
+        ['<textarea title="</textarea>">', "<table><cut><tr><td>kept</td></tr></cut></table>"],
+        ['<textarea title="a>b</textarea>">', "<cut>x</cut>"],
+    ].forEach(([open, text]) => {
+        const escaped = text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        assert.equal(
+            savedTwice(open + text + "</textarea>"),
+            open + escaped + "</textarea>\n\n<p>The Tail</p>"
+        );
+    });
+});
+
+// The mark goes into every placeholder, so a name that grew with what the
+// source already uses would multiply a long one by the number of user tags.
+test("what is parsed stays in proportion to the source", () => {
+    const source =
+        "<p>data-dw-made" + "x".repeat(2000) + " DATA-DW-MADE0</p>" +
+        '<user name="a">'.repeat(200);
+    const proto = window.Element.prototype;
+    const real = Object.getOwnPropertyDescriptor(proto, "innerHTML");
+    let parsed = 0;
+    Object.defineProperty(proto, "innerHTML", {
+        ...real,
+        set(html) {
+            parsed = Math.max(parsed, html.length);
+            real.set.call(this, html);
+        },
+    });
+    try {
+        importHTML(schema, source);
+    } finally {
+        Object.defineProperty(proto, "innerHTML", real);
+    }
+    assert.ok(parsed > source.length && parsed < 5 * source.length, String(parsed));
+});
+
+test("cuts with a line break between them stay apart, and reopen without one", () => {
+    const source = "<div>a<br><cut>b</cut><br><cut>c</cut></div>";
+    const doc = importHTML(schema, source);
+    assert.deepEqual(snippets(doc), []);
+    assert.equal(exportHTML(schema, doc), source);
+
+    // Remove the line between the two cuts.
+    let between = null;
+    doc.descendants((node, pos, parent, index) => {
+        if (node.type.name == "paragraph" && index && parent.child(index - 1).type.name == "cut")
+            between = [pos, pos + node.nodeSize];
+    });
+    const out = exportHTML(schema, EditorState.create({ doc }).tr.delete(...between).doc);
+    assert.equal(out, "<div><p>a<br></p><cut><p>b</p></cut><cut><p>c</p></cut></div>");
+    assert.deepEqual(snippets(importHTML(schema, out)), []);
+    assert.equal(roundTrip(out), out);
+});
+
+test("the editor and the clipboard get a wrapper's formatting only", () => {
+    const textarea = document.body.appendChild(document.createElement("textarea"));
+    textarea.id = "mixed-view";
+    textarea.value = CUT_LIST;
+    const { view } = mount("mixed-view");
+    const copied = view.serializeForClipboard(view.state.doc.slice(0)).dom;
+    [view.dom, copied].forEach((root) => {
+        const wrapper = root.querySelector("[data-dw-mixed]");
+        assert.equal(wrapper.getAttribute("class"), null);
+        assert.equal(wrapper.getAttribute("style"), "text-align: center;");
+    });
+    unmount("mixed-view");
+    textarea.remove();
+});
+
+// Mount source, with the caret in its first line.
+function mountAt(source) {
+    const textarea = document.body.appendChild(document.createElement("textarea"));
+    textarea.id = "mixed-align";
+    textarea.value = source;
+    const { view } = mount("mixed-align");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
+    const done = () => {
+        unmount("mixed-align");
+        textarea.remove();
+    };
+    return { view, done, wrapper: view.dom.querySelector("[data-dw-mixed]") };
+}
+
+test("the toolbar reports the alignment a wrapper is shown with", () => {
+    // The wrapper's attributes, what the editor applies, what the toolbar says.
+    for (const [attrs, applied, reported] of [
+        ['align="CENTER"', "center", "center"],
+        ['align="right" style="text-align:left; *zoom:1"', "left", "left"],
+        ['style="text-align:center; *zoom:1"', "center", "center"],
+        ['align="center" style="text-align: start;"', "start", "left"],
+        ['style="text-align: end;"', "end", "right"],
+        ['dir="rtl"', "right", "right"],
+        ['dir="rtl" style="text-align: end;"', "end", "left"],
+    ]) {
+        const { view, wrapper, done } = mountAt("<div " + attrs + ">Head<br><cut>a<br></cut></div>");
+        assert.equal(wrapper.style.textAlign, applied, attrs);
+        assert.equal(wrapper.getAttribute("align"), null);
+        assert.equal(blockAlignment(view.state), reported, attrs);
+        done();
+    }
+});
+
+test("a right-to-left wrapper keeps its direction, and Left is saved against it", () => {
+    const source =
+        '<div dir="rtl" style="text-align:start">\u05e9\u05dc\u05d5\u05dd: Word!<br>' +
+        "<cut>More<br></cut></div>";
+    const { view, wrapper, done } = mountAt(source);
+    assert.equal(wrapper.getAttribute("dir"), "rtl");
+    assert.equal(blockAlignment(view.state), "right");
+    assert.ok(setAlignment("left")(view.state, view.dispatch));
+    const out = getHTML("mixed-align");
+    done();
+    assert.equal(out, source.replace(/(\u05e9[^<]*<br>)/, '<p style="text-align: left;">$1</p>'));
+
+    const again = mountAt(out);
+    assert.ok(again.wrapper, "reopens as rich text");
+    assert.equal(blockAlignment(again.view.state), "left");
+    again.done();
+    assert.equal(roundTrip(out), out);
+});
+
+// An engine takes only so many arguments in one call, and a list within the
+// entry size limit can have more lines than that. A low limit stands in for it.
+test("a long list still reaches the draft and the form", () => {
+    const proto = window.Element.prototype;
+    const real = { append: proto.append, replaceWith: proto.replaceWith };
+    Object.entries(real).forEach(([name, method]) => {
+        proto[name] = function (...nodes) {
+            if (nodes.length > 100) throw new RangeError("too many arguments");
+            return method.apply(this, nodes);
+        };
+    });
+    const textarea = document.body.appendChild(document.createElement("textarea"));
+    textarea.id = "mixed-long";
+    textarea.value = "<div>Head<br><cut>" + "line<br>".repeat(200) + "</cut></div>";
+    try {
+        const { view } = mount("mixed-long");
+        view.dispatch(view.state.tr.insertText("new ", find(view.state.doc, "Head")));
+        assert.match(getHTML("mixed-long"), /^<div>new Head<br><cut>line<br>/);
+        unmount("mixed-long");
+        assert.match(textarea.value, /^<div>new Head<br><cut>line<br>/);
+    } finally {
+        Object.assign(proto, real);
+        textarea.remove();
     }
 });
 

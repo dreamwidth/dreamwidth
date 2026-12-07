@@ -109,6 +109,61 @@ export const TEXT_STYLE_PROPS = {
     "font-size": "fontSize",
 };
 
+// The properties the toolbar sets on a block, and all it sets anywhere.
+export const BLOCK_STYLE_PROPS = ["text-align", "margin-left"];
+export const FORMAT_PROPS = [...Object.keys(TEXT_STYLE_PROPS), ...BLOCK_STYLE_PROPS];
+
+// What the browser itself would apply from a style attribute, as [property,
+// value] pairs. Unlike parseStyle this reads comments and escapes as the page
+// will, and leaves out what the browser ignores (*zoom:1).
+export function appliedStyle(text) {
+    // In an inert document, so nothing set on it can load.
+    const inert = document.createElement("template").content.ownerDocument;
+    const probe = inert.createElement("div");
+    probe.style.cssText = text || "";
+    return Array.from(probe.style, (prop) => [prop, probe.style.getPropertyValue(prop)]);
+}
+
+export function appliesOnly(text, props) {
+    return appliedStyle(text).every(([prop]) => props.includes(prop));
+}
+
+// The alignments the toolbar sets.
+export const ALIGNMENTS = ["left", "center", "right", "justify"];
+
+// The direction a dir="..." sets, if it names one.
+export function wrapperDirection(extra) {
+    const dir = String((extra && extra.dir) || "").toLowerCase();
+    return dir == "rtl" || dir == "ltr" ? dir : null;
+}
+
+// How a mixed wrapper is shown in the editor: the formatting in its style, and
+// where that sets no text-align, the one an old align="..." or dir="rtl" gives.
+export function wrapperStyle(extra) {
+    const decls = appliedStyle(extra && extra.style).filter(([prop]) =>
+        FORMAT_PROPS.includes(prop)
+    );
+    if (!extra || getStyleProp(decls, "text-align")) return decls;
+    const align = String(extra.align || "").toLowerCase();
+    if (ALIGNMENTS.includes(align)) decls.push(["text-align", align]);
+    else if (wrapperDirection(extra) == "rtl") decls.push(["text-align", "right"]);
+    return decls;
+}
+
+// Values that follow the direction of the text. On a top-level element the
+// CSS-wide keywords come to the same as "start".
+const FROM_START = ["start", "initial", "inherit", "unset", "revert", "revert-layer"];
+
+// The alignment a mixed wrapper is seen to have, as one the toolbar sets, or
+// null if it has none of its own.
+export function wrapperAlignment(extra) {
+    const rtl = wrapperDirection(extra) == "rtl";
+    let align = getStyleProp(wrapperStyle(extra), "text-align");
+    if (FROM_START.includes(align)) align = rtl ? "right" : "left";
+    else if (align == "end") align = rtl ? "left" : "right";
+    return ALIGNMENTS.includes(align) ? align : null;
+}
+
 // The text-style attributes a style attribute stands for, or null if it holds
 // anything else. A repeated property or !important is refused too: the mark
 // keeps one plain value per property, so it couldn't say the same thing.
