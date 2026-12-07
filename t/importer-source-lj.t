@@ -91,6 +91,14 @@ local $DW::Importer::Source::LiveJournal::FETCH_BODY = 2;
     );
 
     $site = Test::Site->new(
+        xmlrpc => {
+            getusertags => { fault => 1, faultString => 'Invalid username: User does not exist' }
+        }
+    );
+    is( outcome_of( sub { source($site)->login_check } )->status,
+        'fail', 'a rejected username is permanent too' );
+
+    $site = Test::Site->new(
         xmlrpc => { getusertags => { fault => 1, faultString => 'Server busy' } } );
     $out = outcome_of( sub { source($site)->login_check } );
     is( $out->status, 'temp_fail', 'any other failure is temporary' );
