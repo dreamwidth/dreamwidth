@@ -38,7 +38,7 @@ import {
 } from "./dialogs.js";
 import { insertRawBlock } from "./paste.js";
 import { newImage, imageSelected, imageEdit } from "./image.js";
-import { selectedLinks, changeLinks, addLink } from "./link.js";
+import { selectedLinks, changeLinks, addLink, insertLink } from "./link.js";
 import {
     blockAlignment,
     setAlignment,
@@ -106,8 +106,7 @@ function makeEditLink(schema, strings) {
                     view.dispatch(changeLinks(current, links, href));
             } else if (href) {
                 if (current.selection.empty) {
-                    const node = schema.text(href, [type.create({ href: href })]);
-                    view.dispatch(current.tr.replaceSelectionWith(node, false));
+                    view.dispatch(insertLink(current, href));
                 } else {
                     // toggleMark picks what to link, leaving out space at the
                     // ends; addLink then leaves anchors out of that.

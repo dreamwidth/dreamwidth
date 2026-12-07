@@ -12,20 +12,45 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-// The whole link around pos: the run of content in its textblock carrying
-// exactly this mark (same href, title and other attributes).
-function wholeLink(doc, pos, mark) {
+import { Mark } from "prosemirror-model";
+import { TextSelection } from "prosemirror-state";
+
+// Whether neighbouring content a and b is saved inside one element for mark.
+// The element stays open only while the marks down to and including it are the
+// same: formatting inside it may change, but not what is wrapped around it.
+function shareElement(a, b, mark) {
+    const through = (node) => {
+        const at = node.marks.findIndex((m) => m.eq(mark));
+        return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+}
+
+// The bounds of the saved element for mark that holds the content at pos.
+function elementBounds(doc, pos, mark) {
     const $pos = doc.resolve(pos);
     const parent = $pos.parent;
     let first = $pos.index();
     let last = first;
-    while (first > 0 && mark.isInSet(parent.child(first - 1).marks)) first--;
-    while (last + 1 < parent.childCount && mark.isInSet(parent.child(last + 1).marks)) last++;
+    while (first > 0 && shareElement(parent.child(first - 1), parent.child(first), mark)) first--;
+    while (
+        last + 1 < parent.childCount &&
+        shareElement(parent.child(last), parent.child(last + 1), mark)
+    )
+        last++;
 
     let from = $pos.start();
     for (let i = 0; i < first; i++) from += parent.child(i).nodeSize;
     let to = from;
     for (let i = first; i <= last; i++) to += parent.child(i).nodeSize;
+    return { from, to };
+}
+
+// The whole link holding the content at pos, as selectedLinks() returns it.
+function wholeLink(doc, pos, mark) {
+    const { from, to } = elementBounds(doc, pos, mark);
     return { href: mark.attrs.href, spans: [{ from, to, mark }] };
 }
 
@@ -38,10 +63,15 @@ function collectLinkSpans(doc, type, start, end, spans) {
         const to = Math.min(pos + node.nodeSize, end);
         const mark = type.isInSet(node.marks) || null;
         const last = spans[spans.length - 1];
-        if (last && last.to === from && (last.mark === mark || (mark && last.mark && mark.eq(last.mark)))) {
+        if (
+            last &&
+            last.to === from &&
+            (mark ? shareElement(last.node, node, mark) : !last.mark)
+        ) {
             last.to = to;
+            last.node = node;
         } else {
-            spans.push({ from, to, mark });
+            spans.push({ from, to, mark, node });
         }
     });
 }
@@ -58,9 +88,13 @@ export function selectedLinks(state) {
     const { doc, selection } = state;
 
     if (selection.empty) {
-        // A link isn't inclusive, so the cursor at its edge is not in it.
-        const mark = type.isInSet(selection.$from.marks());
-        return mark ? wholeLink(doc, selection.from, mark) : null;
+        // The cursor is in a link only with that same link on both sides: not
+        // at its edge, nor where it meets another that looks just like it.
+        const { nodeBefore, nodeAfter } = selection.$from;
+        const mark = nodeAfter && type.isInSet(nodeAfter.marks);
+        return mark && nodeBefore && shareElement(nodeBefore, nodeAfter, mark)
+            ? wholeLink(doc, selection.from, mark)
+            : null;
     }
 
     const spans = [];
@@ -80,15 +114,18 @@ export function selectedLinks(state) {
     return { href: "", spans };
 }
 
-// Whether content is or holds an <a> of its own: one without an href, kept as a
-// generic mark, or one inside HTML kept verbatim.
-function hasAnchor(node) {
-    const wrapped = node.marks.some(
-        (mark) =>
-            (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
-            mark.attrs.tag == "a"
+// An <a> without an href, kept as a generic mark.
+function isAnchor(mark) {
+    return (
+        (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
+        mark.attrs.tag == "a"
     );
-    if (wrapped) return true;
+}
+
+// Whether content is or holds an <a> of its own: a generic mark, or one inside
+// HTML kept verbatim.
+function hasAnchor(node) {
+    if (node.marks.some(isAnchor)) return true;
     if (node.type.name != "html_inline") return false;
 
     // A template's content is inert: nothing in it loads or runs.
@@ -107,6 +144,28 @@ export function addLink(tr, from, to, mark) {
         start = Math.min(pos + node.nodeSize, to);
     });
     if (start < to) tr.addMark(start, to, mark);
+}
+
+// A transaction inserting href, linked to itself, at the cursor. Inside a named
+// anchor it goes just after the anchor instead, which would otherwise be split
+// into two with the same name.
+export function insertLink(state, href) {
+    const node = state.schema.text(href, [state.schema.marks.link.create({ href })]);
+    const { from, $from } = state.selection;
+    const { nodeBefore, nodeAfter } = $from;
+
+    let after = 0;
+    if (nodeBefore && nodeAfter) {
+        nodeAfter.marks.forEach((mark) => {
+            if (isAnchor(mark) && shareElement(nodeBefore, nodeAfter, mark))
+                after = Math.max(after, elementBounds(state.doc, from, mark).to);
+        });
+    }
+    if (!after) return state.tr.replaceSelectionWith(node, false);
+
+    const tr = state.tr.insert(after, node);
+    tr.setSelection(TextSelection.create(tr.doc, after + node.nodeSize));
+    return tr.scrollIntoView();
 }
 
 // Changing part of a link splits it in two. An id or name must stay unique, so

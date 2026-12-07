@@ -18234,14 +18234,23 @@ var DWEditor = (() => {
   }
 
   // src/link.js
-  function wholeLink(doc3, pos, mark) {
+  function shareElement(a, b, mark) {
+    const through = (node) => {
+      const at = node.marks.findIndex((m) => m.eq(mark));
+      return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+  }
+  function elementBounds(doc3, pos, mark) {
     const $pos = doc3.resolve(pos);
     const parent = $pos.parent;
     let first = $pos.index();
     let last = first;
-    while (first > 0 && mark.isInSet(parent.child(first - 1).marks))
+    while (first > 0 && shareElement(parent.child(first - 1), parent.child(first), mark))
       first--;
-    while (last + 1 < parent.childCount && mark.isInSet(parent.child(last + 1).marks))
+    while (last + 1 < parent.childCount && shareElement(parent.child(last), parent.child(last + 1), mark))
       last++;
     let from2 = $pos.start();
     for (let i = 0; i < first; i++)
@@ -18249,6 +18258,10 @@ var DWEditor = (() => {
     let to = from2;
     for (let i = first; i <= last; i++)
       to += parent.child(i).nodeSize;
+    return { from: from2, to };
+  }
+  function wholeLink(doc3, pos, mark) {
+    const { from: from2, to } = elementBounds(doc3, pos, mark);
     return { href: mark.attrs.href, spans: [{ from: from2, to, mark }] };
   }
   function collectLinkSpans(doc3, type, start, end, spans) {
@@ -18259,10 +18272,11 @@ var DWEditor = (() => {
       const to = Math.min(pos + node.nodeSize, end);
       const mark = type.isInSet(node.marks) || null;
       const last = spans[spans.length - 1];
-      if (last && last.to === from2 && (last.mark === mark || mark && last.mark && mark.eq(last.mark))) {
+      if (last && last.to === from2 && (mark ? shareElement(last.node, node, mark) : !last.mark)) {
         last.to = to;
+        last.node = node;
       } else {
-        spans.push({ from: from2, to, mark });
+        spans.push({ from: from2, to, mark, node });
       }
     });
   }
@@ -18270,8 +18284,9 @@ var DWEditor = (() => {
     const type = state.schema.marks.link;
     const { doc: doc3, selection } = state;
     if (selection.empty) {
-      const mark2 = type.isInSet(selection.$from.marks());
-      return mark2 ? wholeLink(doc3, selection.from, mark2) : null;
+      const { nodeBefore, nodeAfter } = selection.$from;
+      const mark2 = nodeAfter && type.isInSet(nodeAfter.marks);
+      return mark2 && nodeBefore && shareElement(nodeBefore, nodeAfter, mark2) ? wholeLink(doc3, selection.from, mark2) : null;
     }
     const spans = [];
     selection.ranges.forEach(
@@ -18288,11 +18303,11 @@ var DWEditor = (() => {
     }
     return { href: "", spans };
   }
+  function isAnchor(mark) {
+    return (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a";
+  }
   function hasAnchor(node) {
-    const wrapped = node.marks.some(
-      (mark) => (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a"
-    );
-    if (wrapped)
+    if (node.marks.some(isAnchor))
       return true;
     if (node.type.name != "html_inline")
       return false;
@@ -18311,6 +18326,23 @@ var DWEditor = (() => {
     });
     if (start < to)
       tr.addMark(start, to, mark);
+  }
+  function insertLink(state, href) {
+    const node = state.schema.text(href, [state.schema.marks.link.create({ href })]);
+    const { from: from2, $from } = state.selection;
+    const { nodeBefore, nodeAfter } = $from;
+    let after = 0;
+    if (nodeBefore && nodeAfter) {
+      nodeAfter.marks.forEach((mark) => {
+        if (isAnchor(mark) && shareElement(nodeBefore, nodeAfter, mark))
+          after = Math.max(after, elementBounds(state.doc, from2, mark).to);
+      });
+    }
+    if (!after)
+      return state.tr.replaceSelectionWith(node, false);
+    const tr = state.tr.insert(after, node);
+    tr.setSelection(TextSelection.create(tr.doc, after + node.nodeSize));
+    return tr.scrollIntoView();
   }
   function keepIdentifiersAtStart(tr, { from: from2, to }) {
     const type = tr.doc.type.schema.marks.link;
@@ -18394,8 +18426,7 @@ var DWEditor = (() => {
             view.dispatch(changeLinks(current, links, href));
         } else if (href) {
           if (current.selection.empty) {
-            const node = schema2.text(href, [type.create({ href })]);
-            view.dispatch(current.tr.replaceSelectionWith(node, false));
+            view.dispatch(insertLink(current, href));
           } else {
             toggleMark(type, { href })(current, (picked) => {
               const tr = current.tr;

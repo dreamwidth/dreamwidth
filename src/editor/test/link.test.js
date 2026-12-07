@@ -472,3 +472,120 @@ test("the add-link dialog preserves the existing selection-change behavior", asy
         assertStored("<p>plain linked</p>");
     });
 });
+
+// Two links alike in every attribute, saved as two elements because only one is
+// wrapped. Formatting inside the wrapped one doesn't end it. An href of false
+// gives the text unlinked.
+const wrap = (links) => '<span class="caption">' + links + "</span>";
+const linked = (href, text) => (href ? to(href, text) : text);
+const wrapped = (href) => wrap(linked(href, "one <strong>two</strong>"));
+const plain = (href) => linked(href, "three");
+
+test("a link ends where what's wrapped around it changes", async () => {
+    const orders = [
+        { html: (a, b) => "<p>" + wrapped(a) + plain(b) + "</p>", texts: ["on", "thr"] },
+        { html: (a, b) => "<p>" + plain(a) + wrapped(b) + "</p>", texts: ["thr", "on"] },
+    ];
+    for (const { html, texts } of orders) {
+        for (const [i, text] of texts.entries()) {
+            // The expected entry with the link around `text` changed to href.
+            const only = (href) => (i == 0 ? html(href, OLD) : html(OLD, href));
+            for (const [act, expected] of [
+                [() => save(NEW), only(NEW)],
+                [remove, only(false)],
+            ]) {
+                await withEditor(html(OLD, OLD), async (view) => {
+                    assert.equal(getHTML("link-test"), html(OLD, OLD));
+                    select(view, after(view, text));
+                    button().click();
+                    await act();
+                    assertStored(expected);
+                    assert.equal(undoneStored(view), html(OLD, OLD));
+                });
+            }
+        }
+    }
+});
+
+test("where two such links meet, the cursor is in neither and a selection takes the next", async () => {
+    const html = (a, b) => "<p>" + wrapped(a) + plain(b) + "</p>";
+    const seam = (view) => before(view, "three");
+
+    await withEditor(html(OLD, OLD), async (view) => {
+        select(view, seam(view));
+        assert.equal(button().title, "Link");
+        button().click();
+        assert.equal(input().value, "");
+        assert.equal(removeButton(), null);
+        await save(NEW);
+        assertStored("<p>" + wrapped(OLD) + to(NEW, NEW) + plain(OLD) + "</p>");
+    });
+
+    await withEditor(html(OLD, OLD), async (view) => {
+        select(view, seam(view), seam(view) + 2);
+        button().click();
+        assert.equal(input().value, OLD);
+        await save(NEW);
+        assertStored(html(OLD, NEW));
+    });
+
+    // Reaching into both, it changes only what's selected of each.
+    await withEditor(html(OLD, OLD), async (view) => {
+        select(view, after(view, "on"), after(view, "thr"));
+        button().click();
+        assert.equal(input().value, "");
+        await save(NEW);
+        assertStored(
+            "<p>" + wrap(to(OLD, "on") + to(NEW, "e <strong>two</strong>")) + to(NEW, "thr") +
+                to(OLD, "ee") + "</p>"
+        );
+    });
+});
+
+test("splitting two such links repairs the id and name of each", async () => {
+    const named = (href, text) => '<a href="' + href + '" name="n">' + text + "</a>";
+    const html = "<p>" + wrap(named(OLD, "onetwo")) + named(OLD, "threefour") + "</p>";
+    await withEditor(html, async (view) => {
+        select(view, after(view, "one"), after(view, "three"));
+        button().click();
+        await save(NEW);
+        assertStored(
+            "<p>" + wrap(named(OLD, "one") + to(NEW, "two")) + named(NEW, "three") +
+                to(OLD, "four") + "</p>"
+        );
+        assert.equal(undoneStored(view), html);
+    });
+});
+
+test("a URL added inside a named anchor goes after it, leaving the anchor whole", async () => {
+    const anchor = '<a name="here" class="k">na<strong>me</strong>d text</a>';
+    const html = "<p>a " + anchor + " z</p>";
+    const url = to(NEW, NEW);
+    const cases = {
+        "in its text": [(view) => after(view, "n"), anchor + url],
+        "before formatting in it": [(view) => after(view, "na"), anchor + url],
+        "after formatting in it": [(view) => after(view, "me"), anchor + url],
+        "at its start": [(view) => before(view, "na"), url + anchor],
+        "at its end": [(view) => after(view, "d text"), anchor + url],
+    };
+    for (const [name, [at, expected]] of Object.entries(cases)) {
+        await withEditor(html, async (view) => {
+            select(view, at(view));
+            button().click();
+            await save(NEW);
+            assertStored("<p>a " + expected + " z</p>", name);
+            assert.ok(view.state.selection.empty, name);
+            const { nodeBefore } = view.state.selection.$from;
+            assert.equal(nodeBefore.text, NEW, name + ": cursor after the URL");
+            assert.equal(undoneStored(view), html, name + ": one undo");
+        });
+    }
+
+    // An anchor sitting inside formatting.
+    await withEditor("<p><em><a name=\"inner\">deep</a></em> z</p>", async (view) => {
+        select(view, after(view, "de"));
+        button().click();
+        await save(NEW);
+        assertStored('<p><em><a name="inner">deep</a></em>' + url + " z</p>");
+    });
+});
