@@ -19,3 +19,5 @@ libssl-dev
 default-jre
 mysql-client
 libauthen-sasl-perl
+aspell
+aspell-en
