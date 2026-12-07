@@ -154,9 +154,9 @@
         }
 
         // Cover the text box and keep it read-only until the editor arrives.
-        // switching: the poster just picked rich text, so the select still
-        // shows what they had; otherwise the form came up in rich text.
-        function loadThenMount(fromFormat, switching) {
+        // fromFormat is what the box holds. If the poster just picked rich text
+        // the select still shows that; otherwise the form came up in rich text.
+        function loadThenMount(fromFormat) {
             var host = textarea.parentNode;
             var layer = document.createElement('div');
             layer.className = 'dw-editor-busy';
@@ -172,6 +172,14 @@
             host.appendChild(layer);
             textarea.readOnly = true;
 
+            // The browser can refill the form, without a change event, while we
+            // wait. If the editor isn't coming and the box is as it was, the
+            // select has to say what that is.
+            var text = textarea.value;
+            function stay() {
+                if (textarea.value == text) select.value = lastFormat = fromFormat;
+            }
+
             var attempt = {
                 cancel: function () {
                     if (pending != attempt) return;
@@ -182,24 +190,28 @@
                 }
             };
             pending = attempt;
-            cancel.addEventListener('click', attempt.cancel);
+            cancel.addEventListener('click', function () {
+                attempt.cancel();
+                stay();
+            });
 
             loadEditor(conf).then(function () {
                 if (pending != attempt) return;     // cancelled meanwhile
                 attempt.cancel();
-                // The browser can refill the select, without a change event,
-                // while we wait. (While switching it shows the old format.)
-                if (select.value != (switching ? fromFormat : 'rte1')) {
-                    lastFormat = select.value;
+                // Mount only if rich text is still what's wanted: the select on
+                // it, or still on the format we're switching from.
+                var chosen = select.value;
+                if (chosen != 'rte1' && chosen != fromFormat) {
+                    lastFormat = chosen;
                     return;
                 }
-                if (mount(fromFormat) && switching) {
-                    select.value = 'rte1';
-                    lastFormat = 'rte1';
-                }
+                // A refill that brought other text brought its format with it.
+                var holds = textarea.value == text ? fromFormat : chosen;
+                select.value = lastFormat = mount(holds) ? 'rte1' : holds;
             }, function () {
                 if (pending != attempt) return;
                 attempt.cancel();
+                stay();
                 // The format and text stay as they are. Rich text is HTML, so
                 // a form that came up in it can still be edited and posted.
                 window.alert(conf.strings.convertFailed);
@@ -237,7 +249,7 @@
                 }
             } else {
                 select.value = prev;
-                loadThenMount(prev, true);
+                loadThenMount(prev);
             }
         });
 
