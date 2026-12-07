@@ -20013,9 +20013,13 @@ var DWEditor = (() => {
           clearTimeout(syncTimer);
           syncTimer = null;
         }
-        if (!instance.stale && !force)
+        let doc3 = instance.view.state.doc;
+        const tableless = settings.profile == "anon" && hasTable(doc3);
+        if (!instance.stale && !force && !tableless)
           return;
-        textarea.value = exportHTML(schema, instance.view.state.doc, exportOpts);
+        if (tableless)
+          doc3 = doc3.copy(withoutTables(doc3.content));
+        textarea.value = exportHTML(schema, doc3, exportOpts);
         instance.stale = false;
       },
       onSubmit: () => instance.sync(),
@@ -20023,6 +20027,7 @@ var DWEditor = (() => {
         if (profile == settings.profile)
           return;
         settings.profile = profile;
+        instance.stale = true;
         const next = makeToolbar();
         toolbar.dom.replaceWith(next.dom);
         toolbar = next;
@@ -20111,6 +20116,29 @@ var DWEditor = (() => {
       document.execCommand("enableInlineTableEditing", false, "false");
     } catch (e) {
     }
+  }
+  function hasTable(doc3) {
+    let found2 = false;
+    doc3.descendants((node) => {
+      if (node.type == schema.nodes.table)
+        found2 = true;
+      return !found2;
+    });
+    return found2;
+  }
+  function withoutTables(content) {
+    const out = [];
+    content.forEach((node) => {
+      if (node.type == schema.nodes.table)
+        node.forEach(
+          (row) => row.forEach((cell) => withoutTables(cell.content).forEach((n) => out.push(n)))
+        );
+      else if (node.isTextblock || node.isLeaf)
+        out.push(node);
+      else
+        out.push(node.copy(withoutTables(node.content)));
+    });
+    return Fragment.from(out);
   }
   function unmount(id, opts) {
     const instance = instances[id];

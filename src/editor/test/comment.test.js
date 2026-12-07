@@ -614,10 +614,18 @@ const MIXED =
 
 test("switching who the comment is from keeps the document, selection and history", () => {
     withEditor("comment", MIXED, ({ id, textarea, view, wrapper }) => {
+        // The cleaner would take an anonymous comment's table and its text;
+        // what's posted keeps the text, and the draft keeps the table.
         setProfile(id, "anon");
         flush(id);
-        assert.equal(textarea.value, MIXED, "a switch alone rewrites nothing");
+        assert.doesNotMatch(textarea.value, /<t(?:able|r|d)\b/);
+        assert.match(textarea.value, /<p>cell<\/p>/);
+        assert.match(textarea.value, /<span style="color: [^"]+">red<\/span>/);
         assert.equal(isDirty(id), false);
+        setProfile(id, "comment");
+        flush(id);
+        assert.match(normalized(textarea.value), /<table><tbody><tr><td>cell<\/td>/);
+        setProfile(id, "anon");
 
         // An empty HTML block too, then a selection to keep.
         const html_block = view.state.schema.nodes.html_block;
@@ -780,12 +788,14 @@ test("an anonymous commenter's editor loads no images from styles", () => {
         setProfile(id, "anon");
         assert.doesNotMatch(view.dom.innerHTML, /x\.example/);
 
-        // What gets posted is the source, untouched.
+        // What gets posted is the source, untouched, but for the table, which
+        // goes as its text (the cleaner would drop it whole).
         view.dispatch(view.state.tr.insertText("!", 2));
         flush(id);
         const posted = textarea.value;
-        ["a", "b", "c", "d", "e"].forEach((name) =>
+        ["a", "b", "c"].forEach((name) =>
             assert.match(posted, new RegExp("x\\.example/" + name + "\\.png"))
         );
+        assert.match(posted, /<p>w<\/p>$/);
     });
 });

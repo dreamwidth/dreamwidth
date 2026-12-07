@@ -37,6 +37,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+import { Fragment } from "prosemirror-model";
 import { EditorState, NodeSelection, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { history } from "prosemirror-history";
@@ -275,14 +276,18 @@ export function mount(id, opts) {
                 clearTimeout(syncTimer);
                 syncTimer = null;
             }
-            if (!instance.stale && !force) return;
-            textarea.value = exportHTML(schema, instance.view.state.doc, exportOpts);
+            let doc = instance.view.state.doc;
+            const tableless = settings.profile == "anon" && hasTable(doc);
+            if (!instance.stale && !force && !tableless) return;
+            if (tableless) doc = doc.copy(withoutTables(doc.content));
+            textarea.value = exportHTML(schema, doc, exportOpts);
             instance.stale = false;
         },
         onSubmit: () => instance.sync(),
         setProfile(profile) {
             if (profile == settings.profile) return;
             settings.profile = profile;
+            instance.stale = true; // tables are written out differently (see sync)
             const next = makeToolbar();
             toolbar.dom.replaceWith(next.dom);
             toolbar = next;
@@ -392,6 +397,31 @@ function noNativeTableControls() {
     } catch (e) {
         // Not supported: there is nothing to turn off.
     }
+}
+
+// The cleaner removes an anonymous comment's tables with everything in them,
+// so what's posted has each table's cells in its place, in reading order. The
+// draft keeps its tables, for switching back to an identity that may use them.
+function hasTable(doc) {
+    let found = false;
+    doc.descendants((node) => {
+        if (node.type == schema.nodes.table) found = true;
+        return !found;
+    });
+    return found;
+}
+
+function withoutTables(content) {
+    const out = [];
+    content.forEach((node) => {
+        if (node.type == schema.nodes.table)
+            node.forEach((row) =>
+                row.forEach((cell) => withoutTables(cell.content).forEach((n) => out.push(n)))
+            );
+        else if (node.isTextblock || node.isLeaf) out.push(node);
+        else out.push(node.copy(withoutTables(node.content)));
+    });
+    return Fragment.from(out);
 }
 
 // opts.toFormat: the format the entry is switching to. Leaving for casual HTML
