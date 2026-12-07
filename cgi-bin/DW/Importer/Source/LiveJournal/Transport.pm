@@ -183,9 +183,10 @@ sub xmlrpc {
     my $opts = $self->{data};
     $depth ||= 0;
 
+    my $url    = "https://" . ( $opts->{server} || $opts->{hostname} ) . "/interface/xmlrpc";
     my $xmlrpc = XMLRPC::Lite->new;
     $xmlrpc->proxy(
-        "https://" . ( $opts->{server} || $opts->{hostname} ) . "/interface/xmlrpc",
+        $url,
         agent    => "$LJ::SITENAME Content Importer ($LJ::ADMIN_EMAIL)",
         ssl_opts => {
 
@@ -195,7 +196,7 @@ sub xmlrpc {
             SSL_version => 'TLSv1_2',
         },
     );
-    DW::Importer::Proxy->install( $xmlrpc->transport->proxy );    # SOAP's "proxy" is its agent
+    DW::Importer::Proxy->install( $xmlrpc->transport->proxy, $url );    # SOAP's "proxy": its agent
 
     my $chal;
     while ( !$chal ) {
@@ -235,7 +236,7 @@ sub get {
     my ( $self, $url, %agent ) = @_;
 
     my $ua = LJ::get_useragent(%agent);
-    DW::Importer::Proxy->install($ua);
+    DW::Importer::Proxy->install( $ua, $url );
     return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
@@ -286,7 +287,7 @@ sub comment_export {
     my $session = $self->session;
     my $ua      = LWP::UserAgent->new;
     $ua->max_redirect(0);
-    DW::Importer::Proxy->install($ua);
+    DW::Importer::Proxy->install( $ua, $url );
     my $request = HTTP::Request->new( GET => $url );
     $request->push_header( Cookie => "ljsession=$session" );
 
