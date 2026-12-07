@@ -1,8 +1,10 @@
 // src/editor/test/commentprofile.test.js
 //
 // htdocs/js/pages/comment/editor.js: a commenter the server will treat as
-// anonymous (LJ::Talk::treat_as_anon) gets the anonymous editor, so nothing
-// they write in it is taken away when they post.
+// anonymous (LJ::Talk::treat_as_anon) gets the anonymous editor, which doesn't
+// offer table controls (the server drops an anonymous comment's tables). And
+// coming back to the page, text the browser puts back in the form is what the
+// editor shows, unless the poster has typed in the editor since.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -61,7 +63,7 @@ async function replyForm({ usertype, journal, linkJournals }) {
     return document.querySelector("form");
 }
 
-// Tables are kept for a commenter with access, and removed for anyone else.
+// Whether the toolbar offers tables.
 const offersTables = () => !!document.querySelector(".dw-editor-dropdown-table");
 
 test("an OpenID commenter gets tables only on journals that give them access", async () => {
@@ -86,4 +88,48 @@ test("a commenter signing in with OpenID on the form gets the anonymous editor",
 test("a commenter logged in with their own account gets tables anywhere", async () => {
     await replyForm({ usertype: "cookieuser", journal: "stranger", linkJournals: null });
     assert.equal(offersTables(), true);
+});
+
+test("coming back to the page, the text the browser put back is kept", async () => {
+    // A reply form in casual HTML, switched to rich text: the editor converts
+    // the text, so it holds a document the box doesn't have yet.
+    await tick();
+    if (window.DWEditor.isActive("body")) window.DWEditor.unmount("body");
+    document.head.textContent = "";
+    document.body.textContent = "";
+    window.fetch = async () => ({ ok: true, json: async () => ({ strings: {}, icons: {} }) });
+    document.body.innerHTML =
+        '<form id="qrform"><script type="application/json" data-dw-comment-editor></script>' +
+        '<input type="hidden" name="usertype" value="cookieuser">' +
+        '<div><textarea name="body" id="body">first draft</textarea></div>' +
+        '<select name="prop_editor"><option>html_casual1</option><option>rte1</option>' +
+        "</select></form>";
+    document.querySelector("script[data-dw-comment-editor]").textContent = JSON.stringify({
+        strings: {},
+        resources: "/resources",
+        allowedTags: ["p"],
+        circleUrl: "",
+        linkJournals: null,
+        js: "/editor.js",
+        css: "/editor.css",
+    });
+    (0, eval)(glue);
+    const select = document.querySelector("select");
+    select.value = "rte1";
+    select.dispatchEvent(new window.Event("change"));
+    document.head.querySelectorAll("script, link").forEach((el) => el.onload());
+    await tick();
+    await tick();
+    assert.ok(window.DWEditor.isActive("body"), "rich text came up");
+
+    // The browser refills the box with a later draft, then shows the page.
+    const textarea = document.querySelector("textarea");
+    textarea.value = "<p>second draft</p>";
+    window.dispatchEvent(new window.Event("pageshow"));
+
+    assert.ok(window.DWEditor.isActive("body"));
+    assert.match(document.querySelector(".ProseMirror").textContent, /second draft/);
+    window.DWEditor.flush("body");
+    assert.match(textarea.value, /second draft/);
+    assert.doesNotMatch(textarea.value, /first draft/);
 });

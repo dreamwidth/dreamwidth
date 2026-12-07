@@ -326,10 +326,15 @@ var DWEditor;
         window.addEventListener('pageshow', function () {
             if (isActive()) {
                 DWEditor.setProfile(id, profile());
-                var refilled = !DWEditor.isDirty(id) && textarea.value != mountedValue;
+                var restored = textarea.value;
+                var refilled = !DWEditor.isDirty(id) && restored != mountedValue;
                 lastFormat = select.value;
                 if (refilled || lastFormat != 'rte1') {
+                    // Taking the editor down can write its own document into
+                    // the box (one it converted, say), over what the browser
+                    // put back.
                     unmount();
+                    if (refilled) textarea.value = restored;
                     if (lastFormat == 'rte1') mount(lastFormat);
                 }
             } else if (!pending && select.value != lastFormat) {
