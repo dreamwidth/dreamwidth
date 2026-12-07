@@ -265,7 +265,7 @@ IconBrowser.prototype = {
         if (this.selectedKeyword) {
             this.element
                 .val(this.selectedKeyword)
-                .triggerHandler("change");
+                .trigger("change");
         }
 
         this.close();
