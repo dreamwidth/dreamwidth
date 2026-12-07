@@ -169,6 +169,12 @@
             loadEditor(conf).then(function () {
                 if (pending != attempt) return;     // cancelled meanwhile
                 attempt.cancel();
+                // The browser can refill the select, without a change event,
+                // while we wait. (While switching it shows the old format.)
+                if (select.value != (switching ? fromFormat : 'rte1')) {
+                    lastFormat = select.value;
+                    return;
+                }
                 if (mount(fromFormat) && switching) {
                     select.value = 'rte1';
                     lastFormat = 'rte1';
@@ -231,9 +237,10 @@
         window.addEventListener('pageshow', function () {
             if (isActive()) {
                 DWEditor.setProfile(id, profile());
-                if (!DWEditor.isDirty(id) && textarea.value != mountedValue) {
+                var refilled = !DWEditor.isDirty(id) && textarea.value != mountedValue;
+                lastFormat = select.value;
+                if (refilled || lastFormat != 'rte1') {
                     unmount();
-                    lastFormat = select.value;
                     if (lastFormat == 'rte1') mount(lastFormat);
                 }
             } else if (!pending && select.value != lastFormat) {
