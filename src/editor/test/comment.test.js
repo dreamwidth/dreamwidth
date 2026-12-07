@@ -161,6 +161,14 @@ test("pasting into a comment leaves no tags the comment cleaner would show as te
     });
 });
 
+test("pasting leaves what only looks like a tag in an attribute as it was", () => {
+    const title = 'title="an <iframe/>, a <poll-1> and a <site-embed id=\'1\'/>"';
+    withEditor("comment", "", ({ id, view }) => {
+        paste(view, `<p><a href="https://example.com/" ${title}>link</a></p>`);
+        assert.ok(getHTML(id).includes(title), getHTML(id));
+    });
+});
+
 test("opening a comment and editing it keeps markup that pasting would remove", () => {
     const stored = "<section><p><mark>kept</mark></p></section><p>other</p>";
     for (const profile of ["comment", "anon"]) {

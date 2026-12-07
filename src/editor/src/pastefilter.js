@@ -24,7 +24,13 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import { importHTML, balanceUserTags, restoreUserTags, isBlockish } from "./serialize.js";
+import {
+    importHTML,
+    balanceUserTags,
+    restoreUserTags,
+    replaceTags,
+    isBlockish,
+} from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
@@ -174,17 +180,18 @@ function dropSliceContext(root, settings) {
 function parseSource(html) {
     let stripped = false;
     const source = balanceUserTags(
-        String(html)
-            .replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, () => {
+        replaceTags(String(html), (tag) => {
+            if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
                 stripped = true;
                 return "";
-            })
+            }
             // Self-closing syntax means nothing to the parser: it would take
             // everything after one of these for its contents.
-            .replace(
-                /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
+            return tag.replace(
+                /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
                 "<$1$2></$1>"
-            )
+            );
+        })
     );
 
     const tpl = document.createElement("template");

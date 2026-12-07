@@ -18223,13 +18223,16 @@ var DWEditor = (() => {
   function parseSource(html) {
     let stripped = false;
     const source = balanceUserTags(
-      String(html).replace(/<\/?(?:lj-)?poll-\d+(?=[\s/>])[^>]*>/gi, () => {
-        stripped = true;
-        return "";
-      }).replace(
-        /<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([^<>]*?)\/>/gi,
-        "<$1$2></$1>"
-      )
+      replaceTags(String(html), (tag) => {
+        if (/^<\/?(?:lj-)?poll-\d+(?=[\s/>])/i.test(tag)) {
+          stripped = true;
+          return "";
+        }
+        return tag.replace(
+          /^<(poll|lj-poll|site-embed|lj-embed|iframe|object)(?=[\s/>])([\s\S]*?)\/>$/i,
+          "<$1$2></$1>"
+        );
+      })
     );
     const tpl = document.createElement("template");
     tpl.innerHTML = source;
