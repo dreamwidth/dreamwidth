@@ -50,6 +50,7 @@ sub load_style {
 
 sub declarations_for {
     my ( $css, $selector ) = @_;
+    $css =~ s{/\*.*?\*/}{}gs;
     my $declarations = '';
     while ( $css =~ /([^{}]+)\{([^{}]*)\}/g ) {
         my ( $selectors, $body ) = ( $1, $2 );
@@ -136,6 +137,27 @@ for my $layout (qw(patsy planetcaravan)) {
             }
             like( $content, qr/\bmax-width:\s*100%;/, "$kind content is bounded by its parent" );
             like( $content, qr/\bbox-sizing:\s*border-box;/, "$kind width includes its padding" );
+        }
+
+        if ( $layout eq 'planetcaravan' ) {
+            like(
+                declarations_for( $mobile, '.comment-content:before' ),
+                qr/\bwidth:\s*min\(8em,\s*100%\);/,
+                'replies need less room to stay beside the userpic'
+            );
+            my $poster = '.comment-wrapper.full.has-userpic .comment-poster';
+            like(
+                declarations_for( $mobile, $poster ),
+                qr/\bmin-width:\s*min\(100%,\s*calc\(8em \+ 12px\)\);/,
+                'the commenter line moves below the userpic along with the text'
+            );
+            like( declarations_for( $mobile, "$poster .ljuser a + a" ),
+                qr/\bwhite-space:\s*normal;/, 'a long username can wrap' );
+            like(
+                declarations_for( $mobile, '.comment-wrapper.full.has-userpic .poster-ip' ),
+                qr/\bfloat:\s*none;/,
+                'an IP address cannot float into the middle of the comment text'
+            );
         }
     };
 }
