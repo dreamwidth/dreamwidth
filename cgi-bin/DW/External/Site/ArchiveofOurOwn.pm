@@ -45,7 +45,7 @@ sub badge_image {
         unless $u && ref $u eq 'DW::External::User';
 
     return {
-        url    => 'https://archiveofourown.org/favicon.ico',
+        url    => "$LJ::IMGPREFIX/profile_icons/ao3.png",
         width  => 16,
         height => 16,
     };

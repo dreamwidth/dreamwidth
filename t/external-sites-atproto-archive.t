@@ -43,7 +43,7 @@ subtest 'Atproto account overview' => sub {
     is( $site->profile_url($user), $url, 'profile links to the whole account' );
     is_deeply(
         $site->badge_image($user),
-        { url => 'https://atproto.com/en/icon.ico', width => 16, height => 16 },
+        { url => "$LJ::IMGPREFIX/profile_icons/atproto.png", width => 16, height => 16 },
         'account badge uses the Atproto icon'
     );
 };
@@ -60,7 +60,7 @@ subtest 'Bluesky uses a full handle' => sub {
     is( $site->profile_url($user), $url, 'profile uses the full handle' );
     is_deeply(
         $site->badge_image($user),
-        { url => 'https://web-cdn.bsky.app/static/favicon-16x16.png', width => 16, height => 16 },
+        { url => "$LJ::IMGPREFIX/profile_icons/bsky.png", width => 16, height => 16 },
         'profile badge uses the Bluesky icon'
     );
 
@@ -89,11 +89,19 @@ subtest 'Bluesky Social expands a short handle' => sub {
 };
 
 for my $archive (
-    [ 'ArchiveofOurOwn', 'archiveofourown.org', 'ao3', [qw(archiveofourown.org www.ao3.org)] ],
-    [ 'Squidgeworld', 'squidgeworld.org', 'sqwa', [qw(squidgeworld.org www.squidgeworld.org)] ],
+    [
+        'ArchiveofOurOwn', 'archiveofourown.org',
+        'ao3', [qw(archiveofourown.org www.ao3.org)],
+        'ao3.png'
+    ],
+    [
+        'Squidgeworld', 'squidgeworld.org',
+        'sqwa', [qw(squidgeworld.org www.squidgeworld.org)],
+        'squidgeworld.png'
+    ],
     )
 {
-    my ( $service, $domain, $alias, $hosts ) = @$archive;
+    my ( $service, $domain, $alias, $hosts, $badge ) = @$archive;
     subtest "$service archive accounts" => sub {
         my $class = "DW::External::Site::$service";
         my $user  = DW::External::User->new( site => $alias, user => '  Story_Writer-2  ' );
@@ -110,8 +118,8 @@ for my $archive (
                 "'$host' links to the archive profile" );
             is_deeply(
                 $site->badge_image($user),
-                { url => "https://$domain/favicon.ico", width => 16, height => 16 },
-                "'$host' uses the canonical archive icon"
+                { url => "$LJ::IMGPREFIX/profile_icons/$badge", width => 16, height => 16 },
+                "'$host' uses the archive's icon"
             );
         }
 

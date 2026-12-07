@@ -43,7 +43,7 @@ sub badge_image {
         unless $u && ref $u eq 'DW::External::User';
 
     return {
-        url    => 'https://squidgeworld.org/favicon.ico',
+        url    => "$LJ::IMGPREFIX/profile_icons/squidgeworld.png",
         width  => 16,
         height => 16,
     };
