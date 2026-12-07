@@ -29,7 +29,10 @@ use DW::Importer::Queue;
 use DW::Importer::Registry;
 use DW::Logic::Importer;
 
-# viewing the queue and details for a specific import
+# one privilege covers every importer admin page and action
+my $IMPORTER_PRIV = 'siteadmin:importer';
+
+# viewing the queue; the details URL now leads to a user's history
 DW::Routing->register_string( "/admin/importer/queue/index",   \&queue_controller );
 DW::Routing->register_string( "/admin/importer/details/index", \&detail_controller );
 
@@ -37,7 +40,7 @@ DW::Controller::Admin->register_admin_page(
     '/',
     path     => 'importer/queue',
     ml_scope => '/admin/importer.tt',
-    privs    => ['siteadmin:theschwartz']
+    privs    => [$IMPORTER_PRIV]
 );
 
 # view overall import history, and act on it
@@ -45,14 +48,14 @@ DW::Routing->register_string( "/admin/importer/history/index", \&history_control
 DW::Routing->register_string( "/admin/importer/log",           \&log_controller );
 
 DW::Controller::Admin->register_admin_page(
-    '/',,
+    '/',
     path     => 'importer/history',
     ml_scope => '/admin/importer/history.tt',
-    privs    => ['siteadmin:importhistory']
+    privs    => [$IMPORTER_PRIV]
 );
 
 sub queue_controller {
-    my ( $ok, $rv ) = controller( privcheck => ["siteadmin:theschwartz"] );
+    my ( $ok, $rv ) = controller( privcheck => [$IMPORTER_PRIV] );
     return $rv unless $ok;
 
     my $vars    = {};
@@ -83,44 +86,20 @@ sub queue_controller {
 }
 
 sub detail_controller {
-    my ( $ok, $rv ) = controller( privcheck => ["siteadmin:theschwartz"] );
+    my ( $ok, $rv ) = controller( privcheck => [$IMPORTER_PRIV] );
     return $rv unless $ok;
 
-    my $get  = DW::Request->get->get_args;
-    my $user = $get->{user};
-
-    my $u = LJ::load_user($user);
+    my $r = DW::Request->get;
+    my $u = LJ::load_user( $r->get_args->{user} );
     return error_ml("error.invaliduser") unless $u;
 
-    my $items = DW::Logic::Importer->get_queued_imports($u);
-    my $data  = DW::Logic::Importer->get_import_data( $u, keys %$items );
-
-    # 1. iterate over every import to get the user/host info
-    # 2. iterate over every job in that import to add the user/host info
-    foreach my $row (@$data) {
-        my ( $importid, $host, $user, $usejournal ) = @$row;
-        my $source = sprintf( "%s@%s", $usejournal || $user, $host );
-
-        foreach my $key ( keys %{ $items->{$importid} } ) {
-            $items->{$importid}->{$key}->{source} = $source;
-        }
-    }
-
-    my $vars = { username => $u->ljuser_display, import_items => $items };
-
-    if ( scalar keys %{ $items || {} } > 1 ) {
-        $vars->{errmsg} = ".error.toomanypending";
-    }
-
-    return DW::Template->render_template( 'admin/importer/detail.tt', $vars );
+    return $r->redirect( "$LJ::SITEROOT/admin/importer/history/?user=" . LJ::eurl( $u->user ) );
 }
-
-my $HISTORY_PRIV = 'siteadmin:importhistory';
 
 # the page is the way to cancel or rerun an import, so it takes POSTs, with form auth checked
 # before anything is read from them
 sub history_controller {
-    my ( $ok, $rv ) = controller( privcheck => [$HISTORY_PRIV], form_auth => 1 );
+    my ( $ok, $rv ) = controller( privcheck => [$IMPORTER_PRIV], form_auth => 1 );
     return $rv unless $ok;
 
     my $r    = DW::Request->get;
@@ -133,10 +112,21 @@ sub history_controller {
         my $u = LJ::load_user($user);
         return error_ml("error.invaliduser") unless $u;
 
-        $vars->{result}   = _history_action( $rv->{remote}, $u, $args ) if $r->did_post;
+        my $result = $r->did_post ? _history_action( $rv->{remote}, $u, $args ) : undef;
+
+        # a POST shows the page that starts at the import it acted on
+        my $page = DW::Logic::Importer->get_import_id_page( $u,
+            $r->did_post
+            ? ( focus => $args->{import_data_id} )
+            : map { $_ => $args->{$_} } qw( focus before after ) );
+
+        $vars->{result}        = $result;
+        $vars->{result_in_run} = $result
+            && grep { $_ eq $result->{import_data_id} } @{ $page->{ids} };
         $vars->{u}        = $u;
         $vars->{username} = $u->ljuser_display;
-        $vars->{imports}  = _history_for($u);
+        $vars->{page}     = $page;
+        $vars->{imports}  = _history_for( $u, @{ $page->{ids} } );
     }
 
     return DW::Template->render_template( 'admin/importer/history.tt', $vars );
@@ -153,7 +143,7 @@ sub _history_action {
 
     return { %result, error => 'badaction' } unless $action =~ /^(?:cancel|retry|rerun)$/;
     return { %result, error => 'badimport' }
-        unless $id =~ /^\d+$/ && exists DW::Logic::Importer->get_all_import_items($u)->{$id};
+        unless $id =~ /^\d+$/ && exists DW::Logic::Importer->get_import_items( $u, $id )->{$id};
 
     if ( $action eq 'cancel' ) {
         return { %result, data => DW::Importer::Control->cancel( $u, $id, actor => $remote ) };
@@ -168,11 +158,11 @@ sub _history_action {
     return { %result, data  => $res };
 }
 
-# every import of the user, newest first, with what the page shows for each
+# the named imports of the user, newest first, with what the page shows for each
 sub _history_for {
-    my ($u) = @_;
+    my ( $u, @ids ) = @_;
 
-    my $items       = DW::Logic::Importer->get_all_import_items($u);
+    my $items       = DW::Logic::Importer->get_import_items( $u, @ids );
     my $data        = DW::Logic::Importer->get_import_data( $u, keys %$items );
     my %import_data = map { $_->[0] => $_ } @$data;
 
@@ -230,7 +220,7 @@ my $LOG_SCOPE = '/admin/importer/log.tt';
 
 # one import log, shown in the page or, with format=text, as a plain-text download
 sub log_controller {
-    my ( $ok, $rv ) = controller( privcheck => [$HISTORY_PRIV] );
+    my ( $ok, $rv ) = controller( privcheck => [$IMPORTER_PRIV] );
     return $rv unless $ok;
 
     my $r    = DW::Request->get;
