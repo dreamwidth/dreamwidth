@@ -18079,6 +18079,8 @@ var DWEditor = (() => {
 
   // src/pastefilter.js
   var DROPPED_TAGS = /* @__PURE__ */ new Set([
+    "poll",
+    "lj-poll",
     "iframe",
     "object",
     "embed",
@@ -18089,7 +18091,7 @@ var DWEditor = (() => {
     "head",
     "template"
   ]);
-  var UNWRAPPED_TAGS = /* @__PURE__ */ new Set(["poll", "lj-poll", "site-embed", "lj-embed"]);
+  var UNWRAPPED_TAGS = /* @__PURE__ */ new Set(["site-embed", "lj-embed"]);
   var BLOCK_ALIASES = /* @__PURE__ */ new Set([
     "article",
     "aside",

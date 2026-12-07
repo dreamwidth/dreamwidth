@@ -29,6 +29,8 @@ import { importHTML, restoreUserTags, isBlockish } from "./serialize.js";
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
 const DROPPED_TAGS = new Set([
+    "poll",
+    "lj-poll",
     "iframe",
     "object",
     "embed",
@@ -40,10 +42,10 @@ const DROPPED_TAGS = new Set([
     "template",
 ]);
 
-// Removed, keeping what is in them. A comment has no embeds or polls, but to the
-// parser none of these closes itself: after a hand-written <site-embed />, what
-// follows is parsed as inside it.
-const UNWRAPPED_TAGS = new Set(["poll", "lj-poll", "site-embed", "lj-embed"]);
+// Removed, keeping what is in them. A comment has no embeds, but to the parser
+// neither closes itself: after a hand-written <site-embed />, what follows is
+// parsed as inside it.
+const UNWRAPPED_TAGS = new Set(["site-embed", "lj-embed"]);
 
 // Block elements that aren't allowed in comments become <div>, which a paste
 // reads as a paragraph break, so their text doesn't run together.

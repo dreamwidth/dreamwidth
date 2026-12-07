@@ -507,12 +507,10 @@ test("a paste with no plain text stays inside an entry's HTML block", () => {
     });
 });
 
-test("what follows a self-closed embed or poll in a copied snippet is kept", () => {
+test("what follows a self-closed embed in a copied snippet is kept", () => {
     const sources = [
         '<site-embed id="3" /><p>Keep me</p>',
         '<lj-embed id="3" /><p>Keep me</p>',
-        "<poll /><p>Keep me</p>",
-        "<lj-poll /><p>Keep me</p>",
         // what an embed holds is still filtered
         '<lj-embed><iframe src="x"></iframe><object>o</object></lj-embed><p>Keep me</p>',
     ];
@@ -531,6 +529,19 @@ test("what follows a self-closed embed or poll in a copied snippet is kept", () 
             paste(view, html);
             assert.equal(getHTML(id), "<p>Keep me</p>", source);
         });
+    }
+});
+
+test("a pasted poll goes altogether, questions and all", () => {
+    const settings = { profile: "comment", allowedTags: new Set(ALLOWED) };
+    for (const poll of [
+        '<poll name="n"><poll-question type="radio">Which?<poll-item>one</poll-item>' +
+            "</poll-question></poll>",
+        '<lj-poll><lj-pq type="radio">Which?<lj-pi>one</lj-pi></lj-pq></lj-poll>',
+    ]) {
+        const result = filterPastedHTML("<p>a</p>" + poll, settings);
+        assert.equal(result.html, "<p>a</p>", poll);
+        assert.equal(result.removed, true, poll);
     }
 });
 
