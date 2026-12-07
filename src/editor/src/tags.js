@@ -142,6 +142,19 @@ const TABLE_ENDS = words("table tbody tfoot thead tr");
 const MATH_TEXT = words("mi mo mn ms mtext");
 const SVG_HTML = words("desc foreignobject title");
 
+// An encoding attribute's value as the browser reads it. Of the character
+// references, only these can stand for part of either type looked for.
+function decodeType(value = "") {
+    return value.replace(
+        /&#[xX]([0-9a-fA-F]+);?|&#(\d+);?|&sol;|&plus;/g,
+        (reference, hex, decimal) => {
+            if (!hex && !decimal) return reference == "&sol;" ? "/" : "+";
+            const code = hex ? parseInt(hex, 16) : Number(decimal);
+            return code > 0x10ffff ? "\ufffd" : String.fromCodePoint(code);
+        }
+    );
+}
+
 // ns is "html", "svg" or "math"; holdsHTML marks a foreign element whose
 // contents are read as HTML again.
 function element(name, ns, attributes) {
@@ -151,7 +164,9 @@ function element(name, ns, attributes) {
             : ns == "math" &&
               (MATH_TEXT.has(name) ||
                   (name == "annotation-xml" &&
-                      /^(text\/html|application\/xhtml\+xml)$/i.test(attributes.get("encoding"))));
+                      /^(text\/html|application\/xhtml\+xml)$/i.test(
+                          decodeType(attributes.get("encoding"))
+                      )));
     return { name, ns, holdsHTML };
 }
 

@@ -137,17 +137,85 @@ const INLINE_PARENTS = new Set([
 
 const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
 
+// ---- Placeholders --------------------------------------------------------
+//
+// Some tags are swapped for placeholders before the browser parses the source.
+// They're found with replaceTags(), which can differ from the browser about
+// unusual markup, and a placeholder written into what the browser takes for a
+// script's text or an attribute's value would be saved there. So each has a
+// numbered comment put before it. One that doesn't come out of the parse as a
+// comment was not where a tag could be: that piece of source is left as it was
+// written, and the parse done again.
+
+// Take our comments out of a parsed tree, noting their numbers. Text that only
+// a comment kept apart is joined up again.
+function takeMarks(node, found) {
+    Array.from(node.childNodes).forEach((child) => {
+        if (child.nodeType == 1) {
+            takeMarks((child.localName == "template" && child.content) || child, found);
+        } else if (child.nodeType == 8 && child.data[0] == "\u0001") {
+            found.add(child.data.slice(1));
+            const { previousSibling: before, nextSibling: after } = child;
+            child.remove();
+            if (before && before.nodeType == 3 && after && after.nodeType == 3) {
+                after.data = before.data + after.data;
+                before.remove();
+            }
+        }
+    });
+}
+
+// Parse html, inertly, after the passes have swapped in placeholders. Each is
+// pass(html, swap, aside): swap(original, placeholder) gives what to write, and
+// source a pass takes out of the document to deal with later goes in aside.
+export function parseWithPlaceholders(html, passes) {
+    const asWritten = passes.map(() => new Set());
+    for (;;) {
+        const swapped = []; // [pass, number] of each placeholder written
+        const aside = [];
+        const source = passes.reduce((text, pass, p) => {
+            let n = 0;
+            const swap = (original, placeholder) => {
+                const number = n++;
+                if (asWritten[p].has(number)) return original;
+                swapped.push([p, number]);
+                return "<!--\u0001" + p + "." + number + "-->" + placeholder;
+            };
+            return pass(text, swap, aside);
+        }, html);
+
+        const tpl = document.createElement("template");
+        tpl.innerHTML = source;
+        const found = new Set();
+        takeMarks(tpl.content, found);
+        aside.forEach((chunk) =>
+            chunk.replace(/<!--\u0001([\d.]+)-->/g, (m, key) => found.add(key))
+        );
+
+        const lost = swapped.filter(([p, number]) => !found.has(p + "." + number));
+        if (!lost.length) return { tpl, aside };
+        // Only the first pass with any: what it leaves changes what the later
+        // ones see, so they start over.
+        const first = Math.min(...lost.map(([p]) => p));
+        lost.forEach(([p, number]) => p == first && asWritten[p].add(number));
+        asWritten.slice(first + 1).forEach((numbers) => numbers.clear());
+    }
+}
+
 // Rewrite DW user tags into balanced placeholder elements the browser can
 // parse without swallowing trailing content. Handles <user name= >,
 // <lj user= >, <lj comm= >, optional self-closing slashes, and stray close
 // tags. The lookahead keeps <lj-cut> etc. from matching. The original tag
 // name rides along so restoreUserTags can undo this inside raw chunks.
-export function balanceUserTags(html) {
+export function balanceUserTags(html, swap) {
     return replaceTags(html, (tag) => {
-        if (/^<\/(?:lj|user)>$/i.test(tag)) return "";
+        if (/^<\/(?:lj|user)>$/i.test(tag)) return swap(tag, "");
         const m = /^<(user|lj)(?=[\s/>])([\s\S]*?)\/?>$/i.exec(tag);
         if (!m) return tag;
-        return '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>";
+        return swap(
+            tag,
+            '<dw-user data-dw-tag="' + m[1].toLowerCase() + '"' + m[2] + "></dw-user>"
+        );
     });
 }
 
@@ -155,20 +223,23 @@ export function balanceUserTags(html) {
 // closed (LJ::Poll expands it, matching exactly this spelling). A browser
 // would take it for an element still open and put everything after it inside,
 // so it's swapped for a closed placeholder before parsing.
-function balancePollTags(html) {
+function balancePollTags(html, swap) {
     return replaceTags(html, (tag) => {
         const m = /^<((?:lj-)?poll-\d+)>$/.exec(tag);
-        return m ? '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>' : tag;
+        return m ? swap(tag, '<dw-poll-ref data-dw-tag="' + m[1] + '"></dw-poll-ref>') : tag;
     });
 }
 
 // To the site, which reads tags, <site-embed id="1"/> is a whole embed. A
 // browser takes it for one still open and puts everything after it inside, so
 // it's swapped for a closed placeholder holding the tag as written.
-function balanceVoidEmbeds(html) {
+function balanceVoidEmbeds(html, swap) {
     return replaceTags(html, (tag) =>
         /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag)
-            ? '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>'
+            ? swap(
+                  tag,
+                  '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>'
+              )
             : tag
     );
 }
@@ -206,7 +277,7 @@ function tagParts(tag) {
 // a single cell is fine and stays editable.)
 let keptTables = [];
 
-function keepTablesWithStrayCuts(html) {
+function keepTablesWithStrayCuts(html, swap, aside) {
     const stack = [];
     const bad = [];
     const endCell = (t) => {
@@ -249,24 +320,30 @@ function keepTablesWithStrayCuts(html) {
     bad.forEach(([start, end]) => {
         if (start < at) return;
         out += html.slice(at, start);
-        out += '<dw-kept-table data-key="' + keptTables.length + '"></dw-kept-table>';
-        keptTables.push(html.slice(start, end));
+        const table = html.slice(start, end);
+        const written = swap(
+            table,
+            '<dw-kept-table data-key="' + aside.length + '"></dw-kept-table>'
+        );
+        if (written != table) aside.push(table);
+        out += written;
         at = end;
     });
     return out + html.slice(at);
 }
 
-function markCutTags(html) {
+function markCutTags(html, swap) {
     return replaceTags(html, (tag) => {
         const { close, name, rest } = tagParts(tag);
         if (name != "cut" && name != "lj-cut") return tag;
-        if (close) return '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>';
-        return (
+        if (close) return swap(tag, '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>');
+        return swap(
+            tag,
             '<dw-cut-open data-dw-tag="' +
-            name +
-            '" data-dw-attrs="' +
-            rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
-            '"></dw-cut-open>'
+                name +
+                '" data-dw-attrs="' +
+                rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
+                '"></dw-cut-open>'
         );
     });
 }
@@ -451,7 +528,8 @@ export function restoreUserTags(html) {
             decodeURIComponent(src)
         )
         .replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1")
-        .replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1");
+        .replace(/(<cut\b[^>]*?) data-dw-(?:lead|tail)="[^"]*"/g, "$1")
+        .replace(/<!--\u0001[\d.]+-->/g, "");
 }
 
 function rawBlock(html) {
@@ -958,10 +1036,14 @@ export function importHTML(schema, html, opts) {
     let source = String(html == null ? "" : html);
     if (opts.casual) source = source.replace(/\s+$/, "");
 
-    const tpl = document.createElement("template");
-    keptTables = [];
-    const balanced = balanceUserTags(balancePollTags(balanceVoidEmbeds(source)));
-    tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanced));
+    const { tpl, aside } = parseWithPlaceholders(source, [
+        balanceVoidEmbeds,
+        balancePollTags,
+        balanceUserTags,
+        keepTablesWithStrayCuts,
+        markCutTags,
+    ]);
+    keptTables = aside;
     pairCutMarkers(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
