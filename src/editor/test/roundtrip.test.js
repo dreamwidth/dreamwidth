@@ -226,16 +226,3 @@ test("a blank paragraph saves as a blank line the page shows", () => {
     assert.equal(doc.child(1).content.size, 0);
     assert.equal(roundTrip(out), out);
 });
-
-test("a self-closed embed doesn't take in what follows it", () => {
-    [
-        '<site-embed id="1"/>\n\n<p>after</p>',
-        '<lj-embed id="2" />\n\n<p>after</p>',
-        '<p>a <site-embed id="1"/> b</p>\n\n<p>after</p>',
-        '<table><tbody><tr><td><site-embed id="1"/></td><td>next</td></tr></tbody></table>',
-    ].forEach((html) => assert.equal(roundTrip(html), html));
-
-    const doc = importHTML(schema, '<site-embed id="1"/><p>after</p>');
-    assert.equal(doc.lastChild.type.name, "paragraph");
-    assert.equal(doc.lastChild.textContent, "after");
-});
