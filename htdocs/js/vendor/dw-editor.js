@@ -15200,11 +15200,12 @@ var DWEditor = (() => {
       (tag) => /^<(?:site|lj)-embed(?=[\s/])[\s\S]*\/>$/i.test(tag) ? '<dw-void-embed data-dw-src="' + encodeURIComponent(tag) + '"></dw-void-embed>' : tag
     );
   }
-  var TAG_PARTS = /^<(\/?)([^\t\n\f\r />]+)([^]*)>$/;
-  function tagParts(tag) {
-    const [, slash, name, rest] = TAG_PARTS.exec(tag);
-    return { close: slash == "/", name: name.toLowerCase(), rest };
-  }
+  var ATTRS = `((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>`;
+  var CUT_TAG = new RegExp(
+    "<!--[\\s\\S]*?-->|<(script|style|textarea|xmp|title)\\b[\\s\\S]*?<\\/\\1\\s*>|<(\\/?)(lj-)?cut(?![\\w-])" + ATTRS + "|<\\/?[a-zA-Z][\\w:-]*" + ATTRS.replace("((", "(?:("),
+    "gi"
+  );
+  var TABLE_SCAN = /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|<(\/?)([a-zA-Z][\w:-]*)(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
   var keptTables = [];
   function keepTablesWithStrayCuts(html) {
     const stack = [];
@@ -15215,20 +15216,25 @@ var DWEditor = (() => {
       t.inCell = false;
       t.cuts = 0;
     };
-    replaceTags(html, (tag, at2) => {
-      const { close: close2, name } = tagParts(tag);
+    let m;
+    TABLE_SCAN.lastIndex = 0;
+    while (m = TABLE_SCAN.exec(html)) {
+      if (!m[3])
+        continue;
+      const name = m[3].toLowerCase();
+      const close2 = !!m[2];
       const t = stack[stack.length - 1];
       if (name == "table") {
         if (!close2)
-          stack.push({ start: at2, inCell: false, cuts: 0, bad: false });
+          stack.push({ start: m.index, inCell: false, cuts: 0, bad: false });
         else if (t) {
           endCell(t);
           stack.pop();
           if (t.bad)
-            bad.push([t.start, at2 + tag.length]);
+            bad.push([t.start, m.index + m[0].length]);
         }
       } else if (!t) {
-        return tag;
+        continue;
       } else if (name == "td" || name == "th") {
         endCell(t);
         if (!close2)
@@ -15241,8 +15247,7 @@ var DWEditor = (() => {
         else if ((t.cuts += close2 ? -1 : 1) < 0)
           t.bad = true;
       }
-      return tag;
-    });
+    }
     stack.forEach((t) => {
       endCell(t);
       if (t.bad)
@@ -15262,13 +15267,13 @@ var DWEditor = (() => {
     return out + html.slice(at);
   }
   function markCutTags(html) {
-    return replaceTags(html, (tag) => {
-      const { close: close2, name, rest } = tagParts(tag);
-      if (name != "cut" && name != "lj-cut")
-        return tag;
+    return html.replace(CUT_TAG, (m, raw, close2, lj, attrs) => {
+      if (raw || attrs === void 0)
+        return m;
+      const tag = (lj || "") + "cut";
       if (close2)
-        return '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>';
-      return '<dw-cut-open data-dw-tag="' + name + '" data-dw-attrs="' + rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"></dw-cut-open>';
+        return '<dw-cut-close data-dw-tag="' + tag + '"></dw-cut-close>';
+      return '<dw-cut-open data-dw-tag="' + tag + '" data-dw-attrs="' + attrs.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"></dw-cut-open>';
     });
   }
   function isParagraph(node) {

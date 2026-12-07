@@ -190,13 +190,17 @@ function balanceVoidEmbeds(html) {
 // that ends partway through is "tail"-joined to the paragraph after it (the
 // visible rest). exportHTML joins them back up.
 
-// "</", name and the rest of a tag as replaceTags() gives it.
-const TAG_PARTS = /^<(\/?)([^\t\n\f\r />]+)([^]*)>$/;
-
-function tagParts(tag) {
-    const [, slash, name, rest] = TAG_PARTS.exec(tag);
-    return { close: slash == "/", name: name.toLowerCase(), rest };
-}
+// Matched in one pass, left to right: comments, raw-text elements and every
+// other tag are passed over whole (so a "<cut>" in an attribute value or a
+// <textarea> is left alone), and only real cut tags are replaced.
+const ATTRS = "((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>";
+const CUT_TAG = new RegExp(
+    "<!--[\\s\\S]*?-->" +
+        "|<(script|style|textarea|xmp|title)\\b[\\s\\S]*?<\\/\\1\\s*>" +
+        "|<(\\/?)(lj-)?cut(?![\\w-])" + ATTRS +
+        "|<\\/?[a-zA-Z][\\w:-]*" + ATTRS.replace("((", "(?:("),
+    "gi"
+);
 
 // A cut tag in a table outside any cell (around whole rows), or one that
 // starts in one cell and ends in another, can't be kept in a tree: a
@@ -204,6 +208,9 @@ function tagParts(tag) {
 // would be saved visible. The site's cleaner reads tags, so it hides them.
 // Such a table is kept as it was written, as an HTML block. (A cut inside
 // a single cell is fine and stays editable.)
+const TABLE_SCAN =
+    /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|<(\/?)([a-zA-Z][\w:-]*)(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
+
 let keptTables = [];
 
 function keepTablesWithStrayCuts(html) {
@@ -214,18 +221,22 @@ function keepTablesWithStrayCuts(html) {
         t.inCell = false;
         t.cuts = 0;
     };
-    replaceTags(html, (tag, at) => {
-        const { close, name } = tagParts(tag);
+    let m;
+    TABLE_SCAN.lastIndex = 0;
+    while ((m = TABLE_SCAN.exec(html))) {
+        if (!m[3]) continue;
+        const name = m[3].toLowerCase();
+        const close = !!m[2];
         const t = stack[stack.length - 1];
         if (name == "table") {
-            if (!close) stack.push({ start: at, inCell: false, cuts: 0, bad: false });
+            if (!close) stack.push({ start: m.index, inCell: false, cuts: 0, bad: false });
             else if (t) {
                 endCell(t);
                 stack.pop();
-                if (t.bad) bad.push([t.start, at + tag.length]);
+                if (t.bad) bad.push([t.start, m.index + m[0].length]);
             }
         } else if (!t) {
-            return tag;
+            continue;
         } else if (name == "td" || name == "th") {
             endCell(t);
             if (!close) t.inCell = true;
@@ -235,8 +246,7 @@ function keepTablesWithStrayCuts(html) {
             if (!t.inCell) t.bad = true;
             else if ((t.cuts += close ? -1 : 1) < 0) t.bad = true;
         }
-        return tag;
-    });
+    }
     // A table never closed runs to the end.
     stack.forEach((t) => {
         endCell(t);
@@ -257,15 +267,15 @@ function keepTablesWithStrayCuts(html) {
 }
 
 function markCutTags(html) {
-    return replaceTags(html, (tag) => {
-        const { close, name, rest } = tagParts(tag);
-        if (name != "cut" && name != "lj-cut") return tag;
-        if (close) return '<dw-cut-close data-dw-tag="' + name + '"></dw-cut-close>';
+    return html.replace(CUT_TAG, (m, raw, close, lj, attrs) => {
+        if (raw || attrs === undefined) return m;
+        const tag = (lj || "") + "cut";
+        if (close) return '<dw-cut-close data-dw-tag="' + tag + '"></dw-cut-close>';
         return (
             '<dw-cut-open data-dw-tag="' +
-            name +
+            tag +
             '" data-dw-attrs="' +
-            rest.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
+            attrs.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
             '"></dw-cut-open>'
         );
     });
