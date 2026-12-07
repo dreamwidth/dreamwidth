@@ -29,11 +29,10 @@
 	font-size: 1em;
 }
 .ui-widget.ui-widget-content {
-	border: 1px solid #444444;
-}
-/* Dreamwidth: tooltips keep the 2px border of jquery.ui.tooltip.css, which the rule above outranks */
-.ui-tooltip.ui-widget-content {
-	border-width: 2px;
+	/* Dreamwidth: no width here, so tooltips take theirs from jquery.ui.tooltip.css or
+	   journal CSS; .ui-widget-content below gives other widgets 1px */
+	border-style: solid;
+	border-color: #444444;
 }
 .ui-widget-content {
 	border: 1px solid #555555;

@@ -59,7 +59,10 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         this.watcher.observe( $content[0], { childList: true, characterData: true, subtree: true } );
     },
     _unwatch: function() {
-        if ( this.watcher ) this.watcher.disconnect();
+        if ( ! this.watcher ) return;
+        this.watcher.disconnect();
+        // its callback holds the tooltip's content, which would outlive the tooltip
+        this.watcher = null;
     },
     // The tooltip fills its visually hidden live region for screen readers only
     // when it is created, so it misses content loaded later. Keep one copy of the
