@@ -63,5 +63,7 @@ my @bad   = grep {
 } @all;
 is_deeply( [ map { $_->{url} } @bad ], [], "every icon is an image this site serves" );
 ok( $icons->{sites}{lj} && $icons->{sites}{'twitter.com'}, "aliases have icons too" );
+my @generic = sort grep { $icons->{sites}{$_} == $icons->{fallback} } keys %{ $icons->{sites} };
+is_deeply( \@generic, [], "every external site has its own badge" );
 
 done_testing();

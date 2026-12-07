@@ -24,7 +24,7 @@ use LJ::CleanHTML;
 use LJ::JSON;
 use LJ::Lang;
 
-# A local badge for each external site that has one: [ image, width, height ],
+# A local badge for each external site: [ image, width, height ],
 # keyed by DW::External::Site's name for it. This is a table rather than
 # $site->badge_image, which for the LiveJournal-based sites looks up the account
 # it's given (queuing a remote check) and for many others points at the site's
@@ -33,12 +33,18 @@ my %site_badges = (
     (
         map { $_->[0] => [ "profile_icons/$_->[1]", 16, 16 ] } (
             [ ArchiveofOurOwn => 'ao3.png' ],
+            [ ArtStation      => 'artstation.png' ],
+            [ Blogspot        => 'blogger.png' ],
             [ Bluesky         => 'bsky.png' ],
             [ BlueskySocial   => 'bsky.png' ],
             [ DeviantArt      => 'deviantart.png' ],
             [ Etsy            => 'etsy.png' ],
+            [ Facebook        => 'facebook.png' ],
+            [ FurAffinity     => 'furaffinity.png' ],
             [ GitHub          => 'github.png' ],
             [ Instagram       => 'instagram.png' ],
+            [ Itch            => 'itch.png' ],
+            [ Kofi            => 'kofi.png' ],
             [ Medium          => 'medium.png' ],
             [ Patreon         => 'patreon.png' ],
             [ Pillowfort      => 'pillowfort.png' ],
@@ -48,9 +54,12 @@ my %site_badges = (
             [ Ravelry         => 'ravelry.png' ],
             [ Reddit          => 'reddit.png' ],
             [ Squidgeworld    => 'squidgeworld.png' ],
+            [ Substack        => 'substack.png' ],
             [ Tumblr          => 'tumblr.png' ],
             [ Wattpad         => 'wattpad.png' ],
+            [ Wordpress       => 'wordpress.png' ],
             [ X               => 'twitter_bird.png' ],
+            [ YouTube         => 'youtube.png' ],
         )
     ),
     (
