@@ -23,6 +23,7 @@ editor's output is untrusted input like any other.
 | `src/commands.js` | Toolbar commands: alignment, indent, text color/highlight/size, table insertion |
 | `src/style.js` | Reading and editing inline `style` attributes declaration by declaration |
 | `src/dialogs.js` | Link/image/user/table insertion dialogs (native `<dialog>`) |
+| `src/link.js` | Finding, changing and removing links already in the document |
 | `src/image.js` | Making and editing images, and the width/height fields of the image dialogs |
 | `src/imageresize.js` | The corner handle for drag-resizing the selected image |
 | `src/inputrules.js` | Markdown-style typing shortcuts (`**bold**`, `# heading`, `- list`, ...) |

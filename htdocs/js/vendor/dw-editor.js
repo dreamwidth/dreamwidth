@@ -17966,7 +17966,7 @@ var DWEditor = (() => {
 
   // src/dialogs.js
   var dialogCount = 0;
-  function buildDialog(title, fields, strings, setup) {
+  function buildDialog(title, fields, strings, setup, removeLabel) {
     const dialog = document.createElement("dialog");
     dialog.className = "dw-editor-dialog";
     const form = document.createElement("form");
@@ -18026,6 +18026,17 @@ var DWEditor = (() => {
     ok.value = "ok";
     ok.className = "dw-editor-dialog-ok";
     ok.textContent = strings.ok;
+    if (removeLabel) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "dw-editor-dialog-remove";
+      remove.textContent = removeLabel;
+      remove.addEventListener("click", () => {
+        dialog.returnValue = "remove";
+        dialog.close();
+      });
+      buttons.appendChild(remove);
+    }
     buttons.appendChild(cancel);
     buttons.appendChild(ok);
     form.appendChild(buttons);
@@ -18087,7 +18098,10 @@ var DWEditor = (() => {
           values[name] = inputs[name].value.trim();
         });
         dialog.remove();
-        resolve(dialog.returnValue == "ok" ? values : null);
+        if (dialog.returnValue == "remove")
+          resolve({ remove: true });
+        else
+          resolve(dialog.returnValue == "ok" ? values : null);
       });
       dialog.showModal();
       const first = fields.find((f) => !f.value) || fields[0];
@@ -18097,12 +18111,24 @@ var DWEditor = (() => {
         setTimeout(focus2, 0);
     });
   }
-  function linkDialog(strings, href) {
+  function linkDialog(strings, current) {
+    let input, shown;
     return buildDialog(
-      strings.linkTitle,
-      [{ name: "href", label: strings.linkUrl, value: href, required: true }],
-      strings
-    ).then((values) => values && values.href);
+      current ? strings.linkEditTitle : strings.linkTitle,
+      [{ name: "href", label: strings.linkUrl, value: current && current.href, required: true }],
+      strings,
+      (inputs) => {
+        input = inputs.href;
+        shown = input.value;
+      },
+      current && strings.linkRemove
+    ).then((values) => {
+      if (!values)
+        return null;
+      if (values.remove)
+        return false;
+      return input.value === shown ? null : values.href;
+    });
   }
   function imageDialog(strings, current) {
     const values = current || {};
@@ -18207,6 +18233,66 @@ var DWEditor = (() => {
     });
   }
 
+  // src/link.js
+  function wholeLink(doc3, pos, mark) {
+    const $pos = doc3.resolve(pos);
+    const parent = $pos.parent;
+    let first = $pos.index();
+    let last = first;
+    while (first > 0 && mark.isInSet(parent.child(first - 1).marks))
+      first--;
+    while (last + 1 < parent.childCount && mark.isInSet(parent.child(last + 1).marks))
+      last++;
+    let from2 = $pos.start();
+    for (let i = 0; i < first; i++)
+      from2 += parent.child(i).nodeSize;
+    let to = from2;
+    for (let i = first; i <= last; i++)
+      to += parent.child(i).nodeSize;
+    return { href: mark.attrs.href, spans: [{ from: from2, to, mark }] };
+  }
+  function selectedLinks(state) {
+    const type = state.schema.marks.link;
+    const { doc: doc3, selection } = state;
+    if (selection.empty) {
+      const mark2 = type.isInSet(selection.$from.marks());
+      return mark2 ? wholeLink(doc3, selection.from, mark2) : null;
+    }
+    const spans = [];
+    selection.ranges.forEach(({ $from, $to }) => {
+      doc3.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+        if (!node.isInline || !parent.type.allowsMarkType(type))
+          return;
+        spans.push({
+          from: Math.max(pos, $from.pos),
+          to: Math.min(pos + node.nodeSize, $to.pos),
+          mark: type.isInSet(node.marks) || null
+        });
+      });
+    });
+    if (!spans.some((span) => span.mark))
+      return null;
+    const { from: from2, mark } = spans[0];
+    if (mark && selection.ranges.length == 1) {
+      const whole = wholeLink(doc3, from2, mark);
+      const [bounds] = whole.spans;
+      if (selection.from >= bounds.from && selection.to <= bounds.to)
+        return whole;
+    }
+    return { href: "", spans };
+  }
+  function changeLinks(state, links, href) {
+    const type = state.schema.marks.link;
+    const tr = state.tr;
+    links.spans.forEach(({ from: from2, to, mark }) => {
+      if (href === false)
+        tr.removeMark(from2, to, type);
+      else
+        tr.addMark(from2, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
+    });
+    return tr;
+  }
+
   // src/menu.js
   function icon(paths) {
     return '<svg class="dw-editor-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>";
@@ -18238,22 +18324,23 @@ var DWEditor = (() => {
   function makeEditLink(schema2, strings) {
     return function(state, dispatch, view) {
       const type = schema2.marks.link;
-      if (markActive(state, type)) {
-        if (dispatch)
-          toggleMark(type)(state, dispatch);
-        return true;
-      }
+      const links = selectedLinks(state);
       if (!dispatch)
-        return !state.selection.$from.parent.type.spec.code;
-      linkDialog(strings).then((href) => {
-        if (!href)
+        return !!links || !state.selection.$from.parent.type.spec.code;
+      linkDialog(strings, links).then((href) => {
+        if (view.isDestroyed)
           return;
         const current = view.state;
-        if (current.selection.empty) {
-          const node = schema2.text(href, [type.create({ href })]);
-          view.dispatch(current.tr.replaceSelectionWith(node, false));
-        } else {
-          toggleMark(type, { href })(current, view.dispatch);
+        if (links) {
+          if ((href || href === false) && current.doc === state.doc)
+            view.dispatch(changeLinks(current, links, href));
+        } else if (href) {
+          if (current.selection.empty) {
+            const node = schema2.text(href, [type.create({ href })]);
+            view.dispatch(current.tr.replaceSelectionWith(node, false));
+          } else {
+            toggleMark(type, { href })(current, view.dispatch);
+          }
         }
         view.focus();
       });
@@ -18406,6 +18493,12 @@ var DWEditor = (() => {
         btn.disabled = !spec.command(view.state, null, view);
         if (spec.active)
           btn.setAttribute("aria-pressed", spec.active(view.state) ? "true" : "false");
+        if (spec.editing) {
+          const editing = spec.editing(view.state);
+          btn.classList.toggle("dw-editor-button-editing", editing);
+          btn.title = editing ? spec.editTitle : spec.title;
+          btn.setAttribute("aria-label", btn.title);
+        }
       });
     }
     function addColorPicker(group2, spec) {
@@ -18714,7 +18807,8 @@ var DWEditor = (() => {
       title: strings.link,
       html: ICONS.link,
       command: editLink,
-      active: (state) => markActive(state, schema2.marks.link),
+      editing: (state) => !!selectedLinks(state),
+      editTitle: strings.linkEditTitle,
       opensDialog: true
     });
     addButton(group, {
@@ -19271,6 +19365,8 @@ var DWEditor = (() => {
     ok: "OK",
     linkTitle: "Add link",
     linkUrl: "URL",
+    linkEditTitle: "Edit link",
+    linkRemove: "Remove link",
     imageTitle: "Add image",
     imageUrl: "Image URL",
     imageAlt: "Alt text",
