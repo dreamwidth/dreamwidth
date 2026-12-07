@@ -191,6 +191,22 @@ jQuery(function($) {
                 return JSON.stringify(replyState()) === JSON.stringify(sent);
             }
 
+            // Rich text still loading when this was sent converts the draft
+            // when it arrives. If it converts just what was sent, the result
+            // is still what was sent: take its format and text (4 and 5).
+            var converting;
+            $("#body").off(".qrsent")
+                .on("dw-converting.qrsent", function() {
+                    var now = replyState();
+                    converting = now[4] === sent[4] && now[5] === sent[5];
+                })
+                .on("dw-converted.qrsent", function() {
+                    if ( !converting ) return;
+                    var now = replyState();
+                    sent[4] = now[4];
+                    sent[5] = now[5];
+                });
+
             // The form can be moved to another reply before the answer comes,
             // so where the answer belongs is settled now.
             var $container = $("#qrdiv").parent();

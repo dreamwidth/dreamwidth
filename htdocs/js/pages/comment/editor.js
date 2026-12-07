@@ -173,15 +173,29 @@
             textarea.readOnly = true;
 
             // The browser can refill the form, without a change event, while we
-            // wait. Whenever it matters before the editor is here (the form is
-            // sent, the poster goes to the select, the editor isn't coming),
-            // the select and lastFormat have to say what the box holds: still
-            // fromFormat, unless the refill brought other text and its format.
+            // wait. A click that adds to the box (Quote) writes in the format
+            // it already holds, so only a change no click made is a refill, and
+            // that brought the select's format with it.
             var text = textarea.value;
-            function stay() {
-                if (textarea.value == text) select.value = fromFormat;
-                lastFormat = select.value;
+            var holds = fromFormat;
+            function look() {               // before a click's own handlers
+                if (textarea.value != text) {
+                    holds = select.value;
+                    text = textarea.value;
+                }
             }
+            function edited() {             // after them
+                text = textarea.value;
+            }
+            // Whenever it matters before the editor is here (the form is sent,
+            // the poster goes to the select, the editor isn't coming), the
+            // select and lastFormat have to say what the box holds.
+            function stay() {
+                look();
+                select.value = lastFormat = holds;
+            }
+            form.addEventListener('click', look, true);
+            form.addEventListener('click', edited);
             form.addEventListener('submit', stay, true);
             select.addEventListener('focus', stay);
             // form.submit() fires no event (quick reply's More Options).
@@ -197,6 +211,8 @@
                 cancel: function () {
                     if (pending != attempt) return;
                     pending = null;
+                    form.removeEventListener('click', look, true);
+                    form.removeEventListener('click', edited);
                     form.removeEventListener('submit', stay, true);
                     select.removeEventListener('focus', stay);
                     // before the editor, which wraps it too, is mounted
@@ -222,9 +238,13 @@
                     lastFormat = chosen;
                     return;
                 }
-                // A refill that brought other text brought its format with it.
-                var holds = textarea.value == text ? fromFormat : chosen;
+                look();
+                // This rewrites the format and text with nobody editing them;
+                // quick reply, if it's waiting on a post of this draft, has to
+                // know that.
+                textarea.dispatchEvent(new window.Event('dw-converting'));
                 select.value = lastFormat = mount(holds) ? 'rte1' : holds;
+                textarea.dispatchEvent(new window.Event('dw-converted'));
             }, function () {
                 if (pending != attempt) return;
                 attempt.cancel();
