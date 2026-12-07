@@ -17,4 +17,5 @@ libdatetime-perl
 libio-aio-perl
 libssl-dev
 default-jre
-mysql-clientlibauthen-sasl-perl
+mysql-client
+libauthen-sasl-perl
