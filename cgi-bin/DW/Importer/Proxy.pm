@@ -22,16 +22,16 @@ DW::Importer::Proxy - reach import sources through an HTTP proxy
 
 =head1 SYNOPSIS
 
-    DW::Importer::Proxy->install( $ua, $url );    # $url: what $ua is about to fetch
+    DW::Importer::Proxy->install($ua);
 
 =head1 DESCRIPTION
 
-If the URL's host is a domain in C<%LJ::IMPORTER_PROXY>, or a subdomain of one, C<install>
-makes the agent send its requests for such hosts through the domain's proxy. An http URL is
-fetched as https, so the proxy only ever sees CONNECT. Redirects are treated the same way,
-and one that leads elsewhere goes direct.
+When C<%LJ::IMPORTER_PROXY> has entries, C<install> makes the agent send each request
+whose host is one of its domains, or a subdomain of one, through that domain's proxy,
+redirects included. An http URL is fetched as https, so the proxy only ever sees CONNECT.
+Requests to other hosts go direct.
 
-For any other URL, C<install> does not touch the agent.
+With no entries, C<install> does not touch the agent.
 
 A proxy URL may carry credentials (C<http://user:password@host:port>, percent-encoded where
 needed), which LWP sends with the CONNECT as basic auth.
@@ -44,8 +44,8 @@ use warnings;
 use URI;
 
 sub install {
-    my ( $class, $ua, $url ) = @_;
-    $ua->add_handler( request_prepare => \&_route ) if _proxy_for( URI->new($url) );
+    my ( $class, $ua ) = @_;
+    $ua->add_handler( request_prepare => \&_route ) if %LJ::IMPORTER_PROXY;
 }
 
 # the proxy configured for $uri's host, if there is one

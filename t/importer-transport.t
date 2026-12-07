@@ -259,8 +259,8 @@ sub fetch_each_way {
         return $new_socket->( $protocol, '127.0.0.1', $listener->sockport, $timeout );
     };
 
-    my @stored;
-    local *DW::BlobStore::retrieve = sub { return undef };
+    my ( @stored, $cached );
+    local *DW::BlobStore::retrieve = sub { return $cached };
     local *DW::BlobStore::store    = sub { push @stored, $_[2]; return 1 };
     local *DW::Importer::Source::LiveJournal::Transport::session = sub { 'a-session' };
 
@@ -286,9 +286,17 @@ sub fetch_each_way {
 
     is( scalar @stored, 0, 'none of them is cached for a retry to find' );
 
+    # one cut off before this was checked may already be cached
+    $cached = \"$start";
     is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
-        $whole, 'a complete export is returned' );
+        $whole, 'a complete export is fetched over a cut-off cached one' );
+    like( $logged[-2], qr/Ignoring cached file .*no closing tag/, 'saying why' );
     is( scalar @stored, 1, 'and cached' );
+
+    $cached = \$whole;
+    is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
+        $whole, 'a complete cached export is used' );
+    like( $logged[-1], qr/Using cached file/, 'without fetching it' );
 
     kill 'TERM', $pid;
     waitpid $pid, 0;

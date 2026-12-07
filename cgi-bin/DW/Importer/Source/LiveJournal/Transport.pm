@@ -196,7 +196,7 @@ sub xmlrpc {
             SSL_version => 'TLSv1_2',
         },
     );
-    DW::Importer::Proxy->install( $xmlrpc->transport->proxy, $url );    # SOAP's "proxy": its agent
+    DW::Importer::Proxy->install( $xmlrpc->transport->proxy );    # SOAP's "proxy": its agent
 
     my $chal;
     while ( !$chal ) {
@@ -236,7 +236,7 @@ sub get {
     my ( $self, $url, %agent ) = @_;
 
     my $ua = LJ::get_useragent(%agent);
-    DW::Importer::Proxy->install( $ua, $url );
+    DW::Importer::Proxy->install($ua);
     return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
@@ -274,10 +274,14 @@ sub comment_export {
             . ( $data->{import_data_id} // 0 ) );
     my $key    = "$data->{userid}/$md5";
     my $cached = eval { DW::BlobStore->retrieve( importcache => $key ) };
-    if ($cached) {
+    if ( $cached && $$cached =~ m!</livejournal>\s*\z! ) {
         $log->( 'Using cached file %s.xml', $md5 );
         return $$cached;
     }
+
+    # an export cached before we checked for this was cut off, so fetch it again
+    $log->( 'Ignoring cached file %s.xml: no closing tag in %d bytes', $md5, length $$cached )
+        if $cached;
 
     # hit up the server with the specified information and return the raw content.
     # don't auto-follow redirects: a successful export returns XML directly, so any
@@ -287,7 +291,7 @@ sub comment_export {
     my $session = $self->session;
     my $ua      = LWP::UserAgent->new;
     $ua->max_redirect(0);
-    DW::Importer::Proxy->install( $ua, $url );
+    DW::Importer::Proxy->install($ua);
     my $request = HTTP::Request->new( GET => $url );
     $request->push_header( Cookie => "ljsession=$session" );
 

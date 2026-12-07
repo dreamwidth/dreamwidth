@@ -128,7 +128,7 @@ sub import_userpic {
         max_size => LJ::Userpic->max_allowed_bytes($u) + 1024,
         timeout  => 20,
     ) or croak 'unable to create useragent';
-    DW::Importer::Proxy->install( $ua, $upic->{src} );
+    DW::Importer::Proxy->install($ua);
 
     my $identifier = $upic->{keywords}->[0] || $upic->{id};
 
