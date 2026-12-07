@@ -194,9 +194,14 @@
                 look();
                 select.value = lastFormat = holds;
             }
+            var sentWhileLoading = false;
+            function sending() {
+                stay();
+                sentWhileLoading = true;
+            }
             form.addEventListener('click', look, true);
             form.addEventListener('click', edited);
-            form.addEventListener('submit', stay, true);
+            form.addEventListener('submit', sending, true);
             select.addEventListener('focus', stay);
             // form.submit() fires no event (quick reply's More Options).
             var submit = form.submit;
@@ -213,7 +218,7 @@
                     pending = null;
                     form.removeEventListener('click', look, true);
                     form.removeEventListener('click', edited);
-                    form.removeEventListener('submit', stay, true);
+                    form.removeEventListener('submit', sending, true);
                     select.removeEventListener('focus', stay);
                     // before the editor, which wraps it too, is mounted
                     if (typeof submit == 'function') delete form.submit;
@@ -239,12 +244,13 @@
                     return;
                 }
                 look();
-                // This rewrites the format and text with nobody editing them;
-                // quick reply, if it's waiting on a post of this draft, has to
-                // know that.
-                textarea.dispatchEvent(new window.Event('dw-converting'));
+                // If this draft was sent while we loaded, quick reply may still
+                // be waiting for the answer, and has to know that what mounting
+                // rewrites wasn't the poster. (A choice of rich text made after
+                // sending is a new load, and is the poster.)
+                if (sentWhileLoading) textarea.dispatchEvent(new window.Event('dw-converting'));
                 select.value = lastFormat = mount(holds) ? 'rte1' : holds;
-                textarea.dispatchEvent(new window.Event('dw-converted'));
+                if (sentWhileLoading) textarea.dispatchEvent(new window.Event('dw-converted'));
             }, function () {
                 if (pending != attempt) return;
                 attempt.cancel();
