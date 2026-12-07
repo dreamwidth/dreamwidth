@@ -93,10 +93,9 @@ jQuery(function($) {
     }
 
     if ($(".sortable-column-text").length == 0) {
-        $.getScript(Site.siteroot + "/js/jquery/jquery.ui.mouse.js",
-            function() { $.getScript(Site.siteroot + "/js/jquery/jquery.ui.sortable.js",
-                setupSortable
-            ) }
+        // the combo handler ignores everything from "?v=" on, including the "_=" cache buster getScript adds
+        $.getScript(Site.siteroot + "/js/??jquery/jquery.ui.mouse.js,jquery/jquery.ui.sortable.js?v=",
+            setupSortable
         );
     }
 
