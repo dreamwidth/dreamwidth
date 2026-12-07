@@ -219,6 +219,7 @@ sub fetch_each_way {
 # a comment export that stops part way -----------------------------------------------------
 {
     my $start   = '<?xml version="1.0"?><livejournal><maxid>1';
+    my $whole   = "$start</maxid></livejournal>\n";
     my @replies = (
 
         # closes short of the length it gave, which LWP does not report
@@ -229,6 +230,12 @@ sub fetch_each_way {
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n",
             length $start, $start
         ),
+
+        # closes inside a chunk, which leaves no sign but the unfinished document
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3e8\r\n$start",
+
+        # all there
+        "HTTP/1.1 200 OK\r\nContent-Length: " . length($whole) . "\r\n\r\n$whole",
     );
 
     my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
@@ -269,7 +276,19 @@ sub fetch_each_way {
         undef, 'as is one whose reading failed' );
     like( $logged[-1], qr/cut off: HTTP 200, EOF when chunk header expected/, 'logged with why' );
 
-    is( scalar @stored, 0, 'neither is cached for a retry to find' );
+    is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
+        undef, 'and one without its closing tag' );
+    like(
+        $logged[-1],
+        qr/cut off: HTTP 200, .*\b42 bytes.*<maxid>1\z/,
+        'logged with its size and how it ended'
+    );
+
+    is( scalar @stored, 0, 'none of them is cached for a retry to find' );
+
+    is( $transport->comment_export( 'comment_meta', 1, 10, $log ),
+        $whole, 'a complete export is returned' );
+    is( scalar @stored, 1, 'and cached' );
 
     kill 'TERM', $pid;
     waitpid $pid, 0;

@@ -340,6 +340,22 @@ sub comment_export {
     # now get the content, ensure it's actually XML
     my $xml = $response->content;
     if ( $xml && $xml =~ m!^<\?xml ! ) {
+
+        # a reply cut off inside a chunk shows only in the document being unfinished
+        unless ( $xml =~ m!</livejournal>\s*\z! ) {
+            $log->(
+                'comment fetch (%s, startid=%d) from %s cut off: HTTP %s, '
+                    . 'no closing tag in %d bytes; ends: %s',
+                $mode,
+                $startid,
+                $data->{hostname},
+                $response->code,
+                length $xml,
+                substr( $xml, -200 )
+            );
+            return undef;
+        }
+
         if ( $self->{dry_run} ) {
             $log->( 'Not writing cache file %s.xml in a dry run', $md5 );
         }
