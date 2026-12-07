@@ -1532,9 +1532,10 @@ sub talkform {
         $basesubject = "Re: $basesubject";
     }
 
-    # hashref with "selected" and "items" keys
+    # hashref with "selected" and "items" keys. An edited comment stays in the
+    # format it renders in, even if no editor prop records it.
     my $editors = DW::Formats::select_items(
-        current   => $form->{prop_editor},
+        current   => $form->{prop_editor} || ( $comment && $comment->editor_format ),
         preferred => $remote ? $remote->prop('comment_editor') : '',
         comment   => 1,
     );

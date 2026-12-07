@@ -871,19 +871,33 @@ sub body_orig {
     return $self->{body_orig} || $self->{body};
 }
 
+# What the cleaner goes by to tell how the body is formatted.
+sub _format_opts {
+    my $self = $_[0];
+    return (
+        editor       => $self->prop('editor'),
+        preformatted => $self->prop('opt_preformatted'),
+        is_imported  => defined $self->prop('import_source') ? 1 : 0,
+        datepost     => $self->{datepost},
+    );
+}
+
+# The format the body is rendered in, whether or not an editor prop says so.
+sub editor_format {
+    my $self = $_[0];
+    __PACKAGE__->preload_rows();    # for datepost
+    return LJ::CleanHTML::comment_format( { $self->_format_opts } );
+}
+
 # comment body, cleaned
 sub body_html {
     my ( $self, %extra_opts ) = @_;
 
-    my $opts;
-    $opts->{preformatted} = $self->prop('opt_preformatted');
+    my $opts = { $self->_format_opts };
     $opts->{anon_comment} = LJ::Talk::treat_as_anon( $self->poster, $self->journal );
     $opts->{nocss}        = $opts->{anon_comment};
-    $opts->{editor}       = $self->prop('editor');
-    $opts->{is_imported}  = defined $self->prop('import_source') ? 1 : 0;
-    $opts->{datepost} = $self->{datepost};       # for format guessing
-    $opts->{journal}  = $self->journal->user;
-    $opts->{ditemid}  = $self->entry->ditemid;
+    $opts->{journal}      = $self->journal->user;
+    $opts->{ditemid}      = $self->entry->ditemid;
 
     my $body = $self->body_raw;
     LJ::CleanHTML::clean_comment( \$body, $opts ) if $body;

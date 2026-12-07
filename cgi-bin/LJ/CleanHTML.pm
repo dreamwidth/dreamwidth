@@ -1834,37 +1834,34 @@ sub get_okay_comment_tags {
 #         - preformatted:  if true, don't insert breaks and auto-linkify
 #         - anon_comment:  don't linkify things, prevent <a> tags, and don't let <big> nest
 #       or, opts can just be a boolean scalar, which implies the performatted tag
+# The format a comment's body is in. Takes clean_comment's editor, preformatted,
+# is_imported and datepost options.
+sub comment_format {
+    my ($opts) = @_;
+
+    # Formatting is specified with the `editor` prop, if present...
+    return $opts->{editor} if $opts->{editor};
+
+    # ...and if not, here's how we guess.
+    # Differences from entries: No magic !markdown, no syndicated content.
+    return 'html_raw0' if $opts->{preformatted};
+
+    # LJ et al don't have @mentions
+    return 'html_casual0' if $opts->{is_imported};
+
+    # Before @mentions were rolled out
+    return 'html_casual0' if $opts->{datepost} && $opts->{datepost} lt '2019-05';
+
+    return 'html_casual1';
+}
+
 sub clean_comment {
     my ( $ref, $opts ) = @_;
     return 0 unless defined $$ref;
 
     $opts = { preformatted => $opts } unless ref $opts;
 
-    # Formatting is specified with the `editor` prop, if present...
-    my $formatting = $opts->{editor};
-
-    # ...and if not, here's how we guess.
-    # Differences from entries: No magic !markdown, no syndicated content.
-    if ( !$formatting ) {
-        if ( $opts->{preformatted} ) {
-            $formatting = 'html_raw0';
-        }
-        elsif ( $opts->{is_imported} ) {
-
-            # LJ et al don't have @mentions
-            $formatting = 'html_casual0';
-        }
-        elsif ( $opts->{datepost} && $opts->{datepost} lt '2019-05' ) {
-
-            # Before @mentions were rolled out
-            $formatting = 'html_casual0';
-        }
-        else {
-            $formatting = 'html_casual1';
-        }
-    }
-
-    my %formatting_args = formatting_args($formatting);
+    my %formatting_args = formatting_args( comment_format($opts) );
 
     return clean(
         $ref,
