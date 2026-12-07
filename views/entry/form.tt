@@ -152,7 +152,7 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                     placeholder = dw.ml(".event.placeholder")
                 ) -%]
                 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]
-                <h2>[% dw.ml('.image.open') %]</h2>
+                <h2 data-edit-text="[% dw.ml('.image.edit') | html %]">[% dw.ml('.image.open') %]</h2>
                 <div class="row"><div class="columns">
                     <label for="entry-image-url">[% dw.ml('.insertimage.url') %]</label>
                     <input id="entry-image-url" type="text" inputmode="url">
@@ -163,8 +163,22 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                     <input id="entry-image-alt" type="text">
                     <small class="image-insert-note">[% dw.ml('.insertimage.alt.body') %] [% image_alt_faq %].</small>
                 </div></div>
+                <div class="row">
+                    <div class="columns small-6">
+                        <label for="entry-image-width">[% dw.ml('.rte.image.width') %]</label>
+                        <input id="entry-image-width" type="text" inputmode="numeric" aria-describedby="entry-image-size-note"
+                            data-invalid-text="[% dw.ml('.rte.image.size.invalid') | html %]">
+                    </div>
+                    <div class="columns small-6">
+                        <label for="entry-image-height">[% dw.ml('.rte.image.height') %]</label>
+                        <input id="entry-image-height" type="text" inputmode="numeric" aria-describedby="entry-image-size-note">
+                    </div>
+                    <div class="columns">
+                        <small class="image-insert-note" id="entry-image-size-note">[% dw.ml('.rte.image.size.hint') %]</small>
+                    </div>
+                </div>
                 <div class="row"><div class="columns image-insert-actions">
-                    <button type="button" class="button" data-image-insert-confirm>[% dw.ml('.image.insert') %]</button>
+                    <button type="button" class="button" data-image-insert-confirm data-edit-text="[% dw.ml('.image.save') | html %]">[% dw.ml('.image.insert') %]</button>
                     <button type="button" class="button secondary" data-image-insert-cancel>[% dw.ml('.image.cancel') %]</button>
                 </div></div>
                 [%- END -%]

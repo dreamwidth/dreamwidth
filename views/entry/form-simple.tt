@@ -184,7 +184,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
 <small id='draftstatus' role='status' aria-live='polite'></small>
 
 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]
-<h2>[% '.image.open' | ml %]</h2>
+<h2 data-edit-text="[% '.image.edit' | ml | html %]">[% '.image.open' | ml %]</h2>
 <div class="row"><div class="columns">
     <label for="entry-image-url">[% '.insertimage.url' | ml %]</label>
     <input id="entry-image-url" type="text" inputmode="url">
@@ -195,8 +195,22 @@ the same terms as Perl itself.  For a copy of the license, please reference
     <input id="entry-image-alt" type="text">
     <small class="image-insert-note">[% '.insertimage.alt.body' | ml %] [% image_alt_faq %].</small>
 </div></div>
+<div class="row">
+    <div class="columns small-6">
+        <label for="entry-image-width">[% '.rte.image.width' | ml %]</label>
+        <input id="entry-image-width" type="text" inputmode="numeric" aria-describedby="entry-image-size-note"
+            data-invalid-text="[% '.rte.image.size.invalid' | ml | html %]">
+    </div>
+    <div class="columns small-6">
+        <label for="entry-image-height">[% '.rte.image.height' | ml %]</label>
+        <input id="entry-image-height" type="text" inputmode="numeric" aria-describedby="entry-image-size-note">
+    </div>
+    <div class="columns">
+        <small class="image-insert-note" id="entry-image-size-note">[% '.rte.image.size.hint' | ml %]</small>
+    </div>
+</div>
 <div class="row"><div class="columns image-insert-actions">
-    <button type="button" class="button" data-image-insert-confirm>[% '.image.insert' | ml %]</button>
+    <button type="button" class="button" data-image-insert-confirm data-edit-text="[% '.image.save' | ml | html %]">[% '.image.insert' | ml %]</button>
     <button type="button" class="button secondary" data-image-insert-cancel>[% '.image.cancel' | ml %]</button>
 </div></div>
 [%- END -%]

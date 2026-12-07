@@ -60,6 +60,7 @@ test("class, style, id, and align on modeled elements survive", () => {
     assertSurvives('<ul class="fancy"><li class="first">a</li></ul>');
     assertSurvives('<ol type="a" start="3"><li>c</li></ol>');
     assertSurvives('<p><img src="http://example.com/a.png" alt="a" style="float: left;" border="0"></p>');
+    assertSurvives('<p><img src="http://example.com/a.png" alt="a" width="320" height="240"></p>');
     assertSurvives('<p><a href="http://example.com/" target="_blank" class="out">x</a></p>');
 });
 

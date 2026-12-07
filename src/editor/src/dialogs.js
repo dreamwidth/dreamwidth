@@ -12,9 +12,11 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+import { imageSizeFields } from "./image.js";
+
 let dialogCount = 0;
 
-function buildDialog(title, fields, strings) {
+function buildDialog(title, fields, strings, setup) {
     const dialog = document.createElement("dialog");
     dialog.className = "dw-editor-dialog";
 
@@ -37,6 +39,7 @@ function buildDialog(title, fields, strings) {
         else input.type = field.type || "text";
         if (field.min != null) input.min = field.min;
         if (field.max != null) input.max = field.max;
+        if (field.inputMode) input.setAttribute("inputmode", field.inputMode);
         input.name = field.name;
         input.value = field.value || "";
         if (field.placeholder) input.placeholder = field.placeholder;
@@ -44,7 +47,18 @@ function buildDialog(title, fields, strings) {
         label.appendChild(input);
         form.appendChild(label);
         inputs[field.name] = input;
+        // A note below this field, describing it and any others it names.
+        if (field.note) {
+            const note = document.createElement("small");
+            note.id = heading.id + "-" + field.name + "-note";
+            note.textContent = field.note;
+            form.appendChild(note);
+            field.noteFor.forEach((name) =>
+                inputs[name].setAttribute("aria-describedby", note.id)
+            );
+        }
     });
+    if (setup) setup(inputs);
 
     const buttons = document.createElement("div");
     buttons.className = "dw-editor-dialog-buttons";
@@ -148,14 +162,30 @@ export function linkDialog(strings, href) {
     ).then((values) => values && values.href);
 }
 
-export function imageDialog(strings) {
+// current: the values of the image being edited; absent for a new one.
+export function imageDialog(strings, current) {
+    const values = current || {};
     return buildDialog(
-        strings.imageTitle,
+        current ? strings.imageEditTitle : strings.imageTitle,
         [
-            { name: "src", label: strings.imageUrl, required: true },
-            { name: "alt", label: strings.imageAlt },
+            { name: "src", label: strings.imageUrl, value: values.src, required: true },
+            { name: "alt", label: strings.imageAlt, value: values.alt },
+            { name: "width", label: strings.imageWidth, value: values.width, inputMode: "numeric" },
+            {
+                name: "height",
+                label: strings.imageHeight,
+                value: values.height,
+                inputMode: "numeric",
+                note: strings.imageSizeHint,
+                noteFor: ["width", "height"],
+            },
         ],
-        strings
+        strings,
+        (inputs) =>
+            imageSizeFields(inputs.width, inputs.height, strings.imageSizeInvalid).reset(
+                values.width,
+                values.height
+            )
     );
 }
 
