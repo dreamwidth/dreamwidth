@@ -6536,11 +6536,11 @@ var DWEditor = (() => {
     }
     return outsideBlock > -1 ? outsideBlock : view.docView.posFromDOM(node, offset, -1);
   }
-  function elementFromPoint(element2, coords, box) {
-    let len = element2.childNodes.length;
+  function elementFromPoint(element, coords, box) {
+    let len = element.childNodes.length;
     if (len && box.top < box.bottom) {
       for (let startI = Math.max(0, Math.min(len - 1, Math.floor(len * (coords.top - box.top) / (box.bottom - box.top)) - 2)), i = startI; ; ) {
-        let child = element2.childNodes[i];
+        let child = element.childNodes[i];
         if (child.nodeType == 1) {
           let rects = child.getClientRects();
           for (let j = 0; j < rects.length; j++) {
@@ -6553,7 +6553,7 @@ var DWEditor = (() => {
           break;
       }
     }
-    return element2;
+    return element;
   }
   function posAtCoords(view, coords) {
     let doc3 = view.dom.ownerDocument, node, offset = 0;
@@ -8219,19 +8219,19 @@ var DWEditor = (() => {
         return setEditable(before);
     }
   }
-  function setEditable(element2) {
-    element2.contentEditable = "true";
-    if (safari && element2.draggable) {
-      element2.draggable = false;
-      element2.wasDraggable = true;
+  function setEditable(element) {
+    element.contentEditable = "true";
+    if (safari && element.draggable) {
+      element.draggable = false;
+      element.wasDraggable = true;
     }
-    return element2;
+    return element;
   }
-  function resetEditable(element2) {
-    element2.contentEditable = "false";
-    if (element2.wasDraggable) {
-      element2.draggable = true;
-      element2.wasDraggable = null;
+  function resetEditable(element) {
+    element.contentEditable = "false";
+    if (element.wasDraggable) {
+      element.draggable = true;
+      element.wasDraggable = null;
     }
   }
   function removeClassOnSelectionChange(view) {
@@ -15029,162 +15029,42 @@ var DWEditor = (() => {
     end.lastIndex = from2;
     return end.test(html) ? end.lastIndex : html.length;
   }
-  function readTag(html, i) {
-    const attributes = /* @__PURE__ */ new Map();
+  function tagEnd(html, i) {
     for (; ; ) {
-      const from2 = i;
       i = skip(BEFORE_ATTRIBUTE, html, i);
       if (i >= html.length)
-        return null;
+        return -1;
       if (html[i] == ">")
-        return { end: i + 1, attributes, selfClosing: i > from2 && html[i - 1] == "/" };
-      const nameEnd = skip(ATTRIBUTE_NAME, html, i);
-      const name = html.slice(i, nameEnd).toLowerCase();
-      let value = "";
-      i = skip(SPACE, html, nameEnd);
-      if (html[i] == "=") {
-        i = skip(SPACE, html, i + 1);
-        if (html[i] == '"' || html[i] == "'") {
-          const close2 = html.indexOf(html[i], i + 1);
-          if (close2 < 0)
-            return null;
-          value = html.slice(i + 1, close2);
-          i = close2 + 1;
-        } else {
-          value = html.slice(i, i = skip(UNQUOTED_VALUE, html, i));
-        }
+        return i + 1;
+      i = skip(SPACE, html, skip(ATTRIBUTE_NAME, html, i));
+      if (html[i] != "=")
+        continue;
+      i = skip(SPACE, html, i + 1);
+      if (html[i] == '"' || html[i] == "'") {
+        const close2 = html.indexOf(html[i], i + 1);
+        if (close2 < 0)
+          return -1;
+        i = close2 + 1;
+      } else {
+        i = skip(UNQUOTED_VALUE, html, i);
       }
-      if (!attributes.has(name))
-        attributes.set(name, value);
     }
-  }
-  function scriptEnd(html, i) {
-    const marks2 = /<!--|-->|<\/?script(?=[\t\n\f\r />])/gi;
-    marks2.lastIndex = i;
-    let escaped = false;
-    let nested = false;
-    let found2;
-    while (found2 = marks2.exec(html)) {
-      const mark = found2[0].toLowerCase();
-      if (mark == "<!--") {
-        escaped = true;
-        marks2.lastIndex = found2.index + 2;
-      } else if (mark == "-->")
-        escaped = nested = false;
-      else if (mark == "<script")
-        nested = escaped;
-      else if (nested)
-        nested = false;
-      else
-        return found2.index;
-    }
-    return html.length;
   }
   function textEnd(html, i, name) {
     if (name == "plaintext")
       return html.length;
-    if (name == "script")
-      return scriptEnd(html, i);
     const end = new RegExp("</" + name + "(?=[\\t\\n\\f\\r />])", "gi");
     end.lastIndex = i;
     const found2 = end.exec(html);
     return found2 ? found2.index : html.length;
   }
-  var words = (list) => new Set(list.split(" "));
-  var BREAKOUT = words(
-    "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strike strong sub sup table tt u ul var"
-  );
-  var VOID = words(
-    "area base basefont bgsound br col embed hr image img input keygen link meta param source track wbr"
-  );
-  var ENDS_P = words(
-    "address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li listing main menu nav ol p pre section summary table ul"
-  );
-  var BOUNDARY = words("applet caption marquee object table td template th");
-  var CELLS = words("caption td th");
-  var TABLE_ENDS = words("table tbody tfoot thead tr");
-  var MATH_TEXT = words("mi mo mn ms mtext");
-  var SVG_HTML = words("desc foreignobject title");
-  function element(name, ns, attributes) {
-    const holdsHTML = ns == "svg" ? SVG_HTML.has(name) : ns == "math" && (MATH_TEXT.has(name) || name == "annotation-xml" && /^(text\/html|application\/xhtml\+xml)$/i.test(attributes.get("encoding")));
-    return { name, ns, holdsHTML };
-  }
-  function isForeign(top, name) {
-    if (!top || top.ns == "html")
-      return false;
-    if (top.ns == "math") {
-      if (MATH_TEXT.has(top.name))
-        return name == "mglyph" || name == "malignmark";
-      if (top.name == "annotation-xml" && name == "svg")
-        return false;
-    }
-    return !top.holdsHTML;
-  }
-  function leaveForeign(open) {
-    let top;
-    while ((top = open[open.length - 1]) && top.ns != "html" && !top.holdsHTML)
-      open.pop();
-  }
-  function startTag(open, name, { attributes, selfClosing }) {
-    let ns = "html";
-    if (isForeign(open[open.length - 1], name)) {
-      const font = name == "font" && ["color", "face", "size"].some((a) => attributes.has(a));
-      if (BREAKOUT.has(name) || font)
-        leaveForeign(open);
-      else
-        ns = open[open.length - 1].ns;
-    }
-    if (ns == "html" && (name == "svg" || name == "math"))
-      ns = name;
-    if (ns != "html") {
-      if (!selfClosing)
-        open.push(element(name, ns, attributes));
-      return false;
-    }
-    const top = open[open.length - 1];
-    if (top && top.ns == "html" && top.name == "p" && ENDS_P.has(name))
-      open.pop();
-    if (!VOID.has(name))
-      open.push(element(name, ns));
-    return true;
-  }
-  function endTag(open, name) {
-    let foreign = open.length > 0 && open[open.length - 1].ns != "html";
-    if (foreign && (name == "p" || name == "br")) {
-      leaveForeign(open);
-      foreign = false;
-    }
-    if (name == "br" || name == "body" || name == "html")
-      return;
-    let blocked = false;
-    for (let i = open.length - 1; i >= 0; i--) {
-      const el = open[i];
-      if (el.ns == "html")
-        foreign = false;
-      if (el.name == name && (foreign || el.ns == "html" && !blocked)) {
-        open.length = i;
-        return;
-      }
-      if (el.ns != "html")
-        blocked = blocked || el.holdsHTML;
-      else if (BOUNDARY.has(el.name) && !(CELLS.has(el.name) && TABLE_ENDS.has(name)))
-        blocked = true;
-    }
-  }
   function replaceTags(html, fn) {
     let out = "";
     let copied = 0;
     let at = 0;
-    const open = [];
     while ((at = html.indexOf("<", at)) >= 0) {
       if (html.startsWith("<!--", at)) {
         at = commentEnd(html, at);
-        continue;
-      }
-      const top = open[open.length - 1];
-      if (top && top.ns != "html" && html.startsWith("<![CDATA[", at)) {
-        const close2 = html.indexOf("]]>", at);
-        at = close2 < 0 ? html.length : close2 + 3;
         continue;
       }
       if (html[at + 1] == "!" || html[at + 1] == "?") {
@@ -15198,10 +15078,9 @@ var DWEditor = (() => {
         continue;
       }
       const nameEnd = skip(TAG_NAME, html, nameStart);
-      const read = readTag(html, nameEnd);
-      if (!read)
+      const end = tagEnd(html, nameEnd);
+      if (end < 0)
         break;
-      const { end } = read;
       const tag = html.slice(at, end);
       const replacement = fn(tag, at);
       if (replacement !== tag) {
@@ -15210,16 +15089,10 @@ var DWEditor = (() => {
       }
       at = end;
       const name = html.slice(nameStart, nameEnd).toLowerCase();
-      if (closing) {
-        endTag(open, name);
+      if (closing || !TEXT_ONLY.has(name))
         continue;
-      }
-      if (!startTag(open, name, read) || !TEXT_ONLY.has(name))
+      if (replacement !== tag && replacement.toLowerCase().endsWith(`</${name}>`))
         continue;
-      if (replacement !== tag && replacement.toLowerCase().endsWith(`</${name}>`)) {
-        endTag(open, name);
-        continue;
-      }
       at = textEnd(html, at, name);
     }
     return out + html.slice(copied);
