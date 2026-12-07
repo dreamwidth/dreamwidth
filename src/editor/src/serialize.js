@@ -366,8 +366,13 @@ function pairCutMarkers(root) {
         open.remove();
         close.remove();
         if (isParagraph(before)) {
-            if (hasContent(before)) setJoin(cut, "lead", before);
-            else before.remove();
+            if (hasContent(before)) {
+                setJoin(cut, "lead", before);
+                // The hidden rest of that paragraph is saved as part of it,
+                // so takes none of its attributes (as in liftCut).
+                const rest = cut.firstChild;
+                Array.from(rest.attributes).forEach((a) => rest.removeAttributeNode(a));
+            } else before.remove();
         }
         if (after && isParagraph(after)) {
             if (hasContent(after)) setJoin(cut, "tail", after);
@@ -1054,12 +1059,15 @@ function markCutJoins(root) {
         const last = cut.lastElementChild;
         const joinLead = lead && isParagraph(before);
         // The rest of the paragraph rejoins it; its own attributes are dropped,
-        // so they have to be the ones the paragraph already has.
-        const outer = lead ? before : last;
+        // so they have to be the ones the paragraph already has: the visible
+        // start's, or the last hidden piece's when the cut spans several.
         const sameAs = (a, b) =>
             isParagraph(a) && isParagraph(b) && a.attributes.length == b.attributes.length &&
             Array.from(a.attributes).every((at) => b.getAttribute(at.name) === at.value);
-        const joinTail = tail && isParagraph(last) && (plainP(after) || sameAs(after, outer));
+        const joinTail =
+            tail &&
+            isParagraph(last) &&
+            (plainP(after) || sameAs(after, last) || (lead && sameAs(after, before)));
         if (!joinLead && !joinTail) return;
 
         cut.prepend(document.createTextNode(mark("C", n)));
@@ -1089,7 +1097,10 @@ function markCutJoins(root) {
                 .replace(new RegExp(m("L") + "</p>\\s*" + cutOpen + "<p>" + m("F")), "$1")
                 .replace(new RegExp(m("L") + "</p>\\s*" + cutOpen), "$1</p>")
                 .replace(new RegExp(cutOpen + "<p>" + m("S")), "<p>$1")
-                .replace(new RegExp(m("E") + "</p>(</cut>)\\s*<p\\b[^>]*>" + m("T")), "$1")
+                .replace(
+                    new RegExp(m("E") + '</p>(</cut>)\\s*<p\\b(?:[^>"]|"[^"]*")*>' + m("T")),
+                    "$1"
+                )
                 .replace(new RegExp(m("Z") + "</p></cut>"), "</cut></p>");
         });
         return html.replace(/\u0002[A-Z]\d+\u0002/g, "");
