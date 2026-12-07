@@ -30,9 +30,8 @@ use strict;
 our @active_formats = qw( html_casual1 markdown0 html_raw0 rte1 );
 our $default_format = 'html_casual1';
 
-# Formats offered when writing a comment. Comments have no rich text editor, so
-# rte1 can't be offered there.
-our @comment_formats = qw( html_casual1 markdown0 html_raw0 );
+# Formats offered when writing a comment.
+our @comment_formats = qw( html_casual1 markdown0 html_raw0 rte1 );
 
 # obsolete version => newest version:
 our %format_upgrades = ( html_casual0 => 'html_casual1', );
@@ -107,11 +106,10 @@ $formats{markdown} = $formats{markdown0};
 # plus the format that should be initially selected.
 # Args: opts hash like (current => "format", preferred => "format", comment => 1).
 # Pass comment => 1 when building the menu for a comment; it offers
-# @comment_formats instead of @active_formats and ignores preferences for
-# formats that comments can't use (rte0, rte1), falling back to the default.
-# A comment redisplayed in one of those (after a preview or a failed post)
-# selects the offered format its text already renders as, so the text keeps
-# meaning the same thing.
+# @comment_formats instead of @active_formats. A comment preference for the
+# retired rte0 falls back to the default, and a comment redisplayed in it (after
+# a preview or a failed post) selects the default too, which is what its text
+# already renders as.
 # For entries, a current or preferred retired format (rte0) selects its
 # replacement (rte1); the retired format itself is never in the menu.
 # Returns: Hashref like {selected => "format", items => [...]}. (Unfortunately,
@@ -127,16 +125,9 @@ sub select_items {
 
     if ($comment) {
 
-        # Comments have no rich text editor. A form submitted before that was
-        # the case (or any rich format) is still accepted, but not offered back:
-        # rte1 is cleaned exactly like raw HTML, and rte0, which has no cleaner
-        # settings of its own, like the default format.
-        if ( $current eq 'rte1' ) {
-            $current = 'html_raw0';
-        }
-        elsif ( is_retired($current) ) {
-            $current = $default_format;
-        }
+        # rte0 has no cleaner settings of its own, so a comment submitted in it
+        # renders like the default format rather than like rich text.
+        $current = $default_format if is_retired($current);
     }
     else {
         $current   = edit_format($current);

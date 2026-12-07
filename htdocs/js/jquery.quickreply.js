@@ -13,7 +13,15 @@ function can_continue() {
     return _ok;
 }
 
+// Which entry or comment the form is replying to.
+function replyTarget() {
+    return $("#journal, #itemid, #parenttalkid, #dtid")
+        .map(function() { return this.value; }).get().join();
+}
+
 function update(data,widget) {
+    var oldTarget = replyTarget();
+
     // There's three target patterns:
     // - "entry-dw_dev-215060-reply" (lastn page, reply to entry)
     // - "topcomment", "bottomcomment" (entry page, reply to entry)
@@ -34,6 +42,9 @@ function update(data,widget) {
 
     $("#parenttalkid, #replyto").val(data.pid);
     $("#dtid").val(data.dtid);
+    // A native event, so the rich text editor's plain listener hears it too.
+    if ( replyTarget() !== oldTarget )
+        document.getElementById("qrform").dispatchEvent(new Event("dw-retarget"));
 
     var old_subject;
     if ( previous ) {
@@ -49,7 +60,8 @@ function update(data,widget) {
     if ( ! customsubject || cur_subject == "" )
         subject.val(data.subject);
 
-    $("#prop_picture_keyword").change();
+    // triggerHandler: refresh the preview; the poster hasn't chosen an icon
+    $("#prop_picture_keyword").triggerHandler("change");
 
     // If we previously munged the layout of #qrformdiv, reset it.
     $('#qrformdiv').removeAttr('style').removeClass('width-adjusted');
@@ -96,7 +108,9 @@ function update(data,widget) {
     // display: inline is to keep the whole container from getting kicked sideways by a float.
     $("#qrdiv").show().css("display", "inline").appendTo(widget);
     widget.show();
-    $("#body").focus();
+    // Not jQuery's focus(), which skips a hidden box: the rich text editor
+    // hides it and takes over its focus().
+    $("#body")[0].focus();
 
     previous = {
         subject: data.subject,
@@ -167,12 +181,48 @@ jQuery(function($) {
         }
     }
 
+    // Counts what the poster does to the reply: type, quote, choose an icon or
+    // format, move it elsewhere. A post awaiting its answer watches this rather
+    // than the fields, which rich text can rewrite on its own as it loads.
+    var touches = 0;
+    function touch() { touches++; }
+    $("#qrform")
+        .on("input", "#body, #subject", touch)
+        .on("change", "#prop_editor, #prop_picture_keyword", touch)
+        .on("click", "#comment-text-quote", touch)
+        .on("dw-retarget", touch);
+
+    // Posts the reply as it was sent, not what the form holds by now. A second
+    // form does that; textareas keep the line breaks.
+    function resubmit(action, fields) {
+        var $copy = $("<form method='post'>").attr("action", action).hide();
+        $.each(fields, function(i, field) {
+            $("<textarea>").attr("name", field.name).val(field.value).appendTo($copy);
+        });
+        $("#qrform input[type='submit']").prop("disabled", true);
+        $copy.appendTo(document.body)[0].submit();
+    }
+
     $("#qrform").submit(function(e) {
         var $form = $(this);
 
         if ($form.data("stayOnPage")) {
             e.preventDefault();
             e.stopPropagation();
+
+            var sent = $form.serializeArray();
+            var action = $form.attr("action");
+            var touchesWhenSent = touches;
+            function untouched() { return touches === touchesWhenSent; }
+
+            // The form can be moved to another reply before the answer comes,
+            // so where the answer belongs is settled now.
+            var $container = $("#qrdiv").parent();
+            var $links = $("[data-quickreply-target='" + $container.data("quickreply-container") + "']");
+            var $readLink = $links.find(".entry-readlink a");
+            function formIsHere() {
+                return $("#qrdiv").parent()[0] === $container[0];
+            }
 
             $("#submitpost").ajaxtip() // init
             .ajaxtip( "load", {
@@ -181,45 +231,58 @@ jQuery(function($) {
                 ajax: {
                     type: "POST",
 
-                    data: $form.serialize(),
+                    data: $.param(sent),
 
                     success: function( data, status, jqxhr ) {
                         if ( data.error ) {
-                            if ( data.error === "Client error: Message looks like spam" ) {
-                                // It just wants a captcha; disable ajax and take the long way around.
-                                $form.data("stayOnPage", false).submit();
+                            if ( data.error === "Client error: Message looks like spam" && untouched() ) {
+                                // It just wants a captcha; take the long way around.
+                                resubmit(action, sent);
                             } else {
                                 // Go bother grandma cuz mom don't care.
-                                $("#submitpost").ajaxtip( "error", data.error );
+                                var $at = formIsHere() ? $("#submitpost") : $links.first();
+                                $at.ajaxtip().ajaxtip( "error", data.error );
                             }
                         } else {
-                            var $container = $("#qrdiv").parent();
-                            var $readLink = $("[data-quickreply-target='" + $container.data("quickreply-container") + "'] .entry-readlink a");
-                            $container
-                                .slideUp(function() {
-                                    // reset form
-                                    $("#subject").val("");
-                                    $("#body").val("");
-                                    var $iconSelect = $("#prop_picture_keyword");
-                                    if ( $iconSelect.length > 0 ) {
-                                        $iconSelect.get(0).selectedIndex = 0;
-                                        $iconSelect.trigger("change");
-                                    }
+                            function posted() {
+                                // reset form, only if it's still on this reply
+                                // and untouched: otherwise it's the next draft,
+                                // and stays open (even if begun as it closed).
+                                if ( formIsHere() ) {
+                                    if ( untouched() ) {
+                                        $("#subject").val("");
+                                        if ( window.DWEditor ) DWEditor.reset("body");
+                                        $("#body").val("");
 
-                                    // for the 0 -> 1 case, when the link starts out hidden
-                                    $readLink.parent().show().next(".entry-readlink-empty").hide();
-                                    updateReadLinkCount($readLink, data.count);
-
-                                    $readLink.ajaxtip(); // init
-                                    if (data.extra) {
-                                        // success message plus extra actions
-                                        $readLink.ajaxtip("sticky", data.message + ' ' + data.extra);
+                                        var $iconSelect = $("#prop_picture_keyword");
+                                        if ( $iconSelect.length > 0 ) {
+                                            $iconSelect.get(0).selectedIndex = 0;
+                                            $iconSelect.triggerHandler("change");
+                                        }
                                     } else {
-                                        // plain success message
-                                        $readLink.ajaxtip("success", data.message);
+                                        $container.show();
                                     }
-                                });
+                                }
 
+                                // for the 0 -> 1 case, when the link starts out hidden
+                                $readLink.parent().show().next(".entry-readlink-empty").hide();
+                                updateReadLinkCount($readLink, data.count);
+
+                                $readLink.ajaxtip(); // init
+                                if (data.extra) {
+                                    // success message plus extra actions
+                                    $readLink.ajaxtip("sticky", data.message + ' ' + data.extra);
+                                } else {
+                                    // plain success message
+                                    $readLink.ajaxtip("success", data.message);
+                                }
+                            }
+
+                            if ( untouched() ) {
+                                $container.slideUp(posted);
+                            } else {
+                                posted();
+                            }
                         }
                     }
                 }

@@ -29,6 +29,7 @@ use DW::Captcha;
 use DW::EmailPost::Comment;
 use DW::Formats;
 use DW::Locker;
+use DW::RichText;
 use Time::HiRes ();
 use LJ::Utils;
 use LJ::Comment;
@@ -1479,6 +1480,8 @@ sub talkform {
     # do_captcha:  optional toggle for creating a captcha challenge
     # captcha_journal_setting: server-derived journal policy on a redisplayed challenge
     # errors:      optional arrayref of errors to display, so user can fix
+    # foreign_draft: true if form holds a submission this browser may not have
+    #              made (no good form auth), which mustn't be rendered unasked
 
    # Refresher course on IDs:
    # Entries and comments have real and "display" ids. This is for reader comfort, not for security.
@@ -1495,13 +1498,10 @@ sub talkform {
 
     my $remote = LJ::get_remote();
 
+    # Nothing about the comment being edited is looked up here: editid is only
+    # what was asked for. The reply page puts what the form needs in $form, once
+    # it knows this viewer may edit that comment.
     my $editid = $form->{editid} || 0;
-    my $comment;
-
-    if ($editid) {
-        $comment = LJ::Comment->new( $journalu, dtalkid => $editid );
-        return "Cannot load comment information." unless $comment;
-    }
 
     # A few early exit conditions, before we bother with all this other work:
     # make sure journal isn't locked
@@ -1538,6 +1538,11 @@ sub talkform {
         comment   => 1,
     );
 
+    # Rich text would load the draft's images as soon as the page does. Raw HTML
+    # posts the same, and shows it as the text it is.
+    $editors->{selected} = 'html_raw0'
+        if $opts->{foreign_draft} && $editors->{selected} eq 'rte1';
+
     my $screening = LJ::Talk::screening_level( $journalu, $opts->{ditemid} >> 8 ) // '';
 
     # pre-calculate some abilities and add them to $remote, so we don't have to do it
@@ -1572,6 +1577,7 @@ sub talkform {
         create_link          => '',
         subjecticon_ids      => \@subjecticon_ids,
         editors              => $editors,
+        rte_config           => DW::RichText::comment_config($remote),
 
         foundation_beta => !LJ::BetaFeatures->user_in_beta( $remote => "nos2foundation" ),
 
@@ -1580,7 +1586,7 @@ sub talkform {
 
         comment => {
             editid      => $editid,
-            editreason  => $form->{editreason} // ( $comment ? $comment->edit_reason : '' ),
+            editreason  => $form->{editreason},
             oidurl      => $form->{oidurl},
             oiddo_login => $form->{oiddo_login},
             user        => $form->{userpost},
@@ -1893,10 +1899,12 @@ sub init_s2journal_js {
 
     # load for everywhere that displays entry and/or comment text.
     # quick-reply.css is for both reply forms. (TODO: rename that.)
+    # pages/comment/editor.js puts the rich text editor on either reply form.
     LJ::need_res(
         { group => "all" }, qw(
             js/jquery/jquery.ui.widget.js
             js/jquery.replyforms.js
+            js/pages/comment/editor.js
             stc/css/components/quick-reply.css
             stc/css/components/icon-select.css
             js/jquery.poll.js

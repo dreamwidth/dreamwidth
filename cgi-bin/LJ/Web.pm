@@ -26,6 +26,7 @@ use DW::Auth::Challenge;
 use DW::External::Site;
 use DW::Request;
 use DW::Formats;
+use DW::RichText;
 use LJ::Utils;
 use LJ::TextUtil;
 use LJ::Global::Constants;
@@ -714,7 +715,8 @@ sub create_qr_div {
             current_icon_kw => $userpic_kw,
             current_icon    => LJ::Userpic->new_from_keyword( $remote, $userpic_kw ),
 
-            editors => $editors,
+            editors    => $editors,
+            rte_config => DW::RichText::comment_config($remote),
 
             foundation_beta => !LJ::BetaFeatures->user_in_beta( $remote => "nos2foundation" ),
 
@@ -1272,6 +1274,15 @@ sub res_includes {
     }
 
     return $ret;
+}
+
+# The URL res_includes would use for one js/ or stc/ file, for a script that
+# loads the file itself, later.
+sub res_url {
+    my ($key) = @_;
+    my ( $dir, $path ) = $key =~ m!^(js|stc)/(.+)$! or die "Bogus reskey $key";
+    my $prefix = $dir eq 'js' ? $LJ::JSPREFIX : $LJ::STATPREFIX;
+    return "$prefix/??$path?v=" . ( _file_modtime( $key, time() ) // '' );
 }
 
 sub res_includes_head {

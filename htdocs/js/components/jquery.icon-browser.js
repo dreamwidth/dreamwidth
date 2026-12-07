@@ -62,7 +62,9 @@ function IconBrowser($el, options) {
             // user somehow managed to focus something else before this handler
             // fired, don't jerk them around.
             if ( document.activeElement.tagName === 'BODY' ) {
-                $focusTarget.focus();
+                // not jQuery's focus(), which skips a hidden text box that
+                // the rich text editor has taken over
+                $focusTarget[0].focus();
             }
         });
 }
@@ -263,7 +265,7 @@ IconBrowser.prototype = {
         if (this.selectedKeyword) {
             this.element
                 .val(this.selectedKeyword)
-                .triggerHandler("change");
+                .trigger("change");
         }
 
         this.close();

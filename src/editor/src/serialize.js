@@ -22,6 +22,11 @@
 // via placeholder substitution (DOMSerializer alone can't emit raw markup),
 // and </user> close tags are stripped to match site convention.
 //
+// Both directions build their DOM in an inert document (a <template>'s, or one
+// of their own), never the page's: an <img> created in the page's document is
+// fetched even while detached, and the anonymous comment editor must not fetch
+// the images it holds.
+//
 // A load -> export round trip is meant to be lossless for anything the user
 // didn't touch. "Lossless" is semantic: whitespace is normalized, <b>/<i>
 // become <strong>/<em>, and loose top-level text gets wrapped in <p>.
@@ -295,10 +300,16 @@ function cutFromMarker(marker) {
     const tpl = document.createElement("template");
     tpl.innerHTML = "<" + marker.getAttribute("data-dw-tag") + marker.getAttribute("data-dw-attrs") + ">";
     const parsed = tpl.content.firstChild;
-    const cut = document.createElement("cut");
+    const cut = marker.ownerDocument.createElement("cut");
     if (parsed && parsed.nodeType == 1)
         Array.from(parsed.attributes).forEach((a) => {
-            if (a.name.indexOf("data-dw-") != 0) cut.setAttribute(a.name, a.value);
+            if (a.name.indexOf("data-dw-") == 0) return;
+            try {
+                cut.setAttribute(a.name, a.value);
+            } catch (e) {
+                // The parser reads names that aren't allowed to be set, such
+                // as a"b; the cut goes without them.
+            }
         });
     return cut;
 }
@@ -315,7 +326,7 @@ function pairCutMarkers(root) {
         else m.remove();
     });
     while (stack.length) {
-        const end = document.createElement("dw-cut-close");
+        const end = root.ownerDocument.createElement("dw-cut-close");
         root.appendChild(end);
         pairs.push([stack.pop(), end]);
     }
@@ -323,7 +334,7 @@ function pairCutMarkers(root) {
     // Inner cuts first, so each range holds whole cuts by the time it's taken.
     pairs.forEach(([open, close]) => {
         const cut = cutFromMarker(open);
-        const range = document.createRange();
+        const range = root.ownerDocument.createRange();
         range.setStartAfter(open);
         range.setEndBefore(close);
         const ancestor = range.commonAncestorContainer;
@@ -398,7 +409,7 @@ function liftCut(cut) {
     const before = run("previousSibling").reverse();
     const after = run("nextSibling");
     const wrap = (nodes) => {
-        const p = document.createElement("p");
+        const p = cut.ownerDocument.createElement("p");
         nodes[0].before(p);
         nodes.forEach((n) => p.appendChild(n));
         return hasContent(p) ? p : (p.replaceWith(...p.childNodes), null);
@@ -412,7 +423,7 @@ function liftCut(cut) {
 // Undo balanceUserTags and balancePollTags for markup captured as a raw
 // chunk, so a <user> tag or poll placeholder inside a preserved table comes
 // back out exactly as written.
-function restoreUserTags(html) {
+export function restoreUserTags(html) {
     return html
         .replace(
             /<dw-user data-dw-tag="(user|lj)"([^>]*)><\/dw-user>/g,
@@ -438,7 +449,7 @@ function rawInline(html) {
     return span;
 }
 
-function isBlockish(node) {
+export function isBlockish(node) {
     if (node.nodeType != 1) return false;
     const tag = node.localName;
     if (BLOCKISH.has(tag)) return true;
@@ -570,7 +581,7 @@ function hasModeledDescendant(el) {
 }
 
 function toPlaceholder(el, placeholderTag, inner) {
-    const placeholder = document.createElement(placeholderTag);
+    const placeholder = el.ownerDocument.createElement(placeholderTag);
     placeholder.setAttribute("data-dw-tag", el.localName);
     if (inner) placeholder.setAttribute("data-dw-inner", "1");
     const extra = allAttrs(el);
@@ -792,7 +803,7 @@ function visit(el) {
         const inside = hasModeledAncestor(el);
         if (inside && hasModeledDescendant(el)) return replaceRaw(el);
         if (isTextStyleSpan(el)) {
-            const placeholder = document.createElement("dw-style");
+            const placeholder = el.ownerDocument.createElement("dw-style");
             placeholder.setAttribute("data-style", el.getAttribute("style"));
             while (el.firstChild) placeholder.appendChild(el.firstChild);
             el.replaceWith(placeholder);
@@ -974,10 +985,16 @@ function unwrapTightCells(root) {
     });
 }
 
+let exportDocument = null;
+
+function inertDocument() {
+    return exportDocument || (exportDocument = document.implementation.createHTMLDocument(""));
+}
+
 function buildSerializer(schema, rawChunks) {
     const nodes = DOMSerializer.nodesFromSchema(schema);
     const placeholder = (html) => {
-        const el = document.createElement("dw-raw-placeholder");
+        const el = inertDocument().createElement("dw-raw-placeholder");
         el.setAttribute("data-key", String(rawChunks.push(html) - 1));
         return el;
     };
@@ -1156,13 +1173,14 @@ export function exportHTML(schema, doc, opts) {
     // Serialize each top-level block on its own line, for readable source if
     // the entry is later opened in raw HTML mode. rte1 never adds automatic
     // linebreaks, so the whitespace is cosmetic.
-    const div = document.createElement("div");
+    const out = inertDocument();
+    const div = out.createElement("div");
     const wasRaw = render.raw;
     render.raw = true;
     try {
         children.forEach((child, i) => {
-            if (i && !opts.flatten) div.appendChild(document.createTextNode("\n\n"));
-            div.appendChild(serializer.serializeNode(child, { document }));
+            if (i && !opts.flatten) div.appendChild(out.createTextNode("\n\n"));
+            div.appendChild(serializer.serializeNode(child, { document: out }));
         });
     } finally {
         render.raw = wasRaw;
