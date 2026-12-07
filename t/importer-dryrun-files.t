@@ -62,7 +62,8 @@ my ( $requests, $explode ) = ( 0, 0 );
     *LJ::get_useragent = sub {
         return bless {}, 'Test::NotFound';
     };
-    *Test::NotFound::get = sub { HTTP::Response->new( 404, 'Not Found' ) };
+    *Test::NotFound::get      = sub { HTTP::Response->new( 404, 'Not Found' ) };
+    *Test::NotFound::ssl_opts = sub { };
 }
 
 # an import for a user
