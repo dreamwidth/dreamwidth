@@ -46,8 +46,8 @@ C<comment_body>) and returns its XML, or undef if it could not be fetched.
 =back
 
 A transport belongs to one job: it keeps the login session it makes for the comment
-export, and writes to the job's log the HTTP status code of each XML-RPC attempt that got
-no usable reply or a status other than 2xx.
+export, and writes to the job's log what went wrong with each XML-RPC attempt that got no
+usable reply or a status other than 2xx.
 
 =cut
 
@@ -118,10 +118,10 @@ sub _call_helper {
     eval {
         $res = _with_connect_timeout( sub { $xmlrpc->call( $method, $req ) } );
     };
-    my $died = $@ ? 1 : 0;
+    my $error = $@;
 
     # an error status is logged even when its body parses and we go on to use it
-    $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $died )
+    $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $error )
         unless $res && $xmlrpc->transport->is_success;
 
     if ( $res && $res->fault ) {
@@ -146,26 +146,26 @@ sub _call_helper {
     return $res->result;
 }
 
-# logs only the status code and our own description, nothing the other end wrote: the reason
-# phrase, the body and the exception quoting it can all repeat a session or our auth response
+# the status line and exception are logged whole, including any of the reply they quote
 sub _log_failed_attempt {
-    my ( $self, $xmlrpc, $method, $attempt, $died ) = @_;
+    my ( $self, $xmlrpc, $method, $attempt, $error ) = @_;
     return unless $self->{logger};
 
-    my ( $problem, $code ) = ( 'no response', 'none' );
+    my ( $problem, $status ) = ( 'no response', 'none' );
     if ( my $response = $xmlrpc->transport->http_response ) {
         $problem =
             ( $response->header('Client-Warning') // '' ) eq 'Internal response'
             ? 'connection failed or timed out'
             : !$response->is_success      ? 'HTTP error'
             : $response->header('X-Died') ? 'reply cut off'
-            : $died                       ? 'unreadable reply'
+            : $error                      ? 'unreadable reply'
             :                               'empty reply';
-        $code = $response->code;
+        $status = $response->status_line;
     }
 
-    $self->{logger}
-        ->log( 'XML-RPC %s attempt %d: %s (HTTP status %s)', $method, $attempt, $problem, $code );
+    chomp $error;
+    $self->{logger}->log( 'XML-RPC %s attempt %d: %s (HTTP status %s)%s',
+        $method, $attempt, $problem, $status, $error ? ": $error" : '' );
 }
 
 # does the challenge response stuff so we never send the user's password or md5 digest
