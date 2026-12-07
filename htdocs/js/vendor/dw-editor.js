@@ -16231,18 +16231,49 @@ var DWEditor = (() => {
       return true;
     }
   };
-  function buildNodeViews2(options) {
+  var CSS_LOADS = /url\(|image-set\(|var\(/i;
+  function stopLoads(el) {
+    el.removeAttribute("background");
+    if (!el.hasAttribute("style"))
+      return;
+    Array.from(el.style).forEach((prop) => {
+      if (CSS_LOADS.test(el.style.getPropertyValue(prop)))
+        el.style.removeProperty(prop);
+    });
+    if (CSS_LOADS.test(el.style.cssText))
+      el.removeAttribute("style");
+  }
+  function drawWithoutLoads(item, inline) {
+    const drawn = DOMSerializer.renderSpec(
+      document,
+      item.type.spec.toDOM(item, inline),
+      null,
+      item.attrs
+    );
+    [drawn.dom, ...drawn.dom.querySelectorAll("*")].forEach(stopLoads);
+    return drawn;
+  }
+  function buildViews(options) {
     const strings = options.strings;
     const icons = options.icons;
-    const views = {
+    const nodeViews = {
       cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
       user: (node) => new UserView(node, icons),
       html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
       html_inline: (node) => new HtmlInlineView(node)
     };
-    if (options.profile == "anon")
-      views.image = (node) => new ImageLinkView(node, strings);
-    return views;
+    const markViews = {};
+    if (options.profile == "anon") {
+      nodeViews.image = (node) => new ImageLinkView(node, strings);
+      Object.values(schema.nodes).forEach((type) => {
+        if (type.spec.toDOM && !nodeViews[type.name])
+          nodeViews[type.name] = (node) => drawWithoutLoads(node);
+      });
+      Object.values(schema.marks).forEach((type) => {
+        markViews[type.name] = (mark, view, inline) => drawWithoutLoads(mark, inline);
+      });
+    }
+    return { nodeViews, markViews };
   }
   function cutChip(view, getPos, strings) {
     const chip = document.createElement("span");
@@ -19541,7 +19572,7 @@ var DWEditor = (() => {
       canEmbed: !!opts.canEmbed,
       profile: settings.profile
     });
-    const makeNodeViews = () => buildNodeViews2({ strings, icons: opts.icons, profile: settings.profile });
+    const makeViews = () => buildViews({ strings, icons: opts.icons, profile: settings.profile });
     let toolbar = makeToolbar();
     const boxHeight = textarea.offsetHeight;
     const wrapper = document.createElement("div");
@@ -19604,7 +19635,7 @@ var DWEditor = (() => {
         const next = makeToolbar();
         toolbar.dom.replaceWith(next.dom);
         toolbar = next;
-        instance.view.setProps({ nodeViews: makeNodeViews() });
+        instance.view.setProps(makeViews());
         toolbar.update(instance.view);
       },
       reset() {
@@ -19621,7 +19652,7 @@ var DWEditor = (() => {
     };
     instance.view = new EditorView(wrapper, {
       state,
-      nodeViews: makeNodeViews(),
+      ...makeViews(),
       dispatchTransaction(tr) {
         const view = instance.view;
         view.updateState(view.state.apply(tr));

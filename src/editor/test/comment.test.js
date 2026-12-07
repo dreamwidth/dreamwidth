@@ -761,3 +761,31 @@ test("a commenter without a circle gets no mention suggestions", () => {
         { circleUrl: "/circle" }
     );
 });
+
+test("an anonymous commenter's editor loads no images from styles", () => {
+    const source =
+        '<p style="background-image:url(https://x.example/a.png)">t</p>' +
+        '<div style="color: red; background: url(https://x.example/b.png)">u</div>' +
+        '<p><span style="background-image: url(https://x.example/c.png)">v</span></p>' +
+        '<table background="https://x.example/d.png"><tbody><tr>' +
+        '<td style="background-image:url(https://x.example/e.png)">w</td></tr></tbody></table>';
+    withEditor("anon", source, ({ id, textarea, view }) => {
+        assert.equal(view.dom.querySelector("p").textContent, "t");
+        assert.doesNotMatch(view.dom.innerHTML, /x\.example/);
+        assert.equal(view.dom.querySelector("div[style]").style.color, "red");
+
+        // Logged in, the same text is drawn as written; anonymous again, not.
+        setProfile(id, "comment");
+        assert.match(view.dom.innerHTML, /x\.example\/a\.png/);
+        setProfile(id, "anon");
+        assert.doesNotMatch(view.dom.innerHTML, /x\.example/);
+
+        // What gets posted is the source, untouched.
+        view.dispatch(view.state.tr.insertText("!", 2));
+        flush(id);
+        const posted = textarea.value;
+        ["a", "b", "c", "d", "e"].forEach((name) =>
+            assert.match(posted, new RegExp("x\\.example/" + name + "\\.png"))
+        );
+    });
+});

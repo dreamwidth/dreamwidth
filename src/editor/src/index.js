@@ -45,7 +45,7 @@ import { tableEditing } from "prosemirror-tables";
 
 import { schema } from "./schema.js";
 import { importHTML, exportHTML } from "./serialize.js";
-import { buildNodeViews, activeHtmlBlock, cutChips } from "./nodeviews.js";
+import { buildViews, activeHtmlBlock, cutChips } from "./nodeviews.js";
 import { cutJoins } from "./commands.js";
 import { mentionsPlugin } from "./mentions.js";
 import { buildInputRules } from "./inputrules.js";
@@ -202,8 +202,8 @@ export function mount(id, opts) {
             canEmbed: !!opts.canEmbed,
             profile: settings.profile,
         });
-    const makeNodeViews = () =>
-        buildNodeViews({ strings: strings, icons: opts.icons, profile: settings.profile });
+    const makeViews = () =>
+        buildViews({ strings: strings, icons: opts.icons, profile: settings.profile });
     let toolbar = makeToolbar();
 
     // The text area is as tall as the text box it replaces, if that's on
@@ -275,7 +275,7 @@ export function mount(id, opts) {
             const next = makeToolbar();
             toolbar.dom.replaceWith(next.dom);
             toolbar = next;
-            instance.view.setProps({ nodeViews: makeNodeViews() });
+            instance.view.setProps(makeViews());
             toolbar.update(instance.view);
         },
         reset() {
@@ -294,7 +294,7 @@ export function mount(id, opts) {
     // image must never be drawn as an image, even for a moment.
     instance.view = new EditorView(wrapper, {
         state: state,
-        nodeViews: makeNodeViews(),
+        ...makeViews(),
         dispatchTransaction(tr) {
             const view = instance.view;
             view.updateState(view.state.apply(tr));
