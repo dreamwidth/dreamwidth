@@ -174,7 +174,8 @@ jQuery(function($) {
         // the rich text editor writes to the textarea after a pause in typing
         if ( window.DWEditor ) DWEditor.flush("body");
 
-        return ["#journal", "#itemid", "#parenttalkid", "#dtid", "#prop_editor", "#body"]
+        return ["#journal", "#itemid", "#parenttalkid", "#dtid", "#prop_editor", "#body",
+                "#subject", "#prop_picture_keyword"]
             .map(function(selector) { return $(selector).val(); });
     }
 
@@ -221,13 +222,10 @@ jQuery(function($) {
                         } else {
                             $container
                                 .slideUp(function() {
-                                    // reset form, unless it's on another reply by
-                                    // now. With rich text on either side of the
-                                    // post, only if it still holds exactly what was
-                                    // posted: the editor can't be refilled by undo
-                                    // once reset.
-                                    var rich = sent[4] === "rte1" || replyState()[4] === "rte1";
-                                    if ( formIsHere() && ( !rich || unchanged() ) ) {
+                                    // reset form, only if it's still on this reply
+                                    // and holds exactly what was posted: anything
+                                    // changed since is the next draft.
+                                    if ( formIsHere() && unchanged() ) {
                                         $("#subject").val("");
                                         if ( window.DWEditor ) DWEditor.reset("body");
                                         $("#body").val("");
