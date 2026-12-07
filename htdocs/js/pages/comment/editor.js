@@ -130,7 +130,12 @@
                     strings: resources.strings,
                     icons: resources.icons,
                     fromFormat: fromFormat,
-                    autolink: autolink()
+                    autolink: autolink(),
+                    // Editing here fires nothing on the text box; quick reply
+                    // listens there for the poster's changes.
+                    onInput: function () {
+                        textarea.dispatchEvent(new window.Event('input', { bubbles: true }));
+                    }
                 });
             } catch (e) {
                 if (window.console) console.error(e);
@@ -194,14 +199,9 @@
                 look();
                 select.value = lastFormat = holds;
             }
-            var sentWhileLoading = false;
-            function sending() {
-                stay();
-                sentWhileLoading = true;
-            }
             form.addEventListener('click', look, true);
             form.addEventListener('click', edited);
-            form.addEventListener('submit', sending, true);
+            form.addEventListener('submit', stay, true);
             select.addEventListener('focus', stay);
             // form.submit() fires no event (quick reply's More Options).
             var submit = form.submit;
@@ -218,7 +218,7 @@
                     pending = null;
                     form.removeEventListener('click', look, true);
                     form.removeEventListener('click', edited);
-                    form.removeEventListener('submit', sending, true);
+                    form.removeEventListener('submit', stay, true);
                     select.removeEventListener('focus', stay);
                     // before the editor, which wraps it too, is mounted
                     if (typeof submit == 'function') delete form.submit;
@@ -244,13 +244,7 @@
                     return;
                 }
                 look();
-                // If this draft was sent while we loaded, quick reply may still
-                // be waiting for the answer, and has to know that what mounting
-                // rewrites wasn't the poster. (A choice of rich text made after
-                // sending is a new load, and is the poster.)
-                if (sentWhileLoading) textarea.dispatchEvent(new window.Event('dw-converting'));
                 select.value = lastFormat = mount(holds) ? 'rte1' : holds;
-                if (sentWhileLoading) textarea.dispatchEvent(new window.Event('dw-converted'));
             }, function () {
                 if (pending != attempt) return;
                 attempt.cancel();

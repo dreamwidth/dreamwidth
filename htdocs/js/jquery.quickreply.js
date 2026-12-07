@@ -13,7 +13,15 @@ function can_continue() {
     return _ok;
 }
 
+// Which entry or comment the form is replying to.
+function replyTarget() {
+    return $("#journal, #itemid, #parenttalkid, #dtid")
+        .map(function() { return this.value; }).get().join();
+}
+
 function update(data,widget) {
+    var oldTarget = replyTarget();
+
     // There's three target patterns:
     // - "entry-dw_dev-215060-reply" (lastn page, reply to entry)
     // - "topcomment", "bottomcomment" (entry page, reply to entry)
@@ -34,6 +42,7 @@ function update(data,widget) {
 
     $("#parenttalkid, #replyto").val(data.pid);
     $("#dtid").val(data.dtid);
+    if ( replyTarget() !== oldTarget ) $("#qrform").trigger("dw-retarget");
 
     var old_subject;
     if ( previous ) {
@@ -49,7 +58,8 @@ function update(data,widget) {
     if ( ! customsubject || cur_subject == "" )
         subject.val(data.subject);
 
-    $("#prop_picture_keyword").change();
+    // triggerHandler: refresh the preview; the poster hasn't chosen an icon
+    $("#prop_picture_keyword").triggerHandler("change");
 
     // If we previously munged the layout of #qrformdiv, reset it.
     $('#qrformdiv').removeAttr('style').removeClass('width-adjusted');
@@ -169,14 +179,26 @@ jQuery(function($) {
         }
     }
 
-    // Where the reply is going, and what it says, as of now.
-    function replyState() {
-        // the rich text editor writes to the textarea after a pause in typing
-        if ( window.DWEditor ) DWEditor.flush("body");
+    // Counts what the poster does to the reply: type, quote, choose an icon or
+    // format, move it elsewhere. A post awaiting its answer watches this rather
+    // than the fields, which rich text can rewrite on its own as it loads.
+    var touches = 0;
+    function touch() { touches++; }
+    $("#qrform")
+        .on("input", "#body, #subject", touch)
+        .on("change", "#prop_editor, #prop_picture_keyword", touch)
+        .on("click", "#comment-text-quote", touch)
+        .on("dw-retarget", touch);
 
-        return ["#journal", "#itemid", "#parenttalkid", "#dtid", "#prop_editor", "#body",
-                "#subject", "#prop_picture_keyword"]
-            .map(function(selector) { return $(selector).val(); });
+    // Posts the reply as it was sent, not what the form holds by now. A second
+    // form does that; textareas keep the line breaks.
+    function resubmit(action, fields) {
+        var $copy = $("<form method='post'>").attr("action", action).hide();
+        $.each(fields, function(i, field) {
+            $("<textarea>").attr("name", field.name).val(field.value).appendTo($copy);
+        });
+        $("#qrform input[type='submit']").prop("disabled", true);
+        $copy.appendTo(document.body)[0].submit();
     }
 
     $("#qrform").submit(function(e) {
@@ -186,26 +208,10 @@ jQuery(function($) {
             e.preventDefault();
             e.stopPropagation();
 
-            var sent = replyState();
-            function unchanged() {
-                return JSON.stringify(replyState()) === JSON.stringify(sent);
-            }
-
-            // Rich text still loading when this was sent converts the draft
-            // when it arrives. If it converts just what was sent, the result
-            // is still what was sent: take its format and text (4 and 5).
-            var converting;
-            $("#body").off(".qrsent")
-                .on("dw-converting.qrsent", function() {
-                    var now = replyState();
-                    converting = now[4] === sent[4] && now[5] === sent[5];
-                })
-                .on("dw-converted.qrsent", function() {
-                    if ( !converting ) return;
-                    var now = replyState();
-                    sent[4] = now[4];
-                    sent[5] = now[5];
-                });
+            var sent = $form.serializeArray();
+            var action = $form.attr("action");
+            var touchesWhenSent = touches;
+            function untouched() { return touches === touchesWhenSent; }
 
             // The form can be moved to another reply before the answer comes,
             // so where the answer belongs is settled now.
@@ -223,13 +229,13 @@ jQuery(function($) {
                 ajax: {
                     type: "POST",
 
-                    data: $form.serialize(),
+                    data: $.param(sent),
 
                     success: function( data, status, jqxhr ) {
                         if ( data.error ) {
-                            if ( data.error === "Client error: Message looks like spam" && unchanged() ) {
-                                // It just wants a captcha; disable ajax and take the long way around.
-                                $form.data("stayOnPage", false).submit();
+                            if ( data.error === "Client error: Message looks like spam" && untouched() ) {
+                                // It just wants a captcha; take the long way around.
+                                resubmit(action, sent);
                             } else {
                                 // Go bother grandma cuz mom don't care.
                                 var $at = formIsHere() ? $("#submitpost") : $links.first();
@@ -239,9 +245,8 @@ jQuery(function($) {
                             $container
                                 .slideUp(function() {
                                     // reset form, only if it's still on this reply
-                                    // and holds exactly what was posted: anything
-                                    // changed since is the next draft.
-                                    if ( formIsHere() && unchanged() ) {
+                                    // and untouched: otherwise it's the next draft.
+                                    if ( formIsHere() && untouched() ) {
                                         $("#subject").val("");
                                         if ( window.DWEditor ) DWEditor.reset("body");
                                         $("#body").val("");
@@ -249,7 +254,7 @@ jQuery(function($) {
                                         var $iconSelect = $("#prop_picture_keyword");
                                         if ( $iconSelect.length > 0 ) {
                                             $iconSelect.get(0).selectedIndex = 0;
-                                            $iconSelect.trigger("change");
+                                            $iconSelect.triggerHandler("change");
                                         }
                                     }
 
