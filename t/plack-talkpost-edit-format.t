@@ -112,7 +112,14 @@ with_fake_memcache {
         $comment_from->( '2018-03-04', opt_preformatted => 1 ),
         $comment_from->('2021-03-04'),
     );
-    LJ::Comment->reset_singletons;    # to see the new dates
+
+    # How the old one renders when nothing about it has been loaded yet, before
+    # the edit form (or anything else) has touched it.
+    LJ::Comment->reset_singletons;
+    my $before = LJ::Comment->new( $u, dtalkid => $dtalkids[0] )->body_html;
+    like( $before, qr/line two for \@\Q@{[ $u->user ]}\E/, 'rendered cold: no @mention link' );
+
+    LJ::Comment->reset_singletons;
     my ( $old, $imported, $raw, $recent ) =
         map { LJ::Comment->new( $u, dtalkid => $_ ) } @dtalkids;
 
@@ -124,7 +131,6 @@ with_fake_memcache {
     # Saving what the form offers renders the same.
     test_psgi $app, sub {
         my $cb     = shift;
-        my $before = $old->body_html;
         my $format = $offered->($old);
 
         LJ::set_remote($u);

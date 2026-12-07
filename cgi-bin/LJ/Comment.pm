@@ -874,6 +874,7 @@ sub body_orig {
 # What the cleaner goes by to tell how the body is formatted.
 sub _format_opts {
     my $self = $_[0];
+    __PACKAGE__->preload_rows();    # for datepost
     return (
         editor       => $self->prop('editor'),
         preformatted => $self->prop('opt_preformatted'),
@@ -885,7 +886,6 @@ sub _format_opts {
 # The format the body is rendered in, whether or not an editor prop says so.
 sub editor_format {
     my $self = $_[0];
-    __PACKAGE__->preload_rows();    # for datepost
     return LJ::CleanHTML::comment_format( { $self->_format_opts } );
 }
 
