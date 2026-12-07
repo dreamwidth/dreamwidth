@@ -465,14 +465,14 @@ sub userids_to_message {
     return $u->maintainer_userids;
 }
 
-=head2 C<< $class->_should_exit( $message ) >>
+=head2 C<< $class->_is_connect_failure( $message ) >>
 
-Determine whether or not this failure message should be considered to be more than just a
-job failure. I.e., whether we should exit the worker to try to get a new IP.
+True if the failure message says the source could not be reached, which gets its own line
+in the worker's log.
 
 =cut
 
-sub _should_exit {
+sub _is_connect_failure {
     my ( $class, $message ) = @_;
 
     return 1 if $message =~ /Failed to connect to the server/i;
@@ -606,11 +606,7 @@ sub fail {
 
     $job->permanent_failure($msg);
 
-    if ( $class->_should_exit($msg) ) {
-        $log->fatal('Important failure: exiting worker.');
-        open FILE, '>', "$LJ::VAR/$$.please_die" or exit 2;
-        close FILE;
-    }
+    $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
     return;
 }
@@ -662,11 +658,7 @@ sub temp_fail {
 
     $job->failed($msg);
 
-    if ( $class->_should_exit($msg) ) {
-        $log->fatal('Important failure: exiting worker.');
-        open FILE, '>', "$LJ::VAR/$$.please_die" or exit 2;
-        close FILE;
-    }
+    $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
     return;
 }
