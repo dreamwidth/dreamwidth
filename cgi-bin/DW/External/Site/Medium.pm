@@ -60,9 +60,8 @@ sub badge_image {
     croak 'need a DW::External::User'
         unless $u && ref $u eq 'DW::External::User';
 
-    # for lack of anything better, let's use the favicon
     return {
-        url    => "https://medium.com/favicon.ico",
+        url    => "$LJ::IMGPREFIX/profile_icons/medium.png",
         width  => 16,
         height => 16,
     };
