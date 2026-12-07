@@ -217,6 +217,7 @@ sub talkpost_do_handler {
 
         unless ( $GET->{jid}
             && $GET->{pendcid}
+            && $GET->{pendkey}
             && ( $mode eq 'id_res' || $mode eq 'cancel' ) )
         {
             return error_ml('/talkpost_do.tt.error.badrequest');
@@ -258,6 +259,14 @@ sub talkpost_do_handler {
         return error_ml("/talkpost_do.tt.error.openid.nopending") unless $pending;
 
         my $penddata = eval { Storable::thaw($pending) };
+
+        # pendcid is a guessable counter; only the browser that was handed the
+        # secret in its return_to may resume the comment, so nobody else can
+        # read or post someone's pending draft. Same error as a missing row, so
+        # a wrong key tells nobody that the comment exists.
+        my $pendkey = ref $penddata eq 'HASH' ? delete $penddata->{pendkey} : undef;
+        return error_ml("/talkpost_do.tt.error.openid.nopending")
+            unless defined $pendkey && $pendkey eq $GET->{pendkey};
 
         $POST = $penddata;
 
@@ -850,6 +859,11 @@ sub authenticate_user_and_mutate_form {
             $form->{exptype} = $exptype;
             $form->{ipfixed} = $ipfixed;
 
+            # MUTATE FORM: the secret the return from the identity server must
+            # carry to resume this comment (see talkpost_do_handler).
+            my $pendkey = LJ::rand_chars(20);
+            $form->{pendkey} = $pendkey;
+
             my $penddata = Storable::freeze($form);
 
             return $err->("Unable to get database handle to store pending comment")
@@ -865,7 +879,8 @@ sub authenticate_user_and_mutate_form {
             return $err->( $journalu->errstr ) if $journalu->err;
 
             my $check_url = $claimed_id->check_url(
-                return_to      => "$LJ::SITEROOT/talkpost_do?jid=$journalid&pendcid=$pendcid",
+                return_to =>
+                    "$LJ::SITEROOT/talkpost_do?jid=$journalid&pendcid=$pendcid&pendkey=$pendkey",
                 trust_root     => "$LJ::SITEROOT",
                 delayed_return => 1,
             );
