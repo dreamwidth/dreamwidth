@@ -173,17 +173,34 @@
             textarea.readOnly = true;
 
             // The browser can refill the form, without a change event, while we
-            // wait. If the editor isn't coming and the box is as it was, the
-            // select has to say what that is.
+            // wait. Whenever it matters before the editor is here (the form is
+            // sent, the poster goes to the select, the editor isn't coming),
+            // the select and lastFormat have to say what the box holds: still
+            // fromFormat, unless the refill brought other text and its format.
             var text = textarea.value;
             function stay() {
-                if (textarea.value == text) select.value = lastFormat = fromFormat;
+                if (textarea.value == text) select.value = fromFormat;
+                lastFormat = select.value;
+            }
+            form.addEventListener('submit', stay, true);
+            select.addEventListener('focus', stay);
+            // form.submit() fires no event (quick reply's More Options).
+            var submit = form.submit;
+            if (typeof submit == 'function') {
+                form.submit = function () {
+                    stay();
+                    return submit.apply(form, arguments);
+                };
             }
 
             var attempt = {
                 cancel: function () {
                     if (pending != attempt) return;
                     pending = null;
+                    form.removeEventListener('submit', stay, true);
+                    select.removeEventListener('focus', stay);
+                    // before the editor, which wraps it too, is mounted
+                    if (typeof submit == 'function') delete form.submit;
                     layer.parentNode.removeChild(layer);
                     host.classList.remove('dw-editor-busy-host');
                     textarea.readOnly = false;
