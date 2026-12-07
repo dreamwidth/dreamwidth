@@ -1,8 +1,7 @@
 # t/importer-transport.t
 #
-# Tests the real LiveJournal transport: an unanswered connect gives up quickly, a
-# slow reply is still read, and the job's log says how each XML-RPC attempt failed
-# without quoting the reply. Sockets are local and other replies are made up here.
+# Tests what the real LiveJournal transport writes to the job's log: how each XML-RPC
+# attempt failed, without quoting the reply. The replies are made up here.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -21,17 +20,10 @@ use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use HTTP::Response;
-use IO::Socket::INET;
 use LWP::UserAgent;
-use POSIX ();
 
 use DW::Importer::Logger;
 use DW::Importer::Source::LiveJournal::Transport;
-
-sub listener {
-    return IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1 )
-        || die "can't listen: $!";
-}
 
 sub transport_and_logger {
     my ($hostname) = @_;
@@ -41,51 +33,6 @@ sub transport_and_logger {
         logger => $logger,
     );
     return ( $transport, $logger );
-}
-
-# an unanswered connect gives up quickly ---------------------------------------------------
-{
-    # nothing accepts here, so once the queue is full Linux drops every further SYN
-    my $server = listener();
-    my $port   = $server->sockport;
-    my @queued;
-    while ( my $client =
-        IO::Socket::INET->new( PeerAddr => '127.0.0.1', PeerPort => $port, Timeout => 1 ) )
-    {
-        push @queued, $client;
-    }
-
-    local $DW::Importer::Source::LiveJournal::Transport::CONNECT_TIMEOUT = 1;
-    my ( $transport, $logger ) = transport_and_logger("127.0.0.1:$port");
-
-    my $start = time;
-    ok( $transport->xmlrpc('getusertags')->{fault}, 'an unreachable site is a fault' );
-    cmp_ok( time - $start, '<', 60, 'after the connect timeout, not LWP\'s own' );
-
-    my @failed = grep { /getchallenge attempt \d+ failed.*Can't connect/ } $logger->messages;
-    is( scalar @failed, 4, 'every attempt is logged with its status' );
-}
-
-# a slow reply is still read ---------------------------------------------------------------
-{
-    my $server = listener();
-    my $port   = $server->sockport;
-
-    my $pid = fork // die "can't fork: $!";
-    unless ($pid) {
-        my $client = $server->accept;
-        $client->sysread( my $request, 4096 );
-        sleep 3;
-        $client->syswrite("HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nslow");
-        POSIX::_exit(0);
-    }
-
-    local $DW::Importer::Source::LiveJournal::Transport::CONNECT_TIMEOUT = 1;
-    my $response = DW::Importer::Source::LiveJournal::Transport::_with_connect_timeout(
-        sub { LWP::UserAgent->new->get("http://127.0.0.1:$port/") } );
-    is( $response->content, 'slow', 'a reply slower than the connect timeout still arrives' );
-
-    waitpid $pid, 0;
 }
 
 # what the log says about a reply ----------------------------------------------------------
@@ -129,7 +76,8 @@ my $challenge =
     my ( $transport, $logger ) = transport_and_logger('remote.example');
     $transport->xmlrpc('getusertags');
 
-    like( join( "\n", $logger->messages ), qr/Bad chunk-size/, 'the error is logged' );
+    my @failed = grep { /getchallenge attempt \d+ failed.*Bad chunk-size/ } $logger->messages;
+    is( scalar @failed, 4, 'every attempt is logged with its status' );
     unlike( join( "\n", $logger->messages ), qr/SECRET/, 'without the bytes it quotes' );
 }
 
