@@ -139,20 +139,23 @@ with_fake_memcache {
         my $returned = sub {
             my ( $name, $auth ) = @_;
             my $pendcid = LJ::alloc_user_counter( $u, "C" );
+            my $pendkey = LJ::rand_chars(20);
             $u->do(
                 "INSERT INTO pendcomments (jid, pendcid, data, datesubmit)"
                     . " VALUES (?, ?, ?, UNIX_TIMESTAMP())",
                 undef,
                 $u->userid,
                 $pendcid,
-                Storable::freeze( { %fields, lj_form_auth => $auth } )
+                Storable::freeze(
+                    { form => { %fields, lj_form_auth => $auth }, pendkey => $pendkey }
+                )
             );
             die $u->errstr if $u->err;
             return $redisplayed->(
                 $name,
                 GET "http://localhost/talkpost_do$as&openid.mode=cancel&jid="
                     . $u->userid
-                    . "&pendcid=$pendcid"
+                    . "&pendcid=$pendcid&pendkey=$pendkey"
             );
         };
 
