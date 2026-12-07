@@ -128,15 +128,19 @@
     };
 
     function _selectByEnter(event) {
-        if (event.keyCode && event.keyCode === $.ui.keyCode.ENTER) {
-            var $originalTarget = $(event.originalTarget);
-            if ($originalTarget.hasClass("keyword")) {
-                $originalTarget.click();
-            } else if ($originalTarget.is("a")) {
-                return;
-            }
+        if (event.keyCode !== $.ui.keyCode.ENTER) return;
+
+        var $target = $(event.target);
+        if ($target.is("a.keyword")) {
+            $target.click();
+        } else if ($target.closest("a, .ui-dialog-titlebar").length) {
+            // the close button and display toggles keep their own Enter behavior
+            return;
+        }
+
+        if ($.fn.iconselector.selectedKeyword) {
             // closing refocuses the browse button, which this same Enter would then press
-            if ($.fn.iconselector.selectedKeyword && ! $(event.target).is("a")) event.preventDefault();
+            event.preventDefault();
             _selectCurrent();
         }
     }
@@ -179,7 +183,6 @@
 
             $.fn.iconselector.instance.dialog( { title: opts.title, width: opts.width, height: opts.height, classes: { "ui-dialog": "ui-corner-all iconselector" }, modal: true,
                 close: function() {
-                    $(document).off("keydown.dialog-overlay");
                     $("#iconselect").focus();
                 },
                 resize: function() {
@@ -190,7 +193,7 @@
                     );
                 }
              } )
-            .keydown(_selectByEnter);
+            .dialog("widget").keydown(_selectByEnter);
 
 
             $("#iconselector_image_size_toggle a").click(function(e, init) {
@@ -298,10 +301,11 @@
                         });
 
 
-                    $("#iconselector_search").focus();
+                    // the dialog may have been closed while the icons were loading
+                    if ( $.fn.iconselector.instance.dialog("isOpen") )
+                        $("#iconselector_search").focus();
 
                     $("#iconselector_select").click(_selectCurrent);
-                    $(document).on("keydown.dialog-overlay", _selectByEnter);
 
                     // initialize
                     _selectByKeyword($.fn.iconselector.owner.val());
@@ -311,8 +315,6 @@
             _selectByKeyword($.fn.iconselector.owner.val());
             $.fn.iconselector.instance.dialog("open");
             $("#iconselector_search").focus();
-
-            $(document).on("keydown.dialog-overlay", _selectByEnter);
         }
     };
 

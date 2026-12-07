@@ -40,6 +40,15 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
 
         this.requests = [];
     },
+    _open: function() {
+        this._superApply( arguments );
+
+        // the tooltip copies its markup into a visually hidden live region for
+        // screen readers; those copies must not be reachable by keyboard
+        this.liveRegion.find( "a[href]" ).removeAttr( "href" );
+        this.liveRegion.find( "[tabindex]" ).removeAttr( "tabindex" );
+        this.liveRegion.find( "button, input, select, textarea" ).prop( "disabled", true );
+    },
     close: function(event) {
         // a focused trigger keeps its tooltip when the pointer moves away
         if ( event && event.type === "mouseleave"
