@@ -29,10 +29,6 @@ import { importHTML, restoreUserTags, isBlockish } from "./serialize.js";
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
 const DROPPED_TAGS = new Set([
-    "poll",
-    "lj-poll",
-    "site-embed",
-    "lj-embed",
     "iframe",
     "object",
     "embed",
@@ -43,6 +39,11 @@ const DROPPED_TAGS = new Set([
     "head",
     "template",
 ]);
+
+// Removed, keeping what is in them. A comment has no embeds or polls, but to the
+// parser none of these closes itself: after a hand-written <site-embed />, what
+// follows is parsed as inside it.
+const UNWRAPPED_TAGS = new Set(["poll", "lj-poll", "site-embed", "lj-embed"]);
 
 // Block elements that aren't allowed in comments become <div>, which a paste
 // reads as a paragraph break, so their text doesn't run together.
@@ -211,7 +212,7 @@ function applyPolicy(root, settings) {
             const dropped = DROPPED_TAGS.has(tag);
             const cut = tag == "cut" || tag == "lj-cut";
             // Taken away, keeping what is in them.
-            const wrapper = cut || POLL_PLACEHOLDER.test(tag);
+            const wrapper = cut || UNWRAPPED_TAGS.has(tag) || POLL_PLACEHOLDER.test(tag);
             // Anonymous tables are flattened below, as a whole.
             const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
             if (!dropped && !wrapper && (table || allows(settings, tag))) return;

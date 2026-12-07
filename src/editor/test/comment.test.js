@@ -150,8 +150,8 @@ test("pasting into a comment leaves no tags the comment cleaner would show as te
             paste(view, FOREIGN);
             const html = getHTML(id);
             assert.doesNotMatch(html, /<\/?(section|mark|cut|site-embed|iframe)\b/);
-            assert.doesNotMatch(html, /embedded/);
-            assert.match(html, /<p>hi<\/p>\s*<p>x<\/p>/);
+            // an embed's tag goes; text in it stays, as a cut's does
+            assert.match(html, /<p>hi<\/p>\s*<p>xembedded<\/p>/);
             assert.match(html, /after/);
         });
     }
@@ -505,6 +505,33 @@ test("a paste with no plain text stays inside an entry's HTML block", () => {
         assert.equal(source(), "<b>one\ntwo</b>");
         assert.equal(view.state.doc.childCount, blocks, "the block was not split");
     });
+});
+
+test("what follows a self-closed embed or poll in a copied snippet is kept", () => {
+    const sources = [
+        '<site-embed id="3" /><p>Keep me</p>',
+        '<lj-embed id="3" /><p>Keep me</p>',
+        "<poll /><p>Keep me</p>",
+        "<lj-poll /><p>Keep me</p>",
+        // what an embed holds is still filtered
+        '<lj-embed><iframe src="x"></iframe><object>o</object></lj-embed><p>Keep me</p>',
+    ];
+    for (const source of sources) {
+        let html;
+        withEditor("entry", "", ({ view }) => {
+            addSource(view, source);
+            let at = null;
+            view.state.doc.descendants((node, pos) => {
+                if (node.type.name == "html_block") at = pos;
+            });
+            view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)));
+            html = copied(view);
+        });
+        withEditor("comment", "", ({ id, view }) => {
+            paste(view, html);
+            assert.equal(getHTML(id), "<p>Keep me</p>", source);
+        });
+    }
 });
 
 test("a paste or drop that filters to nothing leaves the selection alone", () => {

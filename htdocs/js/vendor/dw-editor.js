@@ -18079,10 +18079,6 @@ var DWEditor = (() => {
 
   // src/pastefilter.js
   var DROPPED_TAGS = /* @__PURE__ */ new Set([
-    "poll",
-    "lj-poll",
-    "site-embed",
-    "lj-embed",
     "iframe",
     "object",
     "embed",
@@ -18093,6 +18089,7 @@ var DWEditor = (() => {
     "head",
     "template"
   ]);
+  var UNWRAPPED_TAGS = /* @__PURE__ */ new Set(["poll", "lj-poll", "site-embed", "lj-embed"]);
   var BLOCK_ALIASES = /* @__PURE__ */ new Set([
     "article",
     "aside",
@@ -18214,7 +18211,7 @@ var DWEditor = (() => {
       const tag = el.localName;
       const dropped = DROPPED_TAGS.has(tag);
       const cut = tag == "cut" || tag == "lj-cut";
-      const wrapper = cut || POLL_PLACEHOLDER.test(tag);
+      const wrapper = cut || UNWRAPPED_TAGS.has(tag) || POLL_PLACEHOLDER.test(tag);
       const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
       if (!dropped && !wrapper && (table || allows(settings, tag)))
         return;
