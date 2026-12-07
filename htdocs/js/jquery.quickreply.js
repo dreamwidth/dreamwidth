@@ -242,11 +242,12 @@ jQuery(function($) {
                                 $at.ajaxtip().ajaxtip( "error", data.error );
                             }
                         } else {
-                            $container
-                                .slideUp(function() {
-                                    // reset form, only if it's still on this reply
-                                    // and untouched: otherwise it's the next draft.
-                                    if ( formIsHere() && untouched() ) {
+                            function posted() {
+                                // reset form, only if it's still on this reply
+                                // and untouched: otherwise it's the next draft,
+                                // and stays open (even if begun as it closed).
+                                if ( formIsHere() ) {
+                                    if ( untouched() ) {
                                         $("#subject").val("");
                                         if ( window.DWEditor ) DWEditor.reset("body");
                                         $("#body").val("");
@@ -256,22 +257,30 @@ jQuery(function($) {
                                             $iconSelect.get(0).selectedIndex = 0;
                                             $iconSelect.triggerHandler("change");
                                         }
-                                    }
-
-                                    // for the 0 -> 1 case, when the link starts out hidden
-                                    $readLink.parent().show().next(".entry-readlink-empty").hide();
-                                    updateReadLinkCount($readLink, data.count);
-
-                                    $readLink.ajaxtip(); // init
-                                    if (data.extra) {
-                                        // success message plus extra actions
-                                        $readLink.ajaxtip("sticky", data.message + ' ' + data.extra);
                                     } else {
-                                        // plain success message
-                                        $readLink.ajaxtip("success", data.message);
+                                        $container.show();
                                     }
-                                });
+                                }
 
+                                // for the 0 -> 1 case, when the link starts out hidden
+                                $readLink.parent().show().next(".entry-readlink-empty").hide();
+                                updateReadLinkCount($readLink, data.count);
+
+                                $readLink.ajaxtip(); // init
+                                if (data.extra) {
+                                    // success message plus extra actions
+                                    $readLink.ajaxtip("sticky", data.message + ' ' + data.extra);
+                                } else {
+                                    // plain success message
+                                    $readLink.ajaxtip("success", data.message);
+                                }
+                            }
+
+                            if ( untouched() ) {
+                                $container.slideUp(posted);
+                            } else {
+                                posted();
+                            }
                         }
                     }
                 }
