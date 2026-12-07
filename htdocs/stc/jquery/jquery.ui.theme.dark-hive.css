@@ -31,6 +31,10 @@
 .ui-widget.ui-widget-content {
 	border: 1px solid #444444;
 }
+/* Dreamwidth: tooltips keep the 2px border of jquery.ui.tooltip.css, which the rule above outranks */
+.ui-tooltip.ui-widget-content {
+	border-width: 2px;
+}
 .ui-widget-content {
 	border: 1px solid #555555;
 	background: #000000 url("/img/jquery/dark-hive/ui-bg_loop_25_000000_21x21.png") 50% 50% repeat;

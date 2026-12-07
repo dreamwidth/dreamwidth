@@ -44,13 +44,28 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         this._superApply( arguments );
 
         var tooltipData = this._find( target );
-        if ( tooltipData ) this._announce( tooltipData.tooltip );
+        if ( ! tooltipData ) return;
+
+        var self = this;
+        var $content = tooltipData.tooltip.find( ".ui-tooltip-content" );
+        this._announce( $content );
+
+        // forms inside a tooltip rewrite its content without going through the widget
+        this._unwatch();
+        this.watcher = new MutationObserver( function() {
+            // a spinner coming or going changes no text, so there is nothing new to read
+            if ( $content.text() !== self.liveRegion.text() ) self._announce( $content );
+        });
+        this.watcher.observe( $content[0], { childList: true, characterData: true, subtree: true } );
+    },
+    _unwatch: function() {
+        if ( this.watcher ) this.watcher.disconnect();
     },
     // The tooltip fills its visually hidden live region for screen readers only
     // when it is created, so it misses content loaded later. Keep one copy of the
     // current content there, which must not be reachable by keyboard.
-    _announce: function($tooltip) {
-        var $copy = $( "<div>" ).append( $tooltip.find( ".ui-tooltip-content" ).contents().clone() );
+    _announce: function($content) {
+        var $copy = $( "<div>" ).append( $content.contents().clone() );
         $copy.find( "[id], [name]" ).removeAttr( "id name" );
         $copy.find( "a[href]" ).removeAttr( "href" );
         $copy.find( "[tabindex]" ).removeAttr( "tabindex" );
@@ -64,6 +79,7 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             return;
         }
         this._superApply( arguments );
+        this._unwatch();
         this.liveRegion.empty();
     },
     // close everything except the target (if it was a tooltip)

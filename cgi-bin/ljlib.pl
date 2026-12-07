@@ -525,8 +525,8 @@ sub register_standard_resources {
         $NO_JQUERY = 1;
     }
 
-    # jQuery Migrate must directly follow jQuery. Its minified build only patches;
-    # the full build also logs a console warning for each deprecated call.
+    # jQuery Migrate must directly follow jQuery. Both builds log one line on load;
+    # only the full build also logs a console warning for each deprecated call.
     my @jquery_libraries = (
         'js/jquery/jquery-3.8.0.js',
         $LJ::IS_DEV_SERVER
