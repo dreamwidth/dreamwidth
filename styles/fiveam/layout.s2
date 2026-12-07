@@ -1187,31 +1187,17 @@ $userpic_css
         float: none;
     }
 
-    .has-userpic .entry .contents {
-        margin-inline: 0;
-        padding-inline: 0;
-        min-height: 0;
-    }
-
-    .has-userpic .entry .userpic {
-        margin-inline: 0;
-    }
-
-    .entry-content {
-        margin-top: 0;
-    }
-
-    .entry-content,
-    .comment-content {
-        clear: both;
-    }
-
     .entry-content,
     .comment-content,
     .module-content {
-        overflow-x: auto;
         max-width: 100%;
         box-sizing: border-box;
+    }
+
+    .entry-content,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
     }
 }
 

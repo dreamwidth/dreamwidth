@@ -165,26 +165,6 @@ for my $can_edit ( 0, 1 ) {
     );
 }
 
-check_headings(
-    'importer/detail', 'no imports', { username => 'tester' },
-    0,
-    qr/Pending Import Details/,
-    qr/No pending imports/
-);
-my $import = { status => 'waiting', created => 1_700_000_000, source => 'file' };
-check_headings(
-    'importer/detail',
-    'multiple imports',
-    {
-        username     => 'tester',
-        errmsg       => 'error.invalidform',
-        import_items => { 7 => { entries => $import }, 8 => { comments => $import } },
-    },
-    2,
-    qr/Import #7 Import #8/,
-    qr/class='error-box'/
-);
-
 my %privilege = ( pname => 'Support', pcode => 'support', limit => 1, skip => 0 );
 check_headings(
     'priv/viewpriv',

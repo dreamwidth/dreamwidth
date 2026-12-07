@@ -13,7 +13,8 @@
 //   DWEditor.getHTML("entry-body")
 //   DWEditor.flush("entry-body")      // write the document to the textarea now
 //   DWEditor.isDirty("entry-body")    // edited since mount (or markClean)?
-//   DWEditor.insertImage("entry-body", { src, alt })
+//   DWEditor.insertImage("entry-body", { src, alt, width, height })  // sizes optional
+//   DWEditor.imageSizeFields(widthInput, heightInput, invalidMessage)  // for image dialogs
 //   DWEditor.insertHTMLBlock("entry-body", html)
 //   DWEditor.focus("entry-body")
 //
@@ -36,7 +37,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { EditorState, Selection } from "prosemirror-state";
+import { EditorState, NodeSelection, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { history } from "prosemirror-history";
 import { dropCursor } from "prosemirror-dropcursor";
@@ -54,6 +55,10 @@ import { buildToolbar } from "./menu.js";
 import { trailingNode, appendTrailingParagraph } from "./trailingnode.js";
 import { pastePlugin, insertRawBlock } from "./paste.js";
 import { isCommentProfile } from "./pastefilter.js";
+import { newImage } from "./image.js";
+import { imageResize } from "./imageresize.js";
+
+export { imageSizeFields } from "./image.js";
 
 const SYNC_DELAY = 400; // ms of typing quiet before syncing to the textarea
 
@@ -128,6 +133,11 @@ const DEFAULT_STRINGS = {
     imageTitle: "Add image",
     imageUrl: "Image URL",
     imageAlt: "Alt text",
+    imageEditTitle: "Edit image",
+    imageWidth: "Width (pixels)",
+    imageHeight: "Height (pixels)",
+    imageSizeHint: "Optional. Leave one or both blank to size them automatically.",
+    imageSizeInvalid: "Enter a whole number of pixels, or leave it blank.",
     userTitle: "Link a user or community",
     userName: "Username",
     userSite: "Site",
@@ -243,6 +253,7 @@ export function mount(id, opts) {
             activeHtmlBlock(),
             cutJoins(schema),
             cutChips(strings),
+            imageResize(),
         ],
     });
 
@@ -312,6 +323,11 @@ export function mount(id, opts) {
                 syncTimer = setTimeout(() => instance.sync(), SYNC_DELAY);
                 if (opts.onInput) opts.onInput();
             }
+        },
+        handleDoubleClickOn(view, pos, node, nodePos, event, direct) {
+            if (!direct || node.type != schema.nodes.image) return false;
+            view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
+            return toolbar.commands.editImage(view.state, view.dispatch, view);
         },
         handleDOMEvents: {
             focus: () => {
@@ -418,10 +434,7 @@ export function isDirty(id) {
 export function insertImage(id, values) {
     const instance = instances[id];
     if (!instance || !values || !values.src) return false;
-    insertInline(
-        instance.view,
-        schema.nodes.image.create({ src: values.src, alt: values.alt || "" })
-    );
+    insertInline(instance.view, newImage(schema, values));
     return true;
 }
 

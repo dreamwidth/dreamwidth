@@ -2722,7 +2722,7 @@ $userpic_css
         overflow-wrap: anywhere;
     }
 
-    .entry .header > .inner, .comment .header > .inner {
+    .comment .header > .inner {
         display: flow-root;
     }
 
@@ -2750,9 +2750,13 @@ $userpic_css
     .one-column #content .module { display: block; width: auto; }
 
     .entry-content, .comment-content, #canvas .module-content {
-        overflow-x: auto;
         max-width: 100%;
         box-sizing: border-box;
+    }
+
+    .entry > .inner:first-child { display: block; }
+    .entry > .inner:first-child, .comment-content, #canvas .module-content {
+        overflow-x: auto;
     }
 
     .entry-content img, .comment-content img, .module-content img {

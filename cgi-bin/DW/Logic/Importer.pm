@@ -22,6 +22,9 @@ use DW::Importer::Registry;
 use DW::Pay;
 use Storable;
 
+# runs per page of an account's import history
+use constant IMPORTS_PER_PAGE => 10;
+
 =head1 API
 
 =head2 C<<DW::Logic::Importer->get_import_data( $u, id1, [ id2, id3 ] )>>
@@ -90,6 +93,8 @@ Get import items for this user for all provided import ids.
 sub get_import_items {
     my ( $class, $u, @importids ) = @_;
 
+    return {} unless @importids;
+
     my $dbh = LJ::get_db_writer()
         or die "No database.";
 
@@ -113,34 +118,97 @@ sub get_import_items {
     return \%ret;
 }
 
-=head2 C<<DW::Logic::Importer->get_all_import_items( $u )>>
+=head2 C<<DW::Logic::Importer->get_import_id_page( $u, [ focus => $id, before => $id, after => $id ] )>>
 
-Get all import items for this user
+One page of the ids of this user's imports that have items, newest first. At most one cursor
+is used, the first of these that is a whole number:
+
+=over
+
+=item focus - the page that starts at this import
+
+=item before - the imports older than this id
+
+=item after - the imports newer than this id, nearest to it
+
+=back
+
+With no usable cursor, when there is nothing older than C<before>, or when C<after> has no
+more than a page above it, this is the newest page.
+
+Returns a hashref: C<ids>; C<newer> and C<older>, whether there are imports beyond that end
+of the page; and C<missing>, the C<focus> id if the user has no such import (C<ids> is then
+the newest page).
 
 =cut
 
-sub get_all_import_items {
-    my ( $class, $u ) = @_;
+sub get_import_id_page {
+    my ( $class, $u, %args ) = @_;
 
     my $dbh = LJ::get_db_writer()
         or die "No database.";
 
-    my $import_items = $dbh->selectall_arrayref(
-"SELECT import_data_id, item, status, created, last_touch FROM import_items WHERE userid = ?",
-        undef, $u->id
-    );
+    # one id more than a page holds, to tell whether there is anything past it
+    my $select = sub {
+        my ( $order, $where, @bind ) = @_;
+        my $ids = $dbh->selectcol_arrayref(
+            "SELECT DISTINCT import_data_id FROM import_items WHERE userid = ? $where "
+                . "ORDER BY import_data_id $order LIMIT "
+                . ( IMPORTS_PER_PAGE + 1 ),
+            undef, $u->id, @bind
+        );
+        die $dbh->errstr . "\n" if $dbh->err;
+        return @$ids;
+    };
+    my $exists = sub {
+        my ( $comparison, $id ) = @_;
+        my $found = $dbh->selectrow_array(
+            "SELECT 1 FROM import_items WHERE userid = ? AND import_data_id $comparison ? LIMIT 1",
+            undef, $u->id, $id
+        );
+        die $dbh->errstr . "\n" if $dbh->err;
+        return $found ? 1 : 0;
+    };
 
-    my %ret;
-    foreach my $import_item (@$import_items) {
-        my ( $id, $item, $status, $created, $last_touch ) = @$import_item;
-        $ret{$id}->{$item} = {
-            status     => $status,
-            created    => $created,
-            last_touch => $last_touch,
-        };
+    my ($cursor) = grep { ( $args{$_} // '' ) =~ /\A[0-9]+\z/ } qw( focus before after );
+    $cursor //= '';
+    my $at = $args{$cursor};
+
+    my @ids;
+    my %page = ( newer => 0, older => 0, missing => undef );
+
+    if ( $cursor eq 'focus' ) {
+        @ids = $select->( 'DESC', 'AND import_data_id <= ?', $at );
+        if ( @ids && $ids[0] == $at ) {
+            $page{newer} = $exists->( '>', $at );
+        }
+        else {
+            $page{missing} = $at;
+            @ids = ();
+        }
+    }
+    elsif ( $cursor eq 'before' ) {
+        @ids = $select->( 'DESC', 'AND import_data_id < ?', $at );
+        $page{newer} = $exists->( '>', $ids[0] ) if @ids;
+    }
+    elsif ( $cursor eq 'after' ) {
+        my @above = $select->( 'ASC', 'AND import_data_id > ?', $at );
+        if ( @above > IMPORTS_PER_PAGE ) {
+            pop @above;
+            @ids = reverse @above;
+            $page{newer} = 1;
+            $page{older} = $exists->( '<', $ids[-1] );
+        }
     }
 
-    return \%ret;
+    @ids = $select->( 'DESC', '' ) unless @ids;
+
+    if ( @ids > IMPORTS_PER_PAGE ) {
+        pop @ids;
+        $page{older} = 1;
+    }
+
+    return { %page, ids => \@ids };
 }
 
 =head2 C<<DW::Logic::Importer->get_import_items_for_user( $u, id1, [ id2, id3... ] )>>
@@ -170,32 +238,6 @@ sub get_import_items_for_user {
     }
 
     return $has_items ? \%items : {};
-}
-
-=head2 C<<DW::Logic::Importer->get_queued_imports( $u )>>
-
-Get a list of imports that have yet to be processed. May be in the schwartz
-queue, and thus running soon; or else in the import queue, and have yet to be
-put into the schwartz queue. The latter may not run if they are duplicates of
-something in the schwartz queue.
-
-=cut
-
-sub get_queued_imports {
-    my ( $class, $u ) = @_;
-
-    return {} unless $u;
-
-    # the latest import the user has queued
-    my $latestimport = DW::Logic::Importer->get_import_data_for_user($u);
-
-    # the latest job that's currently running
-    # should be <= $latestimport
-    my $runningjob = $u->prop("import_job");
-
-    return {} unless $latestimport && $runningjob;
-
-    return DW::Logic::Importer->get_import_items( $u, $runningjob .. $latestimport->[0]->[0] );
 }
 
 =head2 C<<DW::Logic::Importer->allowed_sources>>

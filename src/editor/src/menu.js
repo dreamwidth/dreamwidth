@@ -41,6 +41,7 @@ import {
 } from "./dialogs.js";
 import { insertRawBlock } from "./paste.js";
 import { isCommentProfile } from "./pastefilter.js";
+import { newImage, imageSelected, imageEdit } from "./image.js";
 import {
     blockAlignment,
     setAlignment,
@@ -117,19 +118,24 @@ function makeEditLink(schema, strings) {
     };
 }
 
-// The page may supply its own image dialog (the entry form's upload-capable
-// modal); otherwise fall back to a bare URL prompt.
+// Open the image dialog: on the selected image to change it, otherwise for a
+// new one. The page may supply its own dialog (the entry form's modal), which
+// is handed the edit; otherwise fall back to the editor's.
 function makeInsertImage(schema, strings, onImage) {
     return function (state, dispatch, view) {
         if (!dispatch) return true;
+        const edit = imageSelected(state) ? imageEdit(view) : undefined;
         if (onImage) {
-            onImage();
+            onImage(edit);
             return true;
         }
-        imageDialog(strings).then((values) => {
+        imageDialog(strings, edit && edit.values).then((values) => {
             if (!values || !values.src) return;
-            const node = schema.nodes.image.create({ src: values.src, alt: values.alt });
-            view.dispatch(view.state.tr.replaceSelectionWith(node, false));
+            if (edit) {
+                edit.apply(values);
+                return;
+            }
+            view.dispatch(view.state.tr.replaceSelectionWith(newImage(schema, values), false));
             view.focus();
         });
         return true;
@@ -236,6 +242,10 @@ export function buildToolbar(schema, strings, pageOptions) {
     const anon = options.profile == "anon";
     const noMargins = () => comment;
     const editLink = makeEditLink(schema, strings);
+    const insertImage = makeInsertImage(schema, strings, options.onImage);
+    // For Enter and double-click, which only ever change an existing image.
+    const editImage = (state, dispatch, view) =>
+        imageSelected(state) && insertImage(state, dispatch, view);
 
     const dom = document.createElement("div");
     dom.className = "dw-editor-toolbar";
@@ -613,7 +623,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         name: "image",
         title: strings.image,
         html: ICONS.image,
-        command: makeInsertImage(schema, strings, options.onImage),
+        command: insertImage,
         opensDialog: true,
     });
     // Tables: insert one, and edit the one the cursor is in
@@ -835,7 +845,7 @@ export function buildToolbar(schema, strings, pageOptions) {
 
     return {
         dom: dom,
-        commands: { editLink: editLink },
+        commands: { editLink: editLink, editImage: editImage },
         update(view) {
             currentView = view;
             toolbarUpdate(view);

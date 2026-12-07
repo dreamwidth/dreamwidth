@@ -451,9 +451,8 @@ $navlinks_css
     .entry .header,
     .comment .header { overflow-wrap: break-word; }
 
-    .entry-content,
-    .comment-content {
-        clear: both;
+    .entry .contents > .inner,
+    .comment .contents > .inner {
         overflow-x: auto;
     }
 

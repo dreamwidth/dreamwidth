@@ -4926,3 +4926,11 @@ general /entry/form.tt.rte.cut.edit
 general /shop/account.tt.error.premiumconvert.postdate
 general /shop/account.tt.giftfor.deliverydate
 general /shop/renames.tt.giftfor.deliverydate
+general /admin/importer/detail.tt.col.created
+general /admin/importer/detail.tt.col.item
+general /admin/importer/detail.tt.col.lasttouch
+general /admin/importer/detail.tt.col.source
+general /admin/importer/detail.tt.col.status
+general /admin/importer/detail.tt.error.none_pending
+general /admin/importer/detail.tt.error.toomanypending
+general /admin/importer/detail.tt.title

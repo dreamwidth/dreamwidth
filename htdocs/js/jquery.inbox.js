@@ -69,14 +69,15 @@ $("#inbox_messages").on("click", ".item_bookmark_action", function(e) {
 });
 
 $("#inbox_messages").on("click", ".inbox_item_row", function(e) {
-    let checkbox = $(e.currentTarget).find('.item_checkbox');
-
-    // Don't fire if the item clicked on was the checkbox (otherwise the change will trigger twice)
-    // Don't fire on link clicks
-    if (!$(e.target).hasClass('item_checkbox') && e.target.tagName != "A") {
-        checkbox.prop("checked", !checkbox.is(':checked'));
-        checkbox.trigger('change');
+    var $target = $(e.target);
+    // These clicks have their own actions, including zooming notification images.
+    if ($target.closest('.item_checkbox, a').length || $target.is('.InboxItem_Content .Body img')) {
+        return;
     }
+
+    var $checkbox = $(e.currentTarget).find('.item_checkbox');
+    $checkbox.prop("checked", !$checkbox.is(':checked'));
+    $checkbox.trigger('change');
 });
 
 
@@ -155,6 +156,9 @@ function mark_items(e, action, qid, func) {
                         });
                         // We've reloaded the view, so set the select-all checkbox to unchecked.
                         $('.check_all').prop("checked", false);
+                        // The new list has nothing checked, so reset the buttons now
+                        // (the steps below may return before doing so).
+                        check_selected();
                         break;
                     case 'mark_unread':
                         item_qids.forEach(function(qid) {
@@ -275,6 +279,8 @@ function none_selected() {
     $('.show_read').addClass('show-on-focus');
     $('.show_unread').addClass('show-on-focus');
     $('.show_all').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', true);
+    $('.action_button[data-action=delete_all]').prop('disabled', false);
 }
 
 // Unread msgs selected - show 'Delete Selected' and 'Mark selected read' buttons
@@ -283,6 +289,8 @@ function unread_selected() {
     $('.show_all').addClass('show-on-focus');
     $('.show_read').addClass('show-on-focus');
     $('.show_unread').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', false);
+    $('.action_button[data-action=delete_all]').prop('disabled', true);
 }
 
 // Only read msgs selected - show 'Delete Selected' and 'Mark selected unread' buttons
@@ -290,6 +298,8 @@ function read_selected() {
     $('.show_all').addClass('show-on-focus');
     $('.show_unread').addClass('show-on-focus');
     $('.show_read').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', false);
+    $('.action_button[data-action=delete_all]').prop('disabled', true);
 }
 
 function check_selected() {

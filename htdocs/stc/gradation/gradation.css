@@ -721,15 +721,15 @@ td.screened {
 }
 
 /* inbox */
-.folders a {
+#inbox_folders .folders a {
     color: #fff;
     border: 1px solid #111;
 }
-.folders a.selected {
+#inbox_folders .folders a.selected {
     background: #333;
     border-color: #999;
 }
-.folders a:hover {
+#inbox_folders .folders a:hover {
     border-color: #666;
     background: #666;
 }

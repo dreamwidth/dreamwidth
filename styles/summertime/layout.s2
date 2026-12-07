@@ -1551,18 +1551,19 @@ table.month td.day-has-entries p:hover { border: 1px solid; }
     .has-userpic .entry .userpic,
     .has-userpic .comment .userpic { margin-top: 0; }
 
-    .entry-content, .comment-content { clear: both; }
-
     #content .module {
         max-width: 100%;
         box-sizing: border-box;
     }
 
     .entry-content, .comment-content, .module-content {
-        overflow-x: auto;
         max-width: 100%;
         box-sizing: border-box;
         overflow-wrap: anywhere;
+    }
+
+    .entry .contents > .inner, .comment .contents > .inner, .module-content {
+        overflow-x: auto;
     }
 
     .comment-content:before { max-width: 100%; }

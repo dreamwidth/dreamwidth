@@ -708,15 +708,14 @@ $navlinks_css
         overflow-wrap: break-word;
     }
 
-    .entry-content, .comment-content {
-        clear: both;
-    }
-
     .entry-content, .comment-content, .module-content {
         max-width: 100%;
         box-sizing: border-box;
-        overflow-x: auto;
         overflow-wrap: break-word;
+    }
+
+    .entry .contents > .inner, .comment .contents > .inner, .module-content {
+        overflow-x: auto;
     }
 }
 

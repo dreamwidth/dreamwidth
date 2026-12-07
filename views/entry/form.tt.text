@@ -113,9 +113,19 @@
 
 .rte.image.alt=Alt text
 
+.rte.image.edit=Edit image
+
+.rte.image.height=Height (pixels)
+
+.rte.image.size.hint=Optional. Leave one or both blank to size them automatically.
+
+.rte.image.size.invalid=Enter a whole number of pixels, or leave it blank.
+
 .rte.image.title=Add image
 
 .rte.image.url=Image URL
+
+.rte.image.width=Width (pixels)
 
 .rte.indent=Indent
 
@@ -248,8 +258,10 @@
 .title.edit=Edit Entry
 
 .image.cancel=Cancel
+.image.edit=Edit Image
 .image.insert=Insert
 .image.open=Insert Image
+.image.save=Save
 
 .insertimage.alt.body=This description is used by screenreaders, some mobile devices, and when images are turned off in your browser. Please fill it out! We have
 

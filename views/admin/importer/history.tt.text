@@ -64,6 +64,12 @@
 
 .logs.other=Other logs:
 
+.notfound=Import #[[id]] was not found for this user.
+
+.pager.newer=Newer imports
+
+.pager.older=Older imports
+
 .queue.incomplete=The job queue could not be read in full, so some jobs may not be shown.
 
 .result.cancel=Cancelled import #[[id]]: [[aborted]] [[?aborted|item|items]] aborted, [[removed]] queued [[?removed|job|jobs]] removed, [[running]] running [[?running|job|jobs]] left to stop on [[?running|its|their]] own.

@@ -131,9 +131,9 @@ for my $layout (qw(strata summertime)) {
         for my $selector (qw(.entry-content .comment-content .module-content)) {
             my $rule = $rules->{$selector};
             is_deeply(
-                [ @$rule{qw(overflow-x max-width box-sizing)} ],
-                [ 'auto', '100%', 'border-box' ],
-                "$selector scrolls independently instead of widening the page"
+                [ @$rule{qw(max-width box-sizing)} ],
+                [ '100%', 'border-box' ],
+                "$selector does not widen the page"
             );
             is_deeply(
                 $rules->{"$selector img"},
@@ -143,7 +143,16 @@ for my $layout (qw(strata summertime)) {
         }
         is( $rules->{'.comment-content:before'}->{'max-width'},
             '100%', 'the Core2 comment spacer cannot cause scrolling on its own' );
-        is( $rules->{'.entry-content'}->{clear}, 'both', 'entry text clears the floated userpic' );
+        for my $kind (qw(entry comment)) {
+            is_deeply(
+                [ @{ $rules->{".$kind-content"} }{qw(clear overflow-x)} ],
+                [ undef, undef ],
+                "$kind text can wrap around the userpic"
+            );
+            is( $rules->{".$kind .contents > .inner"}->{'overflow-x'},
+                'auto', "wide $kind content scrolls" );
+        }
+        is( $rules->{'.module-content'}->{'overflow-x'}, 'auto', 'wide module content scrolls' );
 
         if ( $layout eq 'strata' ) {
             is( $rules->{body}->{margin}, '0', 'body does not add a second gutter' );
@@ -153,16 +162,14 @@ for my $layout (qw(strata summertime)) {
             is( $rules->{'#comments .comment-content'}->{padding},
                 '10px', 'keeps padding inside the comment panel' );
             is( $rules->{'.entry .userpic img'}->{margin}, '0', 'no extra entry userpic offset' );
-            is( $rules->{'.comment .comment-content'}->{clear},
-                'both', 'comment text clears either userpic alignment' );
+            is( $rules->{'.comment .comment-content'},
+                undef, 'leaves the comment clear that applies at every width' );
         }
         else {
             for my $selector ( '#content', '#secondary-container', '#tertiary-container' ) {
                 is( $rules->{$selector}->{margin}, '0', "$selector uses the canvas gutter" );
             }
             is( $rules->{'.entry'}->{padding}, '12px', 'keeps padding inside the entry panel' );
-            is( $rules->{'.comment-content'}->{clear},
-                'both', 'comment text clears either userpic alignment' );
             for my $kind (qw(entry comment)) {
                 is_deeply(
                     $rules->{".has-userpic .$kind .header"},

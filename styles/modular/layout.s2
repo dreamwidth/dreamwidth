@@ -523,15 +523,15 @@ ul.userlite-interaction-links { margin-top: .5em; }
     }
 
     .entry-content,
-    .comment-content {
-        clear: both;
-    }
-
-    .entry-content,
     .comment-content,
     .module-content {
         box-sizing: border-box;
         max-width: 100%;
+    }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner,
+    .module-content {
         overflow-x: auto;
     }
 }

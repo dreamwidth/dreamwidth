@@ -119,8 +119,17 @@ qr/margin-left:\s*clamp\(0px,\s*calc\(\(var\(--comment-depth\) - 1\) \* 25px\),\
     for my $kind (qw(entry comment)) {
         like( $rules{".has-userpic .$kind .header"} // '',
             qr/\bmargin-inline:\s*0;/, "$layout gives the $kind subject the full header width" );
-        like( $rules{".$kind-content"} // '',
-            qr/\bclear:\s*both;/, "$layout lets wide $kind content start below floated userpics" );
+        if ( $layout eq 'easyread' ) {
+            like( $rules{".$kind-content"} // '',
+                qr/\bclear:\s*both;/,
+                "$layout lets wide $kind content start below floated userpics" );
+        }
+        else {
+            unlike( $rules{".$kind-content"} // '',
+                qr/\b(?:clear|overflow-x):/, "$layout lets $kind text wrap around its userpic" );
+            like( $rules{".$kind .contents > .inner"} // '',
+                qr/\boverflow-x:\s*auto;/, "$layout scrolls wide $kind content" );
+        }
         if ( $layout eq 'dustyfoot' ) {
             like( $rules{".has-userpic .$kind .userpic"} // '',
                 qr/\bmargin-top:\s*0;/, "$layout keeps the $kind userpic below the header" );
@@ -148,8 +157,10 @@ qr/margin-left:\s*clamp\(0px,\s*calc\(\(var\(--comment-depth\) - 1\) \* 25px\),\
 
     for my $selector ( '.entry-content', '.comment-content', '.module-content' ) {
         my $rule = $rules{$selector} // '';
-        like( $rule, qr/\boverflow-x:\s*auto;/, "$layout scrolls $selector independently" );
-        like( $rule, qr/\bmax-width:\s*100%;/,  "$layout constrains $selector to its parent" );
+        if ( $layout eq 'easyread' || $selector eq '.module-content' ) {
+            like( $rule, qr/\boverflow-x:\s*auto;/, "$layout scrolls $selector independently" );
+        }
+        like( $rule, qr/\bmax-width:\s*100%;/, "$layout constrains $selector to its parent" );
         like( $rule, qr/\bbox-sizing:\s*border-box;/, "$layout includes padding in $selector" );
     }
 

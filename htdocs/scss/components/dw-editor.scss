@@ -105,6 +105,7 @@ img.ProseMirror-separator {
 /* === Editor frame === */
 
 .dw-editor {
+    position: relative;
     border: 1px solid var(--dw-editor-border, GrayText);
     border-radius: 3px;
     background: var(--dw-editor-bg, Field);
@@ -130,6 +131,71 @@ img.ProseMirror-separator {
 
 .dw-editor .ProseMirror p {
     margin: 0 0 0.75em;
+}
+
+/* The selected image's resize handle. The box that takes the pointer lies
+ * mostly outside the image's corner, leaving the image its own clicks and
+ * drags; the square drawn in it is centred on the corner. */
+.dw-editor-resize {
+    position: absolute;
+    z-index: 5;
+    width: 20px;
+    height: 20px;
+    margin: -8px 0 0 -8px;
+    cursor: nwse-resize;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+
+    &[hidden] {
+        display: none;
+    }
+
+    &::after {
+        content: "";
+        position: absolute;
+        box-sizing: border-box;
+        top: 3px;
+        left: 3px;
+        width: 10px;
+        height: 10px;
+        border: 1px solid #fff;
+        background: var(--dw-editor-focus, Highlight);
+    }
+}
+
+.dw-editor-resize.dw-editor-resize-left {
+    margin-left: -12px;
+    cursor: nesw-resize;
+
+    &::after {
+        left: auto;
+        right: 3px;
+    }
+}
+
+@media (pointer: coarse) {
+    .dw-editor-resize {
+        width: 40px;
+        height: 40px;
+        margin: -14px 0 0 -14px;
+
+        &::after {
+            top: 7px;
+            left: 7px;
+            width: 14px;
+            height: 14px;
+        }
+    }
+
+    .dw-editor-resize.dw-editor-resize-left {
+        margin-left: -26px;
+
+        &::after {
+            left: auto;
+            right: 7px;
+        }
+    }
 }
 
 /* The editor's own list indent, so the markers sit inside the box whatever
@@ -860,6 +926,12 @@ img.ProseMirror-separator {
     width: 100%;
     box-sizing: border-box;
     margin-top: 0.2em;
+}
+
+.dw-editor-dialog small {
+    display: block;
+    margin: -0.5em 0 0.75em;
+    color: var(--dw-editor-muted, GrayText);
 }
 
 .dw-editor-dialog-buttons {

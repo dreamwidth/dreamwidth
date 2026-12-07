@@ -46,7 +46,11 @@ export function buildKeymap(schema, commands, noMargins) {
         "Mod-`": toggleMark(schema.marks.code),
         "Mod-k": commands.editLink,
 
-        Enter: chainCommands(exitCodeOnBlankLine(schema), splitListItem(schema.nodes.list_item)),
+        Enter: chainCommands(
+            commands.editImage,
+            exitCodeOnBlankLine(schema),
+            splitListItem(schema.nodes.list_item)
+        ),
         "Mod-[": takeKey(outdent(schema, noMargins)),
         "Mod-]": takeKey(indent(schema, noMargins)),
         // Tab nests a list item and otherwise moves between table cells --

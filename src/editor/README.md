@@ -24,9 +24,11 @@ editor's output is untrusted input like any other.
 | `src/commands.js` | Toolbar commands: alignment, indent, text color/highlight/size, table insertion |
 | `src/style.js` | Reading and editing inline `style` attributes declaration by declaration |
 | `src/dialogs.js` | Link/image/user/table insertion dialogs (native `<dialog>`) |
+| `src/image.js` | Making and editing images, and the width/height fields of the image dialogs |
+| `src/imageresize.js` | The corner handle for drag-resizing the selected image |
 | `src/inputrules.js` | Markdown-style typing shortcuts (`**bold**`, `# heading`, `- list`, ...) |
 | `src/keymap.js` | Keyboard shortcuts |
-| `src/index.js` | Public API: `DWEditor.mount/unmount/isActive/getHTML/flush/isDirty/insertImage/insertHTMLBlock/focus/setProfile/reset/appendQuote` |
+| `src/index.js` | Public API: `DWEditor.mount/unmount/isActive/getHTML/flush/isDirty/insertImage/imageSizeFields/insertHTMLBlock/focus/setProfile/reset/appendQuote` |
 
 The page-side glue that swaps the editor in and out based on the format
 `<select>` lives in `htdocs/js/pages/entry/editor.js`; the editor styles live

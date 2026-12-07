@@ -84,7 +84,9 @@ for my $layout (qw(bannering basicboxes)) {
         qr/\bmargin-inline:\s*0(?:;|\s*\z)/,
         "$layout removes customizable page margins on narrow screens"
     );
-    for my $selector ( '.entry-content', '.comment-content', '#content .module-content' ) {
+    for my $selector ( '.entry .contents > .inner',
+        '.comment .contents > .inner', '#content .module-content' )
+    {
         like(
             $rules{$selector} // '',
             qr/\boverflow-x:\s*auto(?:;|\s*\z)/,
@@ -99,11 +101,8 @@ for my $layout (qw(bannering basicboxes)) {
             qr/\bmargin-top:\s*0(?:;|\s*\z)/,
             "$layout keeps the $kind icon below the header"
         );
-        like(
-            $rules{".$kind-content"} // '',
-            qr/\bclear:\s*both(?:;|\s*\z)/,
-            "$layout prevents wide $kind content from overlapping the icon"
-        );
+        unlike( $rules{".$kind-content"} // '',
+            qr/\b(?:clear|overflow-x):/, "$layout lets $kind text wrap around the icon" );
         if ( $layout eq 'bannering' ) {
             like(
                 $rules{".has-userpic .$kind .header"} // '',
