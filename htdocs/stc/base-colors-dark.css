@@ -36,7 +36,7 @@
 .ui-widget-header {
   background-color:#727272;
 }
-.ui-widget-content, .ui-sortable {
+.ui-widget.ui-widget-content, .ui-widget-content, .ui-sortable {
   border-color: #999
 }
 .ui-state-highlight, .ui-widget-content .ui-state-highlight, .ui-widget-header .ui-state-highlight {

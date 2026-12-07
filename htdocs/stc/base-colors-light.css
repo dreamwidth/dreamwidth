@@ -36,7 +36,7 @@
   background-color:#F2F2F2;
   background-image: none;
 }
-.ui-widget-content, .ui-sortable {
+.ui-widget.ui-widget-content, .ui-widget-content, .ui-sortable {
   border-color: #ccc
 }
 .ui-state-highlight, .ui-widget-content .ui-state-highlight, .ui-widget-header .ui-state-highlight {
