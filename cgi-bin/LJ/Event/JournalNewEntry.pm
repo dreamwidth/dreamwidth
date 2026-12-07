@@ -96,7 +96,7 @@ sub content {
     my $entry = $self->entry;
     return undef unless $self->_can_view_content( $entry, $target );
 
-    my $entry_body = $entry->event_html(
+    my $event_html = $entry->event_html(
         {
             # double negatives, ouch!
             ljcut_disable => !$target->cut_inbox,
@@ -104,10 +104,15 @@ sub content {
             sandbox       => 1,
             preformatted  => $entry->prop("opt_preformatted"),
         }
-    ) . $self->as_html_tags($target);
+    );
+
+    my $tags = $self->as_html_tags($target);
+
+    # imageshrink only applies to Inbox content inside .Body
+    my $entry_body = "<div class='Body'>$event_html</div>" . $tags;
 
     $entry_body = "<div class='actions_top'>" . $self->as_html_actions . "</div>" . $entry_body
-        if LJ::has_too_many( $entry_body, linebreaks => 10, chars => 2000 );
+        if LJ::has_too_many( $event_html . $tags, linebreaks => 10, chars => 2000 );
     $entry_body .= $self->as_html_actions;
 
     my $admin_post = "";

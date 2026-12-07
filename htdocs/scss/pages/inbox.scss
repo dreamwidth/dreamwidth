@@ -241,6 +241,8 @@
 #inbox_messages {
   grid-area: messages;
   width: 100%;
+  // Grid items don't shrink below their content's width by default.
+  min-width: 0;
 }
 
 .actions {
@@ -271,8 +273,26 @@
 
 .item {
   grid-area: message;
+  min-width: 0;
   overflow-wrap: anywhere;
   word-break: normal;
+}
+
+// Content that is still too wide (tables, expanded or exempt images) scrolls
+// inside its notification instead of widening the page.
+.InboxItem_Content {
+  overflow-x: auto;
+
+  // Keep table columns readable and let the table scroll, rather than
+  // inheriting .item's "anywhere" and wrapping one letter per line.
+  table {
+    overflow-wrap: break-word;
+  }
+
+  video {
+    max-width: 100%;
+    height: auto;
+  }
 }
 
 .inbox_collapse {
