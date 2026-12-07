@@ -8,8 +8,8 @@
 // suggestion, and bad names simply render as "[Bad username]" on display.
 //
 // Typing "@user.site" (e.g. @jack.x.com) offers external-site links instead,
-// matching Dreamwidth's @user.site markdown syntax; the part after the first
-// dot is prefix-matched against the known external sites.
+// matching Dreamwidth's @user.site Markdown syntax. For Bluesky, the full
+// handle comes before the final .bsky or .bsky.app suffix.
 //
 // Choosing a suggestion inserts a `user` node (serialized as
 // <user name="..."> or <user name="..." site="...">). Plain @text left in the
@@ -26,6 +26,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Plugin, PluginKey } from "prosemirror-state";
+import { splitBlueskyMention } from "./serialize.js";
 
 const key = new PluginKey("dwMentions");
 const MAX_ITEMS = 8;
@@ -54,15 +55,8 @@ function getMatch(state) {
     const $cursor = sel.$cursor;
     if ($cursor.parent.type.spec.code) return null;
 
-    const textBefore = $cursor.parent.textBetween(
-        Math.max(0, $cursor.parentOffset - 40),
-        $cursor.parentOffset,
-        "\0",
-        "\0"
-    );
-    // A mention starts with a valid username character (the markdown parser's
-    // username class is [\w-]); dots only appear as the @user.site separator.
-    const match = /(?:^|[\s(])@([\w-][\w.-]{0,39})$/.exec(textBefore);
+    const textBefore = $cursor.parent.textBetween(0, $cursor.parentOffset, "\0", "\0");
+    const match = /(?:^|[\s(])@([\w-][\w.-]*)$/.exec(textBefore);
     if (!match) return null;
 
     const from = $cursor.pos - match[1].length - 1;
@@ -76,6 +70,10 @@ function canonicalLocal(name) {
 }
 
 function suggestionsFor(query, sites) {
+    const bluesky = splitBlueskyMention(query);
+    if (bluesky && sites?.includes(bluesky.site))
+        return [{ ...bluesky, external: true }];
+
     // External form "user.sitedomain", mirroring Dreamwidth's @user.site
     // markdown syntax. The part after the first dot is matched as a prefix of a
     // known site domain (aliases included), so "@jack.x" offers jack@x.com and
@@ -86,7 +84,8 @@ function suggestionsFor(query, sites) {
         const uname = ext[1];
         const prefix = ext[2].toLowerCase();
         const matched = sites
-            .filter((d) => d.indexOf(prefix) == 0)
+            // These two site names require a full handle, handled above.
+            .filter((d) => d != "bsky" && d != "bsky.app" && d.startsWith(prefix))
             .sort()
             .slice(0, MAX_ITEMS);
         if (matched.length)

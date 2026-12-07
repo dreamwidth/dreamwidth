@@ -15659,6 +15659,11 @@ var DWEditor = (() => {
   }
   var URL_RE = /(https?:\/\/[^\s'"<>]+[a-zA-Z0-9_/&=-])/g;
   var MENTION_RE = /(^|[^\w/])@([\w-]+)(?:\.([\w.-]*[\w-]))?(?=$|\W)/gm;
+  var BLUESKY_MENTION_RE = /^(?<username>(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?)\.(?<site>bsky(?:\.app)?)$/;
+  function splitBlueskyMention(query) {
+    var _a;
+    return (_a = BLUESKY_MENTION_RE.exec(query.toLowerCase())) == null ? void 0 : _a.groups;
+  }
   function userPlaceholder(name, site) {
     const el = document.createElement("dw-user");
     el.setAttribute("name", name);
@@ -15671,13 +15676,15 @@ var DWEditor = (() => {
     let m;
     MENTION_RE.lastIndex = 0;
     while (m = MENTION_RE.exec(text)) {
-      const site = m[3] ? m[3].toLowerCase() : "";
-      if (site && !(sites && sites.indexOf(site) >= 0))
-        continue;
       const start = m.index + m[1].length;
+      const bluesky = splitBlueskyMention(text.slice(start + 1, MENTION_RE.lastIndex));
+      const name = bluesky ? bluesky.username : m[2];
+      const site = bluesky ? bluesky.site : (m[3] || "").toLowerCase();
+      if (site && !(sites == null ? void 0 : sites.includes(site)))
+        continue;
       if (start > last)
         out.push(document.createTextNode(text.slice(last, start)));
-      out.push(userPlaceholder(m[2], site));
+      out.push(userPlaceholder(name, site));
       last = m.index + m[0].length;
     }
     if (last < text.length)
@@ -17415,13 +17422,8 @@ var DWEditor = (() => {
     const $cursor = sel.$cursor;
     if ($cursor.parent.type.spec.code)
       return null;
-    const textBefore = $cursor.parent.textBetween(
-      Math.max(0, $cursor.parentOffset - 40),
-      $cursor.parentOffset,
-      "\0",
-      "\0"
-    );
-    const match = /(?:^|[\s(])@([\w-][\w.-]{0,39})$/.exec(textBefore);
+    const textBefore = $cursor.parent.textBetween(0, $cursor.parentOffset, "\0", "\0");
+    const match = /(?:^|[\s(])@([\w-][\w.-]*)$/.exec(textBefore);
     if (!match)
       return null;
     const from2 = $cursor.pos - match[1].length - 1;
@@ -17431,11 +17433,14 @@ var DWEditor = (() => {
     return name.toLowerCase().replace(/-/g, "_");
   }
   function suggestionsFor(query, sites) {
+    const bluesky = splitBlueskyMention(query);
+    if (bluesky && (sites == null ? void 0 : sites.includes(bluesky.site)))
+      return [{ ...bluesky, external: true }];
     const ext = /^([\w-]+)\.([\w.-]*)$/.exec(query);
     if (ext && sites && sites.length) {
       const uname = ext[1];
       const prefix = ext[2].toLowerCase();
-      const matched = sites.filter((d) => d.indexOf(prefix) == 0).sort().slice(0, MAX_ITEMS);
+      const matched = sites.filter((d) => d != "bsky" && d != "bsky.app" && d.startsWith(prefix)).sort().slice(0, MAX_ITEMS);
       if (matched.length)
         return matched.map((d) => ({ username: uname, site: d, external: true }));
     }

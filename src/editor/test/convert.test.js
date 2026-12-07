@@ -52,6 +52,13 @@ test("external @user.site mentions convert only for known sites", () => {
     assert.doesNotMatch(roundTrip("@bob.nowhere hi", { casual }), /<user/);
 });
 
+test("format conversion preserves the full handle in a Bluesky mention", () => {
+    const casual = { mentions: true, sites: ["bsky", "bsky.app", "bsky.social"] };
+    assert.match(roundTrip("@dreamwidth.org.bsky", { casual }), /<user name="dreamwidth\.org" site="bsky">/);
+    assert.match(roundTrip("@dreamwidth.org.bsky.app", { casual }), /<user name="dreamwidth\.org" site="bsky\.app">/);
+    assert.match(roundTrip("@writer.bsky.social", { casual }), /<user name="writer" site="bsky\.social">/);
+});
+
 test("markdown conversion keeps line breaks and mentions but does not link URLs", () => {
     const out = roundTrip("a\nb http://example.com @carol", {
         casual: { links: false, mentions: true, sites: [] },
