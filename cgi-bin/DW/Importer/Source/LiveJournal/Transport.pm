@@ -46,7 +46,7 @@ C<comment_body>) and returns its XML, or undef if it could not be fetched.
 =back
 
 A transport belongs to one job: it keeps the login session it makes for the comment
-export.
+export, and writes to the job's log why an XML-RPC attempt failed to get an answer.
 
 =cut
 
@@ -54,12 +54,18 @@ use strict;
 use warnings;
 
 use Digest::MD5 qw( md5_hex );
+use LWP::Protocol::http;
 use LWP::UserAgent;
 use XMLRPC::Lite;
 
 use DW::BlobStore;
 
-=head2 C<< DW::Importer::Source::LiveJournal::Transport->new( data => $import_data, [ dry_run => 1 ] ) >>
+# seconds; bounds the TCP/TLS connect only, not reads on an established connection
+our $CONNECT_TIMEOUT = 30;
+
+=head2 C<< DW::Importer::Source::LiveJournal::Transport->new( data => $import_data, %opts ) >>
+
+Options: C<dry_run>, and C<logger>, the job's L<DW::Importer::Logger>.
 
 In a dry run the transport reads the comment export cache if there is one but never writes
 it: a cache file made by a dry run would be trusted by the real import that follows.
@@ -68,7 +74,26 @@ it: a cache file made by a dry run would be trusted by the real import that foll
 
 sub new {
     my ( $class, %args ) = @_;
-    return bless { data => $args{data}, dry_run => $args{dry_run} }, $class;
+    return bless { data => $args{data}, dry_run => $args{dry_run}, logger => $args{logger} },
+        $class;
+}
+
+# runs $code with LWP giving up on a connect after $CONNECT_TIMEOUT. LWP's own timeout
+# covers reads too, so the socket gets the request's timeout back once it is connected.
+sub _with_connect_timeout {
+    my ($code) = @_;
+
+    my $new_socket = \&LWP::Protocol::http::_new_socket;
+    no warnings 'redefine';
+    local *LWP::Protocol::http::_new_socket = sub {
+        my ( $protocol, $host, $port, $timeout ) = @_;
+        my $connect = $timeout && $timeout < $CONNECT_TIMEOUT ? $timeout : $CONNECT_TIMEOUT;
+        my $sock    = $new_socket->( $protocol, $host, $port, $connect );
+        $sock->timeout($timeout);
+        return $sock;
+    };
+
+    return $code->();
 }
 
 # XML-RPC ---------------------------------------------------------------------------
@@ -88,7 +113,10 @@ sub _call_helper {
 
     # call out
     my $res;
-    eval { $res = $xmlrpc->call( $method, $req ); };
+    eval {
+        $res = _with_connect_timeout( sub { $xmlrpc->call( $method, $req ) } );
+    };
+    my $error = $@;
     if ( $res && $res->fault ) {
         return {
             fault       => 1,
@@ -100,6 +128,7 @@ sub _call_helper {
     # call the xmlrpc method to do the retry. However, if we're actually trying to
     # get a challenge we should call ourselves.
     unless ($res) {
+        $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $error );
         if ( $method eq 'LJ.XMLRPC.getchallenge' ) {
             return $self->_call_helper( $xmlrpc, $method, $req, $mode, $hash, $depth + 1 );
         }
@@ -109,6 +138,20 @@ sub _call_helper {
     }
 
     return $res->result;
+}
+
+sub _log_failed_attempt {
+    my ( $self, $xmlrpc, $method, $attempt, $error ) = @_;
+    return unless $self->{logger};
+
+    # no exception means the server answered with nothing, so say what it answered with
+    my $reason = $error || 'empty response: ' . ( $xmlrpc->transport->status // 'no status' );
+    $reason =~ s/\s+/ /g;
+
+    # an unparseable answer puts the whole response body in the exception
+    $reason = substr( $reason, 0, 500 ) . ' [cut]' if length $reason > 500;
+
+    $self->{logger}->log( 'XML-RPC %s attempt %d failed: %s', $method, $attempt, $reason );
 }
 
 # does the challenge response stuff so we never send the user's password or md5 digest
@@ -169,7 +212,7 @@ sub get {
     my ( $self, $url, %agent ) = @_;
 
     my $ua = LJ::get_useragent(%agent);
-    return $ua->get($url);
+    return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
 # comment export --------------------------------------------------------------------
@@ -223,7 +266,7 @@ sub comment_export {
     $request->push_header( Cookie => "ljsession=$session" );
 
     # try to get the response
-    my $response = $ua->request($request);
+    my $response = _with_connect_timeout( sub { $ua->request($request) } );
 
     # a redirect almost always means the source didn't accept our session and is
     # bouncing us to login -- log where it sent us so this is diagnosable from the logs.

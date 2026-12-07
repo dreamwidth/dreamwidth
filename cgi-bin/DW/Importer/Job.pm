@@ -149,7 +149,7 @@ sub logger_for {
     return DW::Importer::Logger->for_job(%args);
 }
 
-=head2 C<< $class->transport_for( $data, [ dry_run => 1 ] ) >>
+=head2 C<< $class->transport_for( $data, [ dry_run => 1, logger => $logger ] ) >>
 
 The object the job's source adapter does its network I/O through. Returns undef, so the
 adapter's own default is used; a source's worker base class overrides it. Setting
@@ -210,19 +210,21 @@ sub work {
 
     return $class->decline($job) unless $class->enabled($data);
 
+    my $logger = $class->logger_for(
+        job            => $job,
+        userid         => $data->{userid},
+        import_data_id => $data->{import_data_id},
+        item           => $item->{name},
+    );
+
     my $ctx = DW::Importer::Context->new(
         class     => $class,
         job       => $job,
         data      => $data,
         item      => $item,
         u         => LJ::load_userid( $data->{userid} ),
-        transport => $TRANSPORT || $class->transport_for($data),
-        logger    => $class->logger_for(
-            job            => $job,
-            userid         => $data->{userid},
-            import_data_id => $data->{import_data_id},
-            item           => $item->{name},
-        ),
+        transport => $TRANSPORT || $class->transport_for( $data, logger => $logger ),
+        logger    => $logger,
     );
 
     $ctx->{sink} = DW::Importer::Sink::Live->new( u => $ctx->u, data => $data );
@@ -344,14 +346,20 @@ sub _dry_run {
     my $u      = LJ::load_userid( $data->{userid} );
     my $live   = DW::Importer::Sink::Live->new( u => $u, data => $data );
 
+    my $logger = $args{logger} || DW::Importer::Logger->in_memory;
+    my $transport =
+           $args{transport}
+        || $TRANSPORT
+        || $class->transport_for( $data, dry_run => 1, logger => $logger );
+
     my $ctx = DW::Importer::Context->new(
         class     => $class,
         job       => DW::Importer::NullJob->new,
         data      => $data,
         item      => $item,
         u         => $u,
-        logger    => $args{logger} || DW::Importer::Logger->in_memory,
-        transport => $args{transport} || $TRANSPORT || $class->transport_for( $data, dry_run => 1 ),
+        logger    => $logger,
+        transport => $transport,
         sink      => DW::Importer::Sink::DryRun->new(
             live   => $live,
             report => $report,
