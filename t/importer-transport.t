@@ -1,8 +1,8 @@
 # t/importer-transport.t
 #
 # Tests what the real LiveJournal transport writes to the job's log when an XML-RPC
-# attempt goes wrong: the status line and error as they came. Apart from a refused
-# connection on this host, the replies are made up here.
+# attempt goes wrong (the status line and error as they came), and which of its requests
+# go through a configured proxy. Nothing here connects beyond this host.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -20,6 +20,7 @@ use warnings;
 use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
+use File::Temp;
 use HTTP::Response;
 use IO::Socket::INET;
 use LWP::UserAgent;
@@ -31,7 +32,7 @@ sub transport_and_logger {
     my ($hostname) = @_;
     my $logger     = DW::Importer::Logger->in_memory;
     my $transport  = DW::Importer::Source::LiveJournal::Transport->new(
-        data   => { hostname => $hostname, username => 'someone', password_md5 => 'x' },
+        data => { hostname => $hostname, username => 'someone', password_md5 => 'x', userid => 1 },
         logger => $logger,
     );
     return ( $transport, $logger );
@@ -126,6 +127,77 @@ my $result =
 
     my @logged = grep { /attempt 1: .*403 Forbidden/ } $logger->messages;
     is( scalar @logged, 2, 'both calls are logged' );
+}
+
+# which requests use a proxy ---------------------------------------------------------------
+
+# one request by each of the transport's three methods
+sub fetch_each_way {
+    my ($transport) = transport_and_logger('remote.example');
+
+    no warnings 'redefine';
+    local *DW::Importer::Source::LiveJournal::Transport::session = sub { 'a-session' };
+
+    # the real agent looks the target up in DNS before it connects
+    local *LJ::get_useragent = sub { return LWP::UserAgent->new };
+
+    $transport->xmlrpc('getusertags');
+    $transport->comment_export( 'comment_meta', 0, 1, sub { } );
+    $transport->get( 'http://someone.remote.example/data/foaf', role => 'userpic' );
+}
+
+{
+    # a stand-in proxy that notes each request line and refuses it
+    my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
+        or die "can't listen: $!";
+    my $seen = File::Temp->new;
+    my $pid  = fork // die "can't fork: $!";
+    unless ($pid) {
+        while ( my $client = $listener->accept ) {
+            my $request = <$client>;
+            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n" }
+            open my $fh, '>>', $seen->filename or die "can't note request: $!";
+            print $fh $request;
+            close $fh;
+            print $client "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+        }
+    }
+
+    local %LJ::IMPORTER_PROXY = ( 'remote.example' => 'http://127.0.0.1:' . $listener->sockport );
+    fetch_each_way();
+    kill 'TERM', $pid;
+    waitpid $pid, 0;
+
+    open my $fh, '<', $seen->filename or die "can't read requests: $!";
+    is_deeply(
+        [ map { /^(\S+ \S+)/ } <$fh> ],
+        [
+            ('CONNECT remote.example:443') x 4,
+            'CONNECT www.remote.example:443',
+            'CONNECT someone.remote.example:443',
+        ],
+        'the domain and its subdomains go through the proxy, http as https'
+    );
+}
+
+{
+    local %LJ::IMPORTER_PROXY = ( 'elsewhere.example' => 'http://127.0.0.1:1' );
+
+    # note where LWP connects, without connecting
+    my @connected;
+    no warnings 'redefine';
+    local *LWP::Protocol::http::_new_socket = sub {
+        my ( undef, $host, $port ) = @_;
+        push @connected, "$host:$port";
+        die "not connecting\n";
+    };
+    fetch_each_way();
+
+    is_deeply(
+        \@connected,
+        [ ('remote.example:443') x 4, 'www.remote.example:443', 'someone.remote.example:80' ],
+        'other domains are contacted directly, with the URL as it was'
+    );
 }
 
 done_testing();

@@ -49,6 +49,9 @@ A transport belongs to one job: it keeps the login session it makes for the comm
 export, and writes to the job's log what went wrong with each XML-RPC attempt that got no
 usable reply or a status other than 2xx.
 
+All three methods use a configured proxy for the source's domain; see
+L<DW::Importer::Proxy>.
+
 =cut
 
 use strict;
@@ -60,8 +63,10 @@ use LWP::UserAgent;
 use XMLRPC::Lite;
 
 use DW::BlobStore;
+use DW::Importer::Proxy;
 
-# seconds for the TCP connect, and again for the TLS handshake, of each address; not for reads
+# seconds for the TCP connect, and again for the TLS handshake, of each address; not for reads.
+# Through a proxy it covers the connect to the proxy; the tunnelled handshake does not get it.
 our $CONNECT_TIMEOUT = 30;
 
 =head2 C<< DW::Importer::Source::LiveJournal::Transport->new( data => $import_data, %opts ) >>
@@ -187,6 +192,7 @@ sub xmlrpc {
             SSL_version => 'TLSv1_2',
         },
     );
+    DW::Importer::Proxy->install( $xmlrpc->transport->proxy );    # SOAP's "proxy" is its agent
 
     my $chal;
     while ( !$chal ) {
@@ -226,6 +232,7 @@ sub get {
     my ( $self, $url, %agent ) = @_;
 
     my $ua = LJ::get_useragent(%agent);
+    DW::Importer::Proxy->install($ua);
     return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
@@ -276,6 +283,7 @@ sub comment_export {
     my $session = $self->session;
     my $ua      = LWP::UserAgent->new;
     $ua->max_redirect(0);
+    DW::Importer::Proxy->install($ua);
     my $request = HTTP::Request->new( GET => $url );
     $request->push_header( Cookie => "ljsession=$session" );
 

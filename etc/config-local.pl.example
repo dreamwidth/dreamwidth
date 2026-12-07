@@ -136,6 +136,15 @@
     #    pillowfort => [ '<base64 of the 32-byte public key>' ],
     #);
 
+    # HTTP forward proxies for import sources this site can't reach directly, keyed by domain.
+    # The importers send requests for that domain or any subdomain of it (XML-RPC, comment
+    # export, profile, friend and icon list pages, icon images) through the proxy, fetching
+    # http URLs as https, so it only has to allow CONNECT to port 443. Other hosts are
+    # contacted directly.
+    # %IMPORTER_PROXY = (
+    #    'livejournal.com' => 'http://proxy.example.com:3128',
+    #);
+
     # privileges for various email aliases in /admin/sendmail
     # make sure these map to existing support categories on your site
     %SENDMAIL_ACCOUNTS = (
