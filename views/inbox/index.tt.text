@@ -16,7 +16,7 @@
 
 .menu.delete_all.btn=Delete All
 
-.menu.delete.btn=Delete
+.menu.delete.btn=Delete Selected
 
 .menu.entries_and_comments=Entries and Comments
 
