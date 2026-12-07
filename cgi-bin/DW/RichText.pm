@@ -214,15 +214,18 @@ sub _strings {
     return \%strings;
 }
 
-# JSON for the comment forms' editor script (js/pages/comment/editor.js), which
-# the templates put in a data attribute of every page with a comment form, so it
-# holds only what's needed before rich text is chosen. $remote is the viewer, if
-# logged in.
+# JSON for the comment forms' editor script (js/pages/comment/editor.js), on
+# every page with a comment form, so it holds only what's needed before rich text
+# is chosen. $remote is the viewer, if logged in.
+#
+# The templates print it, unescaped, as the text of a <script> data block: the
+# script trusts what it finds only there, since the HTML cleaner never lets a
+# user write a <script> element. That's why "<" is escaped here.
 sub comment_config {
     my ($remote) = @_;
     my $lang = LJ::Lang::get_effective_lang();
 
-    return to_json(
+    my $json = to_json(
         {
             strings     => _strings( $lang, @page_strings ),
             resources   => "/__rpc_comment_editor?lang=" . LJ::eurl($lang),
@@ -235,6 +238,8 @@ sub comment_config {
             css => LJ::res_url('stc/css/components/dw-editor.css'),
         }
     );
+    $json =~ s/</\\u003c/g;
+    return $json;
 }
 
 # The rest of what the comment editor needs, fetched along with it: every label

@@ -14,6 +14,11 @@
  * Who the comment is from picks the toolbar: anonymous commenters get the
  * smaller one.
  *
+ * Entries and comments are on the same page, and can hold forms, ids and data
+ * attributes that look like ours. So the settings, including what to load, are
+ * read only from a <script> data block, which user HTML can't contain, and the
+ * form bound is the one around it.
+ *
  * Authors:
  *     Mark Smith <mark@qq.is>
  *
@@ -23,6 +28,10 @@
  * the same terms as Perl itself.  For a copy of the license, please reference
  * 'perldoc perlartistic' or 'perldoc perlgpl'.
  */
+
+// A global of its own from the start, so that an <img name="DWEditor">, say,
+// can't stand in for the editor before it has loaded.
+var DWEditor;
 
 (function () {
     var loads = {};         // url -> promise of what's there
@@ -80,14 +89,14 @@
         });
     }
 
-    // marker: the element in a comment form holding the editor's settings.
+    // marker: the script element in a comment form holding the editor's settings.
     function setup(marker) {
         var form = marker.closest('form');
         var textarea = form && form.querySelector('textarea[name="body"]');
         var select = form && form.querySelector('select[name="prop_editor"]');
         if (!textarea || !select) return;
 
-        var conf = JSON.parse(marker.dataset.dwCommentEditor);
+        var conf = JSON.parse(marker.textContent);
         var id = textarea.id;
         var lastFormat = select.value;
         var pending = null;         // { cancel: function } while loading
@@ -321,7 +330,7 @@
 
     function init() {
         Array.prototype.forEach.call(
-            document.querySelectorAll('[data-dw-comment-editor]'),
+            document.querySelectorAll('script[type="application/json"][data-dw-comment-editor]'),
             setup
         );
     }
