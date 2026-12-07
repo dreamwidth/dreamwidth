@@ -156,9 +156,6 @@ function mark_items(e, action, qid, func) {
                         });
                         // We've reloaded the view, so set the select-all checkbox to unchecked.
                         $('.check_all').prop("checked", false);
-                        // The new list has nothing checked, so reset the buttons now
-                        // (the steps below may return before doing so).
-                        check_selected();
                         break;
                     case 'mark_unread':
                         item_qids.forEach(function(qid) {
@@ -211,14 +208,18 @@ function mark_items(e, action, qid, func) {
 
                 // Steps we do no matter what
                 
-                // Navbar unread count
+                // Navbar unread count, absent if nothing was unread at page load
                 let unread = $("#Inbox_Unread_Count, #Inbox_Unread_Count_Menu");
-                if (!unread.length) return;
-                let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
-                unread[0].innerHTML = unread_count;
+                if (unread.length) {
+                    let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
+                    unread[0].innerHTML = unread_count;
+                }
 
-                // Update folder info
-                $("#inbox_folders").html(data.success.folders);
+                // Refresh counts without replacing the folder controls or Refresh link.
+                $(data.success.folders).find('.unread_count').each(function() {
+                    let folder = document.getElementById(this.parentElement.id);
+                    $(folder).children('.unread_count').text(this.textContent);
+                });
 
                 // reset buttons
                 check_selected();

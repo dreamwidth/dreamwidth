@@ -2,7 +2,8 @@
 #
 # DW::Importer::Proxy
 #
-# Sends importer requests for configured source domains through an HTTP proxy.
+# Sends importer requests for configured source domains through an HTTP proxy, and
+# makes them offer ALPN, which LiveJournal requires.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -18,7 +19,7 @@ package DW::Importer::Proxy;
 
 =head1 NAME
 
-DW::Importer::Proxy - reach import sources through an HTTP proxy
+DW::Importer::Proxy - reach import sources, through an HTTP proxy if configured
 
 =head1 SYNOPSIS
 
@@ -31,7 +32,10 @@ whose host is one of its domains, or a subdomain of one, through that domain's p
 redirects included. An http URL is fetched as https, so the proxy only ever sees CONNECT.
 Requests to other hosts go direct.
 
-With no entries, C<install> does not touch the agent.
+With no entries, requests go direct.
+
+Either way, the agent's TLS handshakes offer ALPN (C<http/1.1>). LiveJournal drops
+handshakes that don't, without replying.
 
 A proxy URL may carry credentials (C<http://user:password@host:port>, percent-encoded where
 needed), which LWP sends with the CONNECT as basic auth.
@@ -45,6 +49,7 @@ use URI;
 
 sub install {
     my ( $class, $ua ) = @_;
+    $ua->ssl_opts( SSL_alpn_protocols => ['http/1.1'] );
     $ua->add_handler( request_prepare => \&_route ) if %LJ::IMPORTER_PROXY;
 }
 

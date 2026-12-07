@@ -1,8 +1,8 @@
 # t/importer-transport.t
 #
 # Tests what the real LiveJournal transport writes to the job's log when an XML-RPC
-# attempt goes wrong (the status line and error as they came), and which of its requests
-# go through a configured proxy. Nothing here connects beyond this host.
+# attempt goes wrong (the status line and error as they came), which of its requests go
+# through a configured proxy, and that they offer ALPN. Nothing here connects beyond this host.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -213,6 +213,28 @@ sub fetch_each_way {
         \@connected,
         [ ('remote.example:443') x 4, 'www.remote.example:443', 'someone.remote.example:80' ],
         'other domains are contacted directly, with the URL as it was'
+    );
+}
+
+{
+    # LiveJournal drops TLS handshakes that offer no ALPN, proxy or not
+    local %LJ::IMPORTER_PROXY;
+
+    my @offered;
+    no warnings 'redefine';
+    local *LWP::Protocol::http::_new_socket = sub {
+        my ( $protocol, $host, $port ) = @_;
+        my %opts = $protocol->_extra_sock_opts;
+        push @offered, "$host:$port " . join( ',', @{ $opts{SSL_alpn_protocols} // [] } )
+            if $protocol->isa('LWP::Protocol::https');
+        die "not connecting\n";
+    };
+    fetch_each_way();
+
+    is_deeply(
+        \@offered,
+        [ ('remote.example:443 http/1.1') x 4, 'www.remote.example:443 http/1.1' ],
+        'every https connection offers ALPN'
     );
 }
 

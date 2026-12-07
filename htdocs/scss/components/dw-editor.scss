@@ -17,6 +17,8 @@
  * 'perldoc perlartistic' or 'perldoc perlgpl'.
  */
 
+@import "foundation/base";
+
 /* === ProseMirror base styles (from prosemirror-view/style/prosemirror.css) === */
 
 .ProseMirror {
@@ -127,6 +129,35 @@ img.ProseMirror-separator {
     // Markup carried through from an existing entry keeps its own style
     // attributes; keep position:fixed/absolute ones from escaping the editor.
     contain: paint;
+}
+
+/* Disregard a width left by desktop resizing when the form is narrow. */
+@media #{$small-only} {
+    #js-post-entry .dw-editor .ProseMirror {
+        min-width: 100%;
+        max-width: 100%;
+    }
+}
+
+/* The frame takes the box's width, so the toolbar follows. Inline-size
+ * containment keeps the toolbar and the entry's own content (a wide table or
+ * image) from setting that width. */
+@supports (contain: inline-size) {
+    @media #{$medium-up} {
+        #js-post-entry .dw-editor {
+            width: fit-content;
+            min-width: 100%;
+        }
+
+        #js-post-entry .dw-editor-toolbar {
+            contain: inline-size;
+        }
+
+        #js-post-entry .dw-editor .ProseMirror {
+            resize: both;
+            contain: paint inline-size;
+        }
+    }
 }
 
 .dw-editor .ProseMirror p {

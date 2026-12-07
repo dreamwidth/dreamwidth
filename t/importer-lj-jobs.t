@@ -41,6 +41,7 @@ my $host           = 'livejournal.com';
 
     package Test::NotFoundUA;
     sub new { return bless {}, shift }
+    sub ssl_opts { }
     sub get { return HTTP::Response->new( 404, 'Not Found' ) }
 }
 {

@@ -3,6 +3,8 @@
  * Foundation form defaults that the shared entry scripts bring with them,
  * and point the old field rules at the shared form's field IDs. */
 
+@import "foundation/base";
+
 .simple-mode-switch {
     font-size: 13px;
     margin: 0 0 .5em;
@@ -189,6 +191,15 @@
         border: none;
         font-size: medium;
         font-family: monospace;
+
+        /* Can be dragged wider than the form, past Foundation's cap on
+         * textareas; a small screen keeps it to the form. */
+        margin-right: 0;
+        max-width: none;
+
+        @media #{$small-only} {
+            max-width: 100%;
+        }
     }
 
     /* The rich text box is the entry body too: not the form's 13px. */
@@ -254,6 +265,18 @@
             width: 100%;
             margin-bottom: .5em;
             padding: .4em;
+        }
+    }
+}
+
+/* The frame follows an entry box dragged wider. It holds the rich editor too,
+ * so this needs the same containment support as the editor's own rules, or
+ * wide content in an entry would stretch it. */
+@supports (contain: inline-size) {
+    @media #{$medium-up} {
+        #updateForm #draft-container {
+            width: fit-content;
+            min-width: 100%;
         }
     }
 }

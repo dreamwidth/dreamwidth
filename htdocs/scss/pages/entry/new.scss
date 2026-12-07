@@ -34,6 +34,9 @@
 
     .entry-partial-width {
         .current-entry {
+            // Grows with an entry box dragged wider, so the panels beside it
+            // move below instead of covering it.
+            min-width: min-content;
             float: left;
             margin-right: $column-gutter / 2;
             width: grid-calc(8, 12);
@@ -183,6 +186,16 @@
         .secondary-actions {
             justify-content: flex-end;
         }
+    }
+}
+
+// The entry box can be dragged wider than the form, past Foundation's cap on
+// textareas. A small screen keeps it to the form (Lynx has no cap of its own).
+.current-entry #entry-body {
+    max-width: none;
+
+    @media #{$small-only} {
+        max-width: 100%;
     }
 }
 
