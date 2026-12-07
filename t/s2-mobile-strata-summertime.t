@@ -90,7 +90,7 @@ sub declarations {
 my %breakpoints    = ( strata => '45em', summertime => '51em' );
 my %desktop_sha256 = (
     strata     => '2940499451887f43f22c00e547bb328d81b7bcb78d2743f44f19701bb45074f8',
-    summertime => '4aef56c7d3982608f022110ecb2f237b85afc5513897e3418f8279bf9aed30ef',
+    summertime => '2413513ada67cecf8df3fd645ad8065eeefbd39cc3619a4a9dd4629afbac1217',
 );
 
 for my $layout (qw(strata summertime)) {

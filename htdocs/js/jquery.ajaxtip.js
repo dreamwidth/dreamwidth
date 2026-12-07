@@ -40,14 +40,22 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
 
         this.requests = [];
     },
-    _open: function() {
+    _open: function(event, target) {
         this._superApply( arguments );
 
-        // the tooltip copies its markup into a visually hidden live region for
-        // screen readers; those copies must not be reachable by keyboard
-        this.liveRegion.find( "a[href]" ).removeAttr( "href" );
-        this.liveRegion.find( "[tabindex]" ).removeAttr( "tabindex" );
-        this.liveRegion.find( "button, input, select, textarea" ).prop( "disabled", true );
+        var tooltipData = this._find( target );
+        if ( tooltipData ) this._announce( tooltipData.tooltip );
+    },
+    // The tooltip fills its visually hidden live region for screen readers only
+    // when it is created, so it misses content loaded later. Keep one copy of the
+    // current content there, which must not be reachable by keyboard.
+    _announce: function($tooltip) {
+        var $copy = $( "<div>" ).append( $tooltip.find( ".ui-tooltip-content" ).contents().clone() );
+        $copy.find( "[id], [name]" ).removeAttr( "id name" );
+        $copy.find( "a[href]" ).removeAttr( "href" );
+        $copy.find( "[tabindex]" ).removeAttr( "tabindex" );
+        $copy.find( "button, input, select, textarea" ).prop( "disabled", true );
+        this.liveRegion.empty().append( $copy );
     },
     close: function(event) {
         // a focused trigger keeps its tooltip when the pointer moves away
@@ -56,6 +64,7 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             return;
         }
         this._superApply( arguments );
+        this.liveRegion.empty();
     },
     // close everything except the target (if it was a tooltip)
     closeinactive: function($target) {
