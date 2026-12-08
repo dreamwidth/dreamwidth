@@ -32,6 +32,9 @@ use DW::User::Edges::WatchTrust::Loader;
 use DW::User::Edges::WatchTrust::UserHelper;
 use LJ::Global::Constants;
 
+# either edge may be added with created_ref => \$scalar, which gets 1 if the edge did not
+# exist before and 0 if it did
+
 # the watch edge simply adds one user's content to another user's watch page
 # and has no security implications whatsoever
 DW::User::Edges::define_edge(
@@ -133,6 +136,10 @@ sub _add_wt_edge {
         $mask |= ( $trust_edge->{mask} + 0 & ~( 7 << 61 ) );
     }
 
+    my @report = grep { $_->[0]->{created_ref} } ( [ $watch_edge, 1 << 61 ], [ $trust_edge, 1 ] );
+    _report_created( $dbh, [ $from_u->id, $to_u->id ], [ $fgcol, $bgcol, $mask ], @report )
+        if @report;
+
     # now add the row
     $dbh->do(
 'REPLACE INTO wt_edges (from_userid, to_userid, fgcolor, bgcolor, groupmask) VALUES (?, ?, ?, ?, ?)',
@@ -180,6 +187,32 @@ sub _add_wt_edge {
     DW::TaskQueue->dispatch(@jobs) if @jobs;
 
     return 1;
+}
+
+# Fills the created_ref of each [ edge options, bit ]. It does so by making the part of the
+# change that creates the row or sets the bit first: the rows each statement affects are what
+# that statement itself changed, so no other writer of the row can be mistaken for us. A
+# statement that fails reports nothing and is left for the write that follows to run into.
+sub _report_created {
+    my ( $dbh, $key, $values, @report ) = @_;
+
+    my $inserted = $dbh->do(
+        'INSERT IGNORE INTO wt_edges (from_userid, to_userid, fgcolor, bgcolor, groupmask) '
+            . 'VALUES (?, ?, ?, ?, ?)',
+        undef, @$key, @$values
+    );
+    return unless defined $inserted;
+
+    foreach (@report) {
+        my ( $edge, $bit ) = @$_;
+        my $changed = $inserted;
+        $changed = $dbh->do(
+            "UPDATE wt_edges SET groupmask = groupmask | $bit "
+                . "WHERE from_userid = ? AND to_userid = ? AND groupmask & $bit = 0",
+            undef, @$key
+        ) unless $inserted > 0;
+        ${ $edge->{created_ref} } = $changed > 0 ? 1 : 0 if defined $changed;
+    }
 }
 
 # internal method to delete an edge

@@ -47,13 +47,24 @@ $friends is a reference to an array of hashrefs, with each hashref with the foll
       groupmask => 1,       # groupmask
   }
 
+C<on_new> in C<$hashref>, if given, is called with 1 for each trust edge that did not exist.
+
 =cut
 
 sub merge_trust {
     my ( $class, $u, $opts, $friends ) = @_;
     foreach my $friend (@$friends) {
         my $to_u = LJ::load_userid( $friend->{userid} );
-        $u->add_edge( $to_u, trust => { mask => $friend->{groupmask}, nonotify => 1, } );
+        my $created;
+        $u->add_edge(
+            $to_u,
+            trust => {
+                mask     => $friend->{groupmask},
+                nonotify => 1,
+                $opts->{on_new} ? ( created_ref => \$created ) : (),
+            }
+        );
+        $opts->{on_new}->(1) if $created;
     }
 }
 

@@ -40,6 +40,7 @@ on:
         - expunge-users
         - import-eraser
         - import-scheduler
+        - importer-metrics
         - incoming-email
         - latest-feed
         - lazy-cleanup
@@ -330,6 +331,15 @@ jobs:
         uses: aws-actions/amazon-ecs-render-task-definition@v1
         with:
           task-definition: ".github/workflows/tasks/worker-import-scheduler-service.json"
+          container-name: ${{ env.CONTAINER_NAME }}
+          image: "${{ env.IMAGE_BASE }}@${{ github.event.inputs.tag }}"
+
+      - name: (importer-metrics) Render Amazon ECS task definition
+        if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == 'importer-metrics'
+        id: render-worker-container-importer-metrics
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ".github/workflows/tasks/worker-importer-metrics-service.json"
           container-name: ${{ env.CONTAINER_NAME }}
           image: "${{ env.IMAGE_BASE }}@${{ github.event.inputs.tag }}"
 
@@ -673,6 +683,14 @@ jobs:
           task-definition: ${{ steps.render-worker-container-import-scheduler.outputs.task-definition }}
           cluster: ${{ env.ECS_CLUSTER }}
           service: "worker-import-scheduler-service"
+
+      - name: (importer-metrics) Deploy to Amazon ECS service
+        if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == 'importer-metrics'
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition: ${{ steps.render-worker-container-importer-metrics.outputs.task-definition }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          service: "worker-importer-metrics-service"
 
       - name: (incoming-email) Deploy to Amazon ECS service
         if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == 'incoming-email'

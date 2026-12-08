@@ -30,7 +30,7 @@ DW::Worker::ContentImporter::Local::Userpics - Local data utilities for userpics
 These functions are all part of the Saving API and handle saving data to
 the local site.  These are not to be called outside of the import pipeline.
 
-=head2 C<< $class->import_userpics( $user, $errors, $default, $userpics ) >>
+=head2 C<< $class->import_userpics( $user, $errors, $default, $userpics, [ $log, $on_new ] ) >>
 
 Import the following userpics, default first, but only import the other
 ones if they *all* fit.  This will return an array of userpic IDs that were
@@ -41,7 +41,7 @@ $errors is an arrayref that errors will be appended to.
 =cut
 
 sub import_userpics {
-    my ( $class, $u, $errors, $default, $upics, $log ) = @_;
+    my ( $class, $u, $errors, $default, $upics, $log, $on_new ) = @_;
     $u = LJ::want_user($u)
         or croak 'invalid user object';
     $errors ||= [];
@@ -65,7 +65,7 @@ sub import_userpics {
 
         $log->( 'Attempting to import %d: %s', $pic->{id}, $pic->{src} );
 
-        if ( my $ret = $class->import_userpic( $u, $errors, $pic ) ) {
+        if ( my $ret = $class->import_userpic( $u, $errors, $pic, $on_new ) ) {
             $pending--;
             push @imported, $pic->{id};
 
@@ -98,7 +98,7 @@ sub import_userpics {
     return @imported;
 }
 
-=head2 C<< $class->import_userpic( $user, $errors, $userpic ) >>
+=head2 C<< $class->import_userpic( $user, $errors, $userpic, [ $on_new ] ) >>
 
 $userpic is a hashref representation of a single icon, with the following format:
 
@@ -116,10 +116,12 @@ $errors is an arrayref that errors will be appended to.
 
 This will return 0 if it failed, 1 if it suceeded, and 2 if it was an existing pic.
 
+$on_new, if given, is called with 1 if an icon was created.
+
 =cut
 
 sub import_userpic {
-    my ( $class, $u, $errors, $upic ) = @_;
+    my ( $class, $u, $errors, $upic, $on_new ) = @_;
     $u = LJ::want_user($u)
         or croak 'invalid user object';
 
@@ -158,11 +160,15 @@ sub import_userpic {
 
         }
         else {
-            $userpic = eval { LJ::Userpic->create( $u, data => \$data, nonotify => 1 ); };
+            my $created;
+            $userpic = eval {
+                LJ::Userpic->create( $u, data => \$data, nonotify => 1, created_ref => \$created );
+            };
             unless ($userpic) {
                 push @$errors, $identifier;
                 return 0;
             }
+            $on_new->(1) if $on_new && $created;
         }
     }
 

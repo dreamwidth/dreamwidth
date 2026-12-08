@@ -20,13 +20,19 @@ use warnings;
 use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
+use lib "$ENV{LJHOME}/t/lib";
+use DW::Test::Importer qw( metrics_of );
+use HTTP::Response;
 use LJ::Test qw( temp_user temp_comm );
+use LWP::UserAgent;
 use Storable qw( thaw );
+use TheSchwartz::Job;
 
 use DW::Importer::Job;
 use DW::Importer::Logger;
 use DW::Importer::Outcome;
 use DW::Importer::Registry;
+use DW::Importer::Source::LiveJournal::Transport;
 use DW::Logic::Importer;
 
 my $reg = 'DW::Importer::Registry';
@@ -96,9 +102,10 @@ END { $reg->unregister_source('jobtest') }
     sub funcname          { $_[0]->{funcname} }
     sub debug             { push @{ $_[0]->{debug} }, $_[1] }
     sub grabbed_until     { }
-    sub save              { }
+    sub save              { 1 }
     sub run_after         { $_[0]->{run_after} = $_[1] }
     sub declined          { $_[0]->{declined} = $_[1] }
+    sub was_declined      { $_[0]->{declined} }
     sub completed         { $_[0]->{state} = 'completed' }
     sub failed            { $_[0]->{state} = 'failed'; $_[0]->{message} = $_[1] }
     sub permanent_failure { $_[0]->{state} = 'permanent_failure'; $_[0]->{message} = $_[1] }
@@ -106,14 +113,14 @@ END { $reg->unregister_source('jobtest') }
 
 # an import for $u as the scheduler leaves it: the first item queued
 sub setup {
-    my ($u) = @_;
+    my ( $u, $hostname ) = @_;
     my $dbh = LJ::get_db_writer();
     $dbh->do(
 'INSERT INTO import_data (userid, import_data_id, hostname, username, password_md5, options) '
             . 'VALUES (?, 1, ?, ?, ?, ?)',
         undef,
         $u->id,
-        'remote.example',
+        $hostname // 'remote.example',
         'someone',
         'x',
         Storable::nfreeze( { chosen => 'yes' } )
@@ -391,6 +398,254 @@ foreach my $how (qw( ok fail temp_fail )) {
     run_job( $u, 'jt_first', sub { $_[1]->log( 'found %d things', 3 ); $_[1]->ok } );
     ok( ( grep { $_ eq 'found 3 things' } $Test::Importer::Base::LOGGER->messages ),
         'ctx->log writes to the logger' );
+}
+
+# metrics --------------------------------------------------------------------------------
+
+my ( $completed, $duration ) =
+    ( 'dw.worker.importer.job_completed', 'dw.worker.importer.job_duration_seconds' );
+
+# each way a job ends is counted once, with a duration under the same labels
+foreach my $case (
+    [ 'ok',   sub { $_[0]->ok },            0, 'ok',   '' ],
+    [ 'fail', sub { $_[0]->fail('Broke') }, 0, 'fail', ' reason:other' ],
+    [
+        'temp_fail', sub { $_[0]->temp_fail('500 read timeout') }, 0, 'temp_fail',
+        ' reason:timeout'
+    ],
+    [
+        'temp_fail on its last retry',
+        sub { $_[0]->temp_fail('XMLRPC failure: busy') },
+        2, 'fail', ' reason:source_error'
+    ],
+    )
+{
+    my ( $name, $behave, $failures, $result, $reason ) = @$case;
+    my $u = temp_user();
+    setup( $u, 'livejournal.com' );
+
+    my @sent = metrics_of(
+        sub {
+            run_job( $u, 'jt_first', sub { $behave->( $_[1] ) }, failures => $failures );
+        }
+    );
+    my $labels = "item:jt_first result:$result hostname:livejournal.com";
+    is_deeply(
+        \@sent,
+        [ "+1 $completed $labels$reason", "$duration $labels" ],
+        "$name is counted and timed once, as $result"
+    );
+}
+
+# a cancel while running is counted as one, and nothing else
+{
+    my $u = temp_user();
+    setup($u);
+    my @sent = metrics_of(
+        sub {
+            run_job( $u, 'jt_first', sub { cancel_item( $u, 'jt_first' ); $_[1]->ok } );
+        }
+    );
+    my $labels = 'item:jt_first result:cancelled hostname:unknown';
+    is_deeply(
+        \@sent,
+        [ "+1 $completed $labels", "$duration $labels" ],
+        'a cancel is counted, and a hostname that is no source is not sent'
+    );
+}
+
+# a declined job says which item and source, and is timed
+{
+    my $u = temp_user();
+    setup( $u, 'livejournal.com' );
+    $enabled = 0;
+    my @sent = metrics_of(
+        sub {
+            run_job( $u, 'jt_first', sub { $_[1]->ok } );
+        }
+    );
+    $enabled = 1;
+
+    my $labels = 'item:jt_first result:decline hostname:livejournal.com';
+    is_deeply( \@sent, [ "+1 $completed $labels", "$duration $labels" ], 'a decline is counted' );
+}
+
+# an end that was not recorded is not counted
+{
+    my $u = temp_user();
+    setup($u);
+    my $job;
+    my @sent = metrics_of(
+        sub {
+            my $do = \&DBI::db::do;
+            no warnings 'redefine';
+            local *DBI::db::do = sub {
+                goto &$do unless $_[1] =~ /^UPDATE import_items SET status/;
+                return $_[0]->set_err( undef, undef );
+            };
+            $job = run_job( $u, 'jt_first', sub { $_[1]->ok } );
+        }
+    );
+    is( $job->{state}, 'completed', 'a job whose status write fails still completes' );
+    is_deeply( \@sent, [], 'but is not counted' );
+
+    no warnings 'redefine';
+    local *Test::FakeJob::failed = sub { return 0 };
+    my $v = temp_user();
+    setup($v);
+    @sent = metrics_of(
+        sub {
+            run_job( $v, 'jt_first', sub { $_[1]->temp_fail('x') } );
+        }
+    );
+    is_deeply( \@sent, [], 'nor is a retry the queue did not take' );
+}
+
+# against a real TheSchwartz job, whose return values decide whether a retry or decline counts
+{
+
+    package Test::Importer::Queued;
+
+    sub run {
+        my ( $item, $u, $behave ) = @_;
+        my $class  = DW::Importer::Registry->item($item)->{class};
+        my $client = LJ::theschwartz();
+        my $handle = $client->insert(
+            TheSchwartz::Job->new(
+                funcname => $class,
+                arg      => { userid => $u->id, import_data_id => 1 }
+            )
+        ) or die 'could not queue the job';
+        local $Test::Importer::Base::BEHAVE = $behave;
+        $class->work( $client->lookup_job( $handle->as_string ) );
+    }
+
+    package main;
+
+    foreach my $result (qw( ok temp_fail fail decline )) {
+        my $u = temp_user();
+        setup($u);
+        $enabled = $result ne 'decline';
+        my @sent = metrics_of(
+            sub {
+                Test::Importer::Queued::run(
+                    'jt_first',
+                    $u,
+                    sub {
+                        die 'ran' if $result eq 'decline';
+                        return $result eq 'ok' ? $_[1]->ok : $_[1]->$result('Broke');
+                    }
+                );
+            }
+        );
+        $enabled = 1;
+        is( scalar( grep { /^\+1 \Q$completed\E .* result:$result\b/ } @sent ),
+            1, "$result of a queued job is counted" );
+    }
+}
+
+# outcome handlers called outside work() have nothing to time
+{
+    my $u = temp_user();
+    setup($u);
+    my $data = Test::Importer::First->import_data( $u->id, 1 );
+    my @sent = metrics_of(
+        sub {
+            Test::Importer::First->ok( $data, 'jt_first', Test::FakeJob->new, 0 );
+        }
+    );
+    is_deeply(
+        \@sent,
+        ["+1 $completed item:jt_first result:ok hostname:unknown"],
+        'counted but not timed'
+    );
+}
+
+# nothing about the user or the message becomes a label
+{
+    my $u = temp_user();
+    setup($u);
+    my @sent = metrics_of(
+        sub {
+            run_job(
+                $u,
+                'jt_first',
+                sub {
+                    $_[1]->fail( 'Username or password for %s rejected by %d', $u->user, $u->id );
+                }
+            );
+        }
+    );
+    my ( $name, $id ) = ( $u->user, $u->id );
+    ok( @sent && !( grep { /\Q$name\E|:$id\b/ } @sent ), 'no label has the user in it' );
+    like( $sent[0], qr/reason:auth$/, 'only the reason the message was sorted into' );
+}
+
+# a stats failure changes nothing about the job
+{
+    my $u = temp_user();
+    setup($u);
+    my $job;
+    {
+        no warnings 'redefine';
+
+        # only the importer's own: others are sent from inside what a job does
+        local *DW::Stats::increment = sub { die "stats are broken\n" if $_[0] =~ /importer/ };
+        local *DW::Stats::timing    = sub { die "stats are broken\n" if $_[0] =~ /importer/ };
+        $job = run_job( $u, 'jt_first', sub { $_[1]->ok } );
+    }
+    is( status_of( $u, 'jt_first' ), 'succeeded', 'the item still succeeds' );
+    is( $job->{state}, 'completed', 'and the job completes' );
+}
+
+# a dry run sends nothing, even through a transport that would
+{
+    my $u = temp_user();
+    setup( $u, 'livejournal.com' );
+
+    # dry_run loads the item's class, which here is part of this file
+    local $INC{'Test/Importer/First.pm'} = __FILE__;
+    no warnings 'redefine';
+    local *LJ::get_useragent       = sub { return LWP::UserAgent->new };
+    local *LWP::UserAgent::request = sub { return HTTP::Response->new( 200, 'OK' ) };
+    local $Test::Importer::Base::BEHAVE =
+        sub { $_[1]->transport->get('http://livejournal.com/'); $_[1]->ok };
+
+    my @sent = metrics_of(
+        sub {
+            DW::Importer::Job->dry_run(
+                item           => 'jt_first',
+                userid         => $u->id,
+                import_data_id => 1,
+                transport      => DW::Importer::Source::LiveJournal::Transport->new(
+                    data => { hostname => 'livejournal.com' }
+                ),
+            );
+        }
+    );
+    is_deeply( \@sent, [], 'no metrics from a dry run' );
+}
+
+# failure messages are sorted into a fixed set of reasons
+foreach my $case (
+    [ source_error => 'XMLRPC failure: Server is too busy' ],
+    [ connect      => 'XMLRPC failure: Failed to connect to the server too many times.' ],
+    [ source_error => 'Error fetching comment metadata from server.' ],
+    [ source_error => 'Error fetching comment body data from server.' ],
+    [
+        timeout => 'Could not import icons for someone: '
+            . 'Failed retrieving page (500 Client timed out request).'
+    ],
+    [ source_error => 'Unable to load FOAF data for someone.livejournal.com.' ],
+    [ auth         => 'Username or password for someone rejected by livejournal.com.' ],
+    [ db           => 'Database handle unavailable [user someone]' ],
+    [ connect      => 'Failed to connect to the server too many times.' ],
+    [ other        => 'Failure running job: Can\'t use an undefined value as a HASH reference' ],
+    [ db           => 'Failure running job: unable to connect to database at Local.pm line 1.' ],
+    )
+{
+    my ( $reason, $message ) = @$case;
+    is( DW::Importer::Job->failure_reason($message), $reason, "$reason: $message" );
 }
 
 done_testing();

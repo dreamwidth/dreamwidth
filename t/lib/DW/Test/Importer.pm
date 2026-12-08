@@ -28,7 +28,7 @@ use warnings;
 use Digest::MD5 qw( md5_hex );
 
 use base 'Exporter';
-our @EXPORT_OK = qw( snapshot );
+our @EXPORT_OK = qw( snapshot metrics_of );
 
 # cluster tables and the column that says which user the row belongs to
 my %CLUSTER_TABLES = (
@@ -57,6 +57,33 @@ my %CLUSTER_TABLES = (
 # tables that are not per user, so the whole table is counted
 my @GLOBAL_TABLES =
     qw( user import_usermap identitymap import_items import_status userinterests userpic2 userprop userproplite );
+
+=head2 C<< metrics_of( sub { ... } ) >>
+
+Runs the code and returns the importer metrics it sent, in order, each as
+C<"$metric $tags">: counters as C<"+$count $metric ...">, gauges as C<"$metric=$level ...">.
+Timings have no value, which varies.
+
+=cut
+
+sub metrics_of {
+    my ($code) = @_;
+
+    my @sent;
+    my $note = sub {
+        my ( $metric, $text, $tags ) = @_;
+        push @sent, join( ' ', $text, @{ $tags || [] } ) if $metric =~ /importer/;
+    };
+
+    no warnings 'redefine';
+    local *DW::Stats::enabled   = sub { 1 };
+    local *DW::Stats::increment = sub { $note->( $_[0], "+$_[1] $_[0]", $_[2] ) };
+    local *DW::Stats::timing    = sub { $note->( $_[0], $_[0], $_[2] ) };
+    local *DW::Stats::gauge     = sub { $note->( $_[0], "$_[0]=$_[1]", $_[2] ) };
+
+    $code->();
+    return @sent;
+}
 
 =head2 C<< snapshot( $u ) >>
 

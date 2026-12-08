@@ -21,11 +21,13 @@ use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use lib "$ENV{LJHOME}/t/lib";
-use DW::Test::Importer qw( snapshot );
+use DW::Test::Importer qw( metrics_of snapshot );
+use HTTP::Response;
 use LJ::Comment;
 use LJ::Entry;
 use LJ::Tags;
 use LJ::Test qw( temp_user );
+use LWP::UserAgent;
 
 use DW::Importer::Report;
 use DW::Importer::Sink;
@@ -259,6 +261,123 @@ sub comment {
     is( ( $report->warnings )[0]->{text},     'careful', 'and warnings' );
     is( ( $report->orphans )[0]->{parent_id}, 3,         'and orphans' );
     is( ( $report->unmapped )[0]->{entry_id}, 9, 'and comments on entries that are not imported' );
+}
+
+# new records are counted as they are written, and only new ones
+{
+    my $u    = temp_user();
+    my $sink = DW::Importer::Sink::Live->new(
+        u    => $u,
+        data => { userid => $u->id, import_data_id => 1, hostname => 'livejournal.com' },
+        item => 'lj_entries',
+    );
+    my $one = "+1 dw.importer.items_imported item:lj_entries hostname:livejournal.com";
+
+    my $res;
+    my @sent = metrics_of(
+        sub {
+            ( undef, $res ) = $sink->post_entry( entry("$host/someone/256"), errors => [] );
+            $sink->post_entry( entry("$host/someone/256"), errors => [] );
+            $sink->post_entry( entry("$host/someone/512"), errors => [] );
+        }
+    );
+    is_deeply( \@sent, [ $one, $one ], 'entries: the one posted before is not counted again' );
+
+    my $id;
+    @sent = metrics_of(
+        sub {
+            $id = $sink->insert_comment( comment( jitemid => $res->{itemid} ) );
+            $sink->update_comment( { id => $id, parentid => 0, props => {} }, \my $err );
+        }
+    );
+    is_deeply( \@sent, [$one], 'comments: an update is not counted' );
+
+    my @tags = map { { name => $_, display => 1 } } qw( travel food );
+    @sent = metrics_of( sub { $sink->merge_tags( [ $tags[0] ] ) } );
+    is_deeply( \@sent, [$one], 'tags: a new one is counted' );
+    @sent = metrics_of( sub { $sink->merge_tags( \@tags ) } );
+    is_deeply( \@sent, [$one], 'and on a repeat only the other new one' );
+
+    my ( $old, $new, $watched ) = ( temp_user(), temp_user(), temp_user() );
+    $u->add_edge( $watched, watch => { nonotify => 1 } );
+    @sent = metrics_of( sub { $sink->merge_trust( [ { userid => $old->id, groupmask => 2 } ] ) } );
+    is_deeply( \@sent, [$one], 'friends: a new trust edge is counted' );
+    @sent = metrics_of(
+        sub {
+            $sink->merge_trust(
+                [ map { { userid => $_->id, groupmask => 4 } } $old, $new, $watched ] );
+        }
+    );
+    is_deeply( \@sent, [ $one, $one ], 'only the edges that did not exist' );
+    ok( $u->trusts($_), 'trusted: ' . $_->user ) foreach $old, $new, $watched;
+    is( $u->trustmask($old), 5, 'an existing edge still gets the new groups' );
+    ok( $u->watches($watched), 'and a watch edge is kept' );
+
+    open my $fh, '<', "$ENV{LJHOME}/t/data/userpics/good.jpg" or die $!;
+    my $jpg = do { local $/; <$fh> };
+    open $fh, '<', "$ENV{LJHOME}/t/data/userpics/good.png" or die $!;
+    my $png = do { local $/; <$fh> };
+
+    no warnings 'redefine';
+    local *LWP::UserAgent::get = sub {
+        return HTTP::Response->new( 200, 'OK', [], $_[1] =~ /jpg$/ ? $jpg : $png );
+    };
+    local *LJ::get_useragent = sub { return LWP::UserAgent->new };
+    my @pics =
+        map { { id => $_->[0], src => "http://p/$_->[1]", keywords => [ $_->[1] ] } }[ 1, 'a.jpg' ],
+        [ 2, 'b.png' ];
+
+    @sent = metrics_of(
+        sub {
+            $sink->import_userpics( [], undef, [ $pics[0] ], sub { } );
+        }
+    );
+    is_deeply( \@sent, [$one], 'icons: a new one is counted' );
+    my @imported;
+    @sent = metrics_of(
+        sub {
+            @imported = $sink->import_userpics( [], undef, \@pics, sub { } );
+        }
+    );
+    is_deeply( \@sent, [$one], 'and on a repeat only the other new one' );
+    is_deeply( \@imported, [ 1, 2 ], 'both being imported' );
+
+    # one that appears between the importer's look and create's own is not new
+    my $racer = temp_user();
+    my $other = DW::Importer::Sink::Live->new( u => $racer, data => {}, item => 'lj_userpics' );
+    LJ::Userpic->create( $racer, data => \$jpg );
+    my $find  = \&LJ::Userpic::new_from_md5;
+    my $looks = 0;
+    local *LJ::Userpic::new_from_md5 = sub { return $looks++ ? $find->(@_) : undef };
+    @sent = metrics_of(
+        sub {
+            $other->import_userpics( [], undef, [ $pics[0] ], sub { } );
+        }
+    );
+    ok( $looks >= 2, 'create looked again' );
+    is_deeply( \@sent, [], 'an icon create found already there is not counted' );
+}
+
+# the edge writer says which of the two edges a call created
+{
+    my ( $from, $to ) = ( temp_user(), temp_user() );
+    my $add = sub {
+        my %created;
+        $from->add_edge( $to, map { $_ => { nonotify => 1, created_ref => \$created{$_} } } @_ );
+        return \%created;
+    };
+
+    is_deeply( $add->('watch'), { watch => 1 }, 'a new watch edge' );
+    is_deeply( $add->( 'watch', 'trust' ), { watch => 0, trust => 1 }, 'and then a trust edge' );
+    is_deeply( $add->( 'watch', 'trust' ), { watch => 0, trust => 0 }, 'neither the next time' );
+    ok( $from->watches($to) && $from->trusts($to), 'both are there' );
+
+    $from->remove_edge( $to, watch => { nonotify => 1 }, trust => { nonotify => 1 } );
+    is_deeply(
+        $add->( 'watch', 'trust' ),
+        { watch => 1, trust => 1 },
+        'both, from nothing, at once'
+    );
 }
 
 done_testing();

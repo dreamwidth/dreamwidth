@@ -36,6 +36,7 @@ use Storable qw( nfreeze thaw );
 use base 'DW::Importer::Sink';
 
 use DW::External::Account;
+use DW::Importer::Metrics;
 use DW::Search;
 use DW::Task::SearchCopier;
 use DW::TaskQueue;
@@ -47,13 +48,20 @@ use DW::Worker::ContentImporter::Local::Tags;
 use DW::Worker::ContentImporter::Local::TrustGroups;
 use DW::Worker::ContentImporter::Local::Userpics;
 
-=head2 C<< DW::Importer::Sink::Live->new( u => $u, data => $import_data ) >>
+=head2 C<< DW::Importer::Sink::Live->new( u => $u, data => $import_data, item => $name ) >>
+
+C<item> is the job's item, under which the new records it writes are counted.
 
 =cut
 
 sub new {
     my ( $class, %args ) = @_;
-    return bless { u => $args{u}, data => $args{data}, comment_cache => {} }, $class;
+    return bless {
+        u             => $args{u},
+        data          => $args{data},
+        item          => $args{item},
+        comment_cache => {}
+    }, $class;
 }
 
 sub u    { $_[0]->{u} }
@@ -61,12 +69,23 @@ sub data { $_[0]->{data} }
 
 # writes ---------------------------------------------------------------------------------
 
+sub _count_new {
+    my ( $self, $count ) = @_;
+    DW::Importer::Metrics->increment(
+        'dw.importer.items_imported', $count,
+        item     => $self->{item},
+        hostname => $self->{data}->{hostname}
+    );
+}
+
 sub post_entry {
     my ( $self, $entry, %opts ) = @_;
 
     my $posteru = $opts{posterid} ? LJ::load_userid( $opts{posterid} ) : undef;
-    return DW::Worker::ContentImporter::Local::Entries->post_event( $self->{data},
+    my @posted  = DW::Worker::ContentImporter::Local::Entries->post_event( $self->{data},
         $self->entry_map, $self->{u}, $posteru, $entry, $opts{errors} );
+    $self->_count_new(1) if $posted[0];
+    return @posted;
 }
 
 sub update_entry_icon {
@@ -84,8 +103,10 @@ sub update_entry_icon {
 
 sub insert_comment {
     my ( $self, $comment, $errref ) = @_;
-    return DW::Worker::ContentImporter::Local::Comments->insert_comment( $self->{u}, $comment,
-        $errref, $self->{comment_cache} );
+    my $talkid = DW::Worker::ContentImporter::Local::Comments->insert_comment( $self->{u},
+        $comment, $errref, $self->{comment_cache} );
+    $self->_count_new(1) if $talkid;
+    return $talkid;
 }
 
 sub update_comment {
@@ -96,7 +117,8 @@ sub update_comment {
 
 sub merge_tags {
     my ( $self, $tags ) = @_;
-    return DW::Worker::ContentImporter::Local::Tags->merge_tags( $self->{u}, $tags );
+    return DW::Worker::ContentImporter::Local::Tags->merge_tags( $self->{u}, $tags,
+        sub { $self->_count_new(@_) } );
 }
 
 sub merge_trust_groups {
@@ -120,7 +142,13 @@ sub save_groupmap {
 
 sub merge_trust {
     my ( $self, $friends ) = @_;
-    return DW::Worker::ContentImporter->merge_trust( $self->{u}, {}, $friends );
+    return DW::Worker::ContentImporter->merge_trust(
+        $self->{u},
+        {
+            on_new => sub { $self->_count_new(@_) }
+        },
+        $friends
+    );
 }
 
 sub merge_interests {
@@ -136,7 +164,7 @@ sub merge_bio {
 sub import_userpics {
     my ( $self, $errors, $default, $pics, $log ) = @_;
     return DW::Worker::ContentImporter::Local::Userpics->import_userpics( $self->{u}, $errors,
-        $default, $pics, $log );
+        $default, $pics, $log, sub { $self->_count_new(@_) } );
 }
 
 sub identity_user {
