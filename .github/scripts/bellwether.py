@@ -8,10 +8,16 @@ triage has already checked. A /fix that triage hasn't run yet holds the merge.
 It also keeps the PR's `bw:` status label in step with what it decides.
 
 Bellwether's triage runs elsewhere: it reviews and tests each PR, then keeps
-one status comment on it. That comment carries a hidden state line saying
-which commit it checked and whether that commit passed. This script trusts
-only comments written by the Bellwether app, never checks out or runs PR code,
-and re-checks CI, the head commit and main right before merging.
+a status comment on it. That comment carries a hidden state line saying which
+commit it checked and whether that commit passed. This script trusts only
+comments written by the Bellwether app, never checks out or runs PR code, and
+re-checks CI, the head commit and main right before merging.
+
+A status comment is edited in place only until a person replies or the PR is
+pushed. The next change then goes in a new status comment, and the old one gets
+a line linking to it. A new one posted here is made from the newest one triage
+wrote, with its state line marked `copy`; only the states triage wrote itself
+are acted on.
 
 Usage: bellwether.py event        handle the GitHub event in $GITHUB_EVENT_PATH
        bellwether.py pr N         evaluate one PR
@@ -51,7 +57,12 @@ NEXT_START, NEXT_END = "<!-- bellwether:next -->", "<!-- /bellwether:next -->"
 NEXT = re.compile(re.escape(NEXT_START) + r".*?" + re.escape(NEXT_END), re.S)
 # `/fix` asks triage to fix review items on the branch; `/fix++` also approves.
 COMMAND = re.compile(r"^\s*/(approve|lgtm|merge|hold|unhold|fix\+\+|fix)(?!\w)", re.I | re.M)
-FOOTER = "I keep this comment up to date. New commits start the checks over."
+SUPERSEDED = "Superseded by [this newer status]("
+SUPERSEDED_LINE = re.compile(r"\A" + re.escape(SUPERSEDED) + r"[^)\n]*\)\r?\n\r?\n")
+# An `@login` that notifies. A word joiner after the `@` makes it inert.
+MENTION = re.compile(r"(?<![\w@/`])@([A-Za-z0-9][A-Za-z0-9-]*)\b")
+INERT = "@\u2060"
+HTML_COMMENT = re.compile(r"(<!--.*?-->)", re.S)
 DRY_RUN = "--dry-run" in sys.argv
 # GitHub's API sometimes answers 5xx or times out for a moment. Reads are retried with backoff;
 # writes are not, since a write that timed out may have happened (merge checks for that itself).
@@ -178,19 +189,84 @@ def can_write(user):
     return _writers[user]
 
 
-def status_comment(number):
-    """Bellwether's status comment on a PR and the state it records, or (None, None)."""
-    for c in reversed(paged(f"/repos/{REPO}/issues/{number}/comments")):
-        if c["user"]["login"] == BOT and MARKER in (c["body"] or ""):
-            m = STATE.search(c["body"])
-            try:
-                return c, json.loads(m.group(1)) if m else None
-            except ValueError:
-                return c, None
-    return None, None
+def current_state(comment):
+    """The state line's JSON as written, or None."""
+    m = STATE.search(comment["body"] or "")
+    return m.group(1) if m else None
 
 
-def commands(pr, since, fixes_done=(), go_since=None):
+def parse_state(raw):
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+
+
+def is_person(item):
+    return (item.get("user") or {}).get("type") == "User"
+
+
+def statuses_in(comments):
+    """Bellwether's status comments among a PR's comments, oldest first; the newest is the one shown
+    and edited."""
+    return sorted((c for c in comments
+                   if c["user"]["login"] == BOT and MARKER in (c["body"] or "")),
+                  key=lambda c: c["id"])
+
+
+def list_statuses(number):
+    return statuses_in(paged(f"/repos/{REPO}/issues/{number}/comments"))
+
+
+def status_comments(number):
+    """`list_statuses`, after giving each one that a newer one replaced a line linking to the next,
+    if it lacks it. That is best effort: a failure is logged, and a later call tries again."""
+    found = list_statuses(number)
+    if DRY_RUN:
+        return found
+    for old, new in zip(found, found[1:]):
+        if old["body"].startswith(SUPERSEDED):
+            continue
+        try:
+            path = f"/repos/{REPO}/issues/comments/{old['id']}"
+            # Read again: it may have been edited, or linked, since the list was read.
+            body = api("GET", path)["body"]
+            if not body.startswith(SUPERSEDED):
+                body = api("PATCH", path,
+                           {"body": f"{SUPERSEDED}{new['html_url']})\n\n{body}"})["body"]
+            old["body"] = body
+        except Exception as e:
+            print(f"  couldn't mark status comment {old['id']} superseded: {e!r}")
+    return found
+
+
+def triage_source(statuses):
+    """The status comment triage last wrote: the newest one that isn't a copy, or None."""
+    return next((c for c in reversed(statuses)
+                 if not parse_state(current_state(c)).get("copy")), None)
+
+
+def triage_state(statuses):
+    """The state line triage last wrote, or None."""
+    source = triage_source(statuses)
+    return current_state(source) if source else None
+
+
+def status_comment(number, repair=True):
+    """The PR's newest status comment and the state triage last recorded, or (None, None). Without
+    `repair`, nothing is written.
+
+    The comment also carries the PR number (`pr`) and that state line (`triage_state`), which
+    `set_next` checks are still current."""
+    statuses = (status_comments if repair else list_statuses)(number)
+    if not statuses:
+        return None, None
+    raw = triage_state(statuses)
+    comment = {**statuses[-1], "pr": number, "triage_state": raw}
+    return comment, parse_state(raw) or None
+
+
+def commands(pr, since, fixes_done=(), go_since=None, comments=None, reviews=None):
     """Maintainers' go-aheads on the current head, whether the PR is on hold, who has requested
     changes, and who has a `/fix` that triage hasn't dealt with yet.
 
@@ -203,11 +279,14 @@ def commands(pr, since, fixes_done=(), go_since=None):
     then would merge the commit without the fix, so the PR waits for triage to push it.
 
     `go_since`, when later than `since`, is when a `/fix` on this head failed: go-aheads from before
-    it asked for the fix, so only later ones count."""
+    it asked for the fix, so only later ones count.
+
+    `comments` and `reviews` are the PR's, when the caller has just read them."""
     since = parse_time(since)
     go_since = max(since, parse_time(go_since)) if go_since else since
     go, hold, fixing = [], None, []
-    comments = paged(f"/repos/{REPO}/issues/{pr['number']}/comments")
+    if comments is None:
+        comments = paged(f"/repos/{REPO}/issues/{pr['number']}/comments")
     for c in sorted(comments, key=lambda c: parse_time(c["updated_at"])):
         who = c["user"]["login"]
         found = [m.lower() for m in COMMAND.findall(c["body"] or "")]
@@ -224,7 +303,9 @@ def commands(pr, since, fixes_done=(), go_since=None):
             elif cmd == "unhold":
                 hold = None
     latest = {}
-    for r in paged(f"/repos/{REPO}/pulls/{pr['number']}/reviews"):
+    if reviews is None:
+        reviews = paged(f"/repos/{REPO}/pulls/{pr['number']}/reviews")
+    for r in reviews:
         who = (r.get("user") or {}).get("login")
         if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[who] = r  # the API lists reviews oldest first
@@ -337,50 +418,142 @@ def ci_state(sha, ignore, required):
     return "passing"
 
 
+def branch_commit(ref):
+    """The commit a branch is at, read from the branch itself: a PR's `base.sha` can lag behind."""
+    got = api("GET", f"/repos/{REPO}/git/ref/heads/{urllib.parse.quote(ref)}")
+    return got["object"]["sha"]
+
+
 def main_drift(state, base_ref):
-    """Files the PR touches that main has changed since Bellwether's tests ran on it."""
+    """Files the PR touches that main has changed since Bellwether's tests ran on it, and the
+    commit of main they were compared with."""
+    tip = branch_commit(base_ref)
     if not state.get("base"):
-        return ["(no record of the tested base)"]
-    cmp = api("GET", f"/repos/{REPO}/compare/{state['base']}...{base_ref}")
+        return ["(no record of the tested base)"], tip
+    cmp = api("GET", f"/repos/{REPO}/compare/{state['base']}...{tip}")
     files = ({f["filename"] for f in cmp.get("files") or []}
              | {f["previous_filename"] for f in cmp.get("files") or [] if f.get("previous_filename")})
     if len(files) >= 300:
-        return ["(main has changed too much to compare)"]
-    return sorted(set(state.get("files") or []) & files)
+        return ["(main has changed too much to compare)"], tip
+    return sorted(set(state.get("files") or []) & files), tip
 
 
 class StateChanged(Exception):
-    """Triage updated the status comment while this run was deciding; start again."""
+    """The status comment, triage's state or the head changed while this run was deciding."""
 
 
-def current_state(comment):
-    m = STATE.search(comment["body"] or "")
-    return m.group(1) if m else None
+def frozen(number, comment):
+    """Whether a person has replied since the status comment was posted, or the branch was
+    force-pushed, so it has to stay as it is. Bots don't count."""
+    # Already replaced: only if the one that replaced it has since been deleted.
+    if comment["body"].startswith(SUPERSEDED):
+        return True
+    posted = parse_time(comment["created_at"])
+    after = False
+    for e in paged(f"/repos/{REPO}/issues/{number}/timeline"):
+        if e.get("event") == "commented":
+            # The timeline's order settles comments posted in the same second.
+            if e["id"] == comment["id"]:
+                after = True
+            elif after and is_person(e):
+                return True
+        elif e.get("event") == "head_ref_force_pushed":
+            # Either one places it after: the order covers a push in the same second.
+            if after or parse_time(e["created_at"]) > posted:
+                return True
+    # Reviews are read separately: the timeline leaves out published inline replies.
+    return any(r["state"] != "PENDING" and is_person(r) and parse_time(r["submitted_at"]) >= posted
+               for r in paged(f"/repos/{REPO}/pulls/{number}/reviews"))
+
+
+def quiet(body, older):
+    """`body` with anyone an older status comment already notified written inert. Hidden comments
+    notify nobody, and the state line must stay as triage wrote it, so they're left alone."""
+    pinged = {name.lower() for c in older for part in HTML_COMMENT.split(c["body"])[::2]
+              for name in MENTION.findall(part)}
+    parts = HTML_COMMENT.split(body)
+    parts[::2] = [MENTION.sub(lambda m: INERT + m[1] if m[1].lower() in pinged else m[0], part)
+                  for part in parts[::2]]
+    return "".join(parts)
+
+
+def with_next(body, text):
+    return NEXT.sub(lambda _: f"{NEXT_START}\n{text}\n{NEXT_END}", body)
+
+
+def as_copy(body):
+    """The body of a new status comment made from an older one's: no superseded line, and its state
+    line marked as a copy. The state stays that comment's, so its `head` is the commit the rest of
+    the text describes."""
+    body = SUPERSEDED_LINE.sub("", body)
+    raw = current_state({"body": body}) or "{}"
+    if not parse_state(raw).get("copy"):
+        # Added to the text as written: triage escapes `<` and `>` so nothing closes the comment.
+        raw = raw[:-1] + ("," if raw != "{}" else "") + '"copy":true}'
+    line = f"<!-- bellwether:state {raw} -->"
+    return STATE.sub(lambda _: line, body) if STATE.search(body) else f"{body}\n{line}"
 
 
 def set_next(comment, text, unless=()):
     """Replace the "what happens next" part of the status comment, if it changed and doesn't start
-    with one of `unless`.
+    with one of `unless`. A frozen comment is left as it was and a new one posted; `comment` then
+    becomes the new one.
 
-    Triage owns the state line. This re-reads the comment first and only ever rewrites the next
-    part of what it finds, so it can't put back a state that triage has since replaced. If the
-    state has changed, the decision this run made is stale."""
-    fresh = comment if DRY_RUN else api("GET", f"/repos/{REPO}/issues/comments/{comment['id']}")
-    if current_state(fresh) != current_state(comment):
-        raise StateChanged()
+    Triage owns the state line. This only ever rewrites the next part of the comment as it is now,
+    and reads it again right before writing, so it can't put back a state that triage has since
+    replaced. If triage's state, the newest status comment or its text, or an open PR's head has
+    changed, the decision this run made is stale."""
+    number = comment["pr"]
+    if DRY_RUN:
+        statuses = [comment]
+    else:
+        statuses = status_comments(number)
+        if (not statuses or statuses[-1]["id"] != comment["id"]
+                or triage_state(statuses) != comment["triage_state"]):
+            raise StateChanged()
+    fresh = statuses[-1]
     # A recorded merge is final: another run may have merged it meanwhile.
     if says_merged(fresh):
         return print("  comment already records the merge")
     m = NEXT.search(fresh["body"] or "")
     if unless and m and m.group(0)[len(NEXT_START):].lstrip().startswith(unless):
         return print("  comment shows a merge under way; left alone")
-    body = NEXT.sub(lambda _: f"{NEXT_START}\n{text}\n{NEXT_END}", fresh["body"])
-    if body == fresh["body"]:
+    body = with_next(fresh["body"], text)
+    # Whether a mention notifies doesn't make it a different comment.
+    if body.replace(INERT, "@") == fresh["body"].replace(INERT, "@"):
         return
     print(f"  comment -> {text.splitlines()[0]}")
-    if not DRY_RUN:
+    if DRY_RUN:
+        return
+    replied = frozen(number, fresh)
+    pr = api("GET", f"/repos/{REPO}/pulls/{number}")
+    head = pr["head"]["sha"]
+    if pr["state"] == "open" and parse_state(comment["triage_state"]).get("head") != head:
+        raise StateChanged()
+    # The comments are read last, right before writing, so an edit can't put back an older state
+    # than triage's latest: `body` is only good if the comment it was built from is unchanged. A
+    # push during this read can leave this text on the old head's comment; the final check before
+    # a merge reads the head again.
+    comments = paged(f"/repos/{REPO}/issues/{number}/comments")
+    statuses = statuses_in(comments)
+    if (not statuses or statuses[-1]["id"] != fresh["id"] or statuses[-1]["body"] != fresh["body"]
+            or triage_state(statuses) != comment["triage_state"]):
+        raise StateChanged()
+    # Someone may have replied since the timeline was read.
+    replied = replied or any(is_person(c) and c["id"] > fresh["id"] for c in comments)
+    if not replied and parse_state(current_state(fresh)).get("head") == head:
         comment["body"] = api("PATCH", f"/repos/{REPO}/issues/comments/{comment['id']}",
-                              {"body": body})["body"]
+                              {"body": quiet(body, statuses[:-1])})["body"]
+        return
+    print("  replied to or pushed since; posting a new status comment")
+    # Made from triage's newest, since the one on display may be a copy of an older one.
+    source = triage_source(statuses) or statuses[-1]
+    body = quiet(as_copy(with_next(source["body"], text)), statuses)
+    comment.update(api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": body}))
+    try:
+        status_comments(number)  # links the one just replaced
+    except Exception as e:
+        print(f"  couldn't mark the old status comment superseded: {e!r}")
 
 
 # Triage sets every status label on each pass. Between passes this keeps the label in step with
@@ -416,8 +589,8 @@ def evaluate(number):
         try:
             return decide(number)
         except StateChanged:
-            print("  triage updated the comment meanwhile; re-evaluating")
-    raise RuntimeError("triage kept updating the comment; gave up for this run")
+            print("  the comment or head changed meanwhile; re-evaluating")
+    raise RuntimeError("the comment or head kept changing; gave up for this run")
 
 
 def says_merged(comment):
@@ -436,12 +609,12 @@ def finish_merge(number, comment, sha, reason=None):
         except StateChanged:
             comment, _ = status_comment(number)
     else:
-        raise RuntimeError("triage kept updating the comment while recording the merge")
+        raise RuntimeError("the comment kept changing while recording the merge")
     set_label(api("GET", f"/repos/{REPO}/pulls/{number}"), None)
 
 
 WAITING = ("**Ready to merge.** I merge PRs that waited out the grace period on my hourly check, "
-           f"at most {AUTO_PER_HOUR} an hour.\n\n{FOOTER}" if AUTO_PER_HOUR else
+           f"at most {AUTO_PER_HOUR} an hour." if AUTO_PER_HOUR else
            "**Ready to merge.** Merging after the grace period is paused "
            "(`BELLWETHER_AUTO_PER_HOUR` is 0). Maintainers: reply `/merge` to merge it.")
 
@@ -456,8 +629,37 @@ def merge_commit(number, waits=()):
     return None
 
 
+def still_stands(number, comment, state, pr, said, tip):
+    """Whether the PR's head and base, the requesters' comments, the maintainers' commands and
+    triage's state are still what the final check decided on: its slower reads (CI, main) leave
+    time for them to change.
+
+    These are the last reads before merging, and write nothing. The comments are read last, and
+    answer for both the commands and triage's state, so a /hold or a blocker from triage is missed
+    only if it arrives between that read and the merge request: the API can't make the merge
+    conditional on them."""
+    def target(p):
+        return p["state"], p["draft"], p["head"]["sha"], p["base"]["ref"]
+
+    if target(api("GET", f"/repos/{REPO}/pulls/{number}")) != target(pr):
+        return False
+    reviews = paged(f"/repos/{REPO}/pulls/{number}/reviews")
+    # The final check passes only with the requesters' comments as triage judged them.
+    if unread_requesters(number, state):
+        return False
+    # If main moved since its drift was checked, that has to be done again.
+    if branch_commit(pr["base"]["ref"]) != tip:
+        return False
+    comments = paged(f"/repos/{REPO}/issues/{number}/comments")
+    now_said = commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
+                        state.get("fix_failed_at"), comments=comments, reviews=reviews)
+    return now_said == said and triage_state(statuses_in(comments)) == comment["triage_state"]
+
+
 def decide(number, final_check=False):
-    """Evaluate one PR. With `final_check`, only report whether it may still merge right now."""
+    """Evaluate one PR. `final_check` is the last look before merging, after the comment and label
+    say it's merging: if it may still merge, return (comment, state, pr, commands, main's commit,
+    reason) having written nothing; if not, say why on the comment."""
     global auto_merged, dry_merged
     pr = api("GET", f"/repos/{REPO}/pulls/{number}")
     print(f"#{number}:")
@@ -465,35 +667,50 @@ def decide(number, final_check=False):
         print("  closed")
         # A merge recorded nowhere (an earlier run lost GitHub's answer, or a person merged it)
         # gets its comment finished now, and its status labels cleared even if the comment was.
-        if not pr.get("merged") or DRY_RUN:
+        if DRY_RUN:
             return
-        comment, _ = status_comment(number)
+        comment, _ = status_comment(number)  # also links any replaced status comments
+        if not pr.get("merged"):
+            if final_check and comment:
+                set_label(pr, None)
+                set_next(comment, "**Not merged: it was closed.**")
+            return
         if comment and NEXT.search(comment["body"] or "") and not says_merged(comment):
             return finish_merge(number, comment, pr.get("merge_commit_sha") or "")
         return set_label(pr, None)
-    comment, state = status_comment(number)
+    # Linking replaced comments is a write, so the final check leaves it to the writes before and
+    # after it.
+    comment, state = status_comment(number, repair=not final_check)
     if not comment or not state or state.get("v") != 1:
         return print("  no Bellwether status")
-    if pr["head"]["sha"] != state["head"]:
-        # New commits since triage checked it. Triage re-checks and updates the comment.
-        return print("  head has moved on since triage")
-    if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
-        # Triage tests PRs merged onto the default branch only.
-        return print(f"  targets {pr['base']['ref']}, not the default branch")
-    waiting = None
-    go, hold, changes, fixing = commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
-                                         state.get("fix_failed_at"))
 
     def label(name):
         # A state from before triage sent its label has none, and then triage's own labels stand.
         if name:
             set_label(pr, name)
+    if pr["head"]["sha"] != state["head"]:
+        # New commits since triage checked it. Triage re-checks and updates the comment.
+        if final_check:
+            label(state.get("label"))
+        return print("  head has moved on since triage")
+    if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
+        # Triage tests PRs merged onto the default branch only.
+        print(f"  targets {pr['base']['ref']}, not the default branch")
+        if final_check:
+            label(state.get("label"))
+            set_next(comment, f"**Not merged: it targets {pr['base']['ref']}, "
+                              "not the default branch.**")
+        return
+    waiting = None
+    said = commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
+                    state.get("fix_failed_at"))
+    go, hold, changes, fixing = said
     print(f"  gates_ok={state['gates_ok']} needs_approval={state['needs_approval']} "
           f"ready={state['ready']} go={go} hold={hold} changes_requested={changes} fixing={fixing}")
     if changes:
         label("bw: waiting on author")
         return set_next(comment, f"**Changes requested by {', '.join(changes)}.** I won't merge "
-                                 f"it until they approve.\n\n{FOOTER}")
+                                 "it until they approve.")
     if hold:
         label("bw: on hold")
         return set_next(comment, f"**On hold: {hold} replied `/hold`.**\n\n"
@@ -501,16 +718,16 @@ def decide(number, final_check=False):
     if fixing:
         label("bw: in progress")
         return set_next(comment, f"**Waiting on the `/fix` from {', '.join(fixing)}.** I'll push "
-                                 f"it, check it and re-test before anything merges.\n\n{FOOTER}")
+                                 "it, check it and re-test before anything merges.")
     if not state["gates_ok"] or (state["needs_approval"] and not go):
         label(state.get("label"))
         return set_next(comment, state["next"])
     if go:
         reason = f"{', '.join(go)} approved it"
     elif state["ready"] and state.get("ready_since") and AUTO_MERGE:
-        label(state.get("label"))
         hours = state["grace_hours"]
         if now() < parse_time(state["ready_since"]) + timedelta(hours=hours):
+            label(state.get("label"))
             return set_next(comment, state["next"])
         if not SWEEPING:
             waiting = "merges after the grace period wait for the hourly sweep"
@@ -536,7 +753,7 @@ def decide(number, final_check=False):
                   state.get("required_workflows") or ["CI (fast)"])
     if ci != "passing":
         problems.append(f"CI is {ci}")
-    drift = main_drift(state, pr["base"]["ref"])
+    drift, tip = main_drift(state, pr["base"]["ref"])
     if drift:
         problems.append("main has changed files it touches since its tests ran ("
                         + ", ".join(drift[:4]) + (" …" if len(drift) > 4 else "")
@@ -546,21 +763,34 @@ def decide(number, final_check=False):
     if problems:
         label(state.get("label"))
         return set_next(comment, f"**Not merged yet: {'; '.join(problems)}.** "
-                                 f"I'll merge it once that's sorted.\n\n{FOOTER}")
+                                 "I'll merge it once that's sorted.")
     if waiting:
         # Due, and nothing else stops it: it waits for a sweep with room under the cap. A sweep
-        # may be merging it right now, so a Merging line stays.
+        # may be merging it right now, so a Merging line stays, unless this run just wrote it.
         print(f"  due, but {waiting}")
-        return set_next(comment, WAITING, unless=("**Merging",))
+        label(state.get("label"))
+        return set_next(comment, WAITING, unless=() if final_check else ("**Merging",))
     if final_check:
-        return "ok"
+        return comment, state, pr, said, tip, reason
 
-    # Everything above took a while. Re-read the PR, the state, the commands and main once more,
-    # right before merging, so a /hold or a triage update in the meantime is respected.
-    if decide(number, final_check=True) != "ok":
-        return
+    # Say it's merging first: posting that can take a while. Then check everything once more, and
+    # take a last look at what can change during that, so a /hold, a triage update or a retarget
+    # that arrived meanwhile is respected.
     set_next(comment, f"**Merging: {reason}.**")
     label("bw: merging")
+    while True:
+        try:
+            final = decide(number, final_check=True)
+        except StateChanged:
+            # What it had to say went stale before it was written.
+            print("  the comment or head changed meanwhile; checking again")
+            continue
+        if not final:
+            return
+        comment, state, pr, said, tip, reason = final
+        if still_stands(number, comment, state, pr, said, tip):
+            break
+        print("  changed during the final check; checking again")
     # Once a sweep has counted this hour's merges, each merge it asks for counts from the moment
     # it's asked for: one GitHub may have made counts even when its answer was lost.
     counted = auto_merged is not None
@@ -584,7 +814,7 @@ def decide(number, final_check=False):
             if other is not None:
                 return finish_merge(number, comment, other)
             label(state.get("label"))
-            return set_next(comment, f"**Merge failed.** GitHub said: {error_detail(e)}\n\n{FOOTER}")
+            return set_next(comment, f"**Merge failed.** GitHub said: {error_detail(e)}")
         sha = None
         print(f"  merge answered {e.code}; checking whether it merged")
     except (*NO_ANSWER, ValueError, KeyError, TypeError) as e:
