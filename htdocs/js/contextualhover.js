@@ -235,8 +235,8 @@ ContextualPopup.renderPopup = function (ctxPopupId) {
             return;
         }
 
-        // identity display names can contain markup characters
-        var username = data.display_username.encodeHTML();
+        // identity display names can contain markup characters, and some identities have none
+        var username = ( data.display_username || data.username ).encodeHTML();
 
         var inner = document.createElement("div");
         DOM.addClassName(inner, "Inner");
