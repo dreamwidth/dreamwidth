@@ -23,32 +23,10 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
-import { Fragment, Slice } from "prosemirror-model";
+import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
-import { wrapperAttrs } from "./style.js";
-
-// Slice context can create nodes directly, without the schema's DOM parser.
-function normalizeWrapperContext(fragment) {
-    let changed = false;
-    const nodes = [];
-    fragment.forEach((node) => {
-        let next = node;
-        if (!node.isLeaf) {
-            const content = normalizeWrapperContext(node.content);
-            if (node.type.name == "html_mixed") {
-                const extra = wrapperAttrs(node.attrs.extra);
-                next = node.type.create({ extra }, content, node.marks);
-            } else {
-                next = node.copy(content);
-            }
-        }
-        if (next !== node) changed = true;
-        nodes.push(next);
-    });
-    return changed ? Fragment.fromArray(nodes) : fragment;
-}
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
 // if it is an empty paragraph), staying inside whatever holds that block -- a
@@ -394,14 +372,10 @@ export function pastePlugin(settings) {
             transformPasted(slice, view, plain) {
                 const stripped = removed;
                 removed = false;
+                if (!comment() || plain) return slice;
                 // A drag from within the editor comes through here before it's
                 // known whether it moves or copies; handleDrop deals with it.
                 if (view && view.dragging && view.dragging.slice == slice) return slice;
-                if (plain) return slice;
-                const content = normalizeWrapperContext(slice.content);
-                if (content !== slice.content)
-                    slice = new Slice(content, slice.openStart, slice.openEnd);
-                if (!comment()) return slice;
                 const filtered = filterSlice(slice, settings);
                 // Empty paragraphs and list items left over from what was
                 // removed are nothing too.

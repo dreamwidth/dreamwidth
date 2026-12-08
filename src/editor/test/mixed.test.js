@@ -16,7 +16,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EditorState, NodeSelection, Selection, TextSelection } from "prosemirror-state";
-import { Fragment, Slice } from "prosemirror-model";
 import { splitBlock, setBlockType } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
 import { schema, importHTML, exportHTML, roundTrip } from "./helpers.js";
@@ -412,17 +411,7 @@ test("wrapper attributes that no element can take are left off", () => {
                     "<p data-dw-bare>Pasted<br></p></div>",
                 { clipboardData: null }
             ),
-        // ProseMirror can create this node from a slice record, without parseDOM.
-        "reconstructed slice context": (view, value) => {
-            const { schema: s } = view.state;
-            const line = s.nodes.paragraph.create({ bare: true }, s.text("Pasted"));
-            const wrapper = s.nodes.html_mixed.create({ extra: value }, line);
-            let slice = new Slice(Fragment.from(wrapper), 0, 0);
-            view.someProp("transformPasted", (transform) => {
-                slice = transform(slice, view, false);
-            });
-            view.dispatch(view.state.tr.replaceSelection(slice));
-        },
+        // Slice context can reconstruct this node without using the DOM parser.
         "a node made with them": (view, value) => {
             const { schema: s } = view.state;
             const line = s.nodes.paragraph.create({ bare: true }, s.text("Pasted"));
@@ -444,7 +433,7 @@ test("wrapper attributes that no element can take are left off", () => {
             splitBlock(view.state, view.dispatch);
             put(view, value);
             const start = find(view.state.doc, "Pasted");
-            if (how !== "a node made with them" && value === x) {
+            if (how == "pasted data-dw-x" && value === x) {
                 const selection = TextSelection.create(view.state.doc, start + 1, start + 3);
                 view.dispatch(view.state.tr.setSelection(selection));
                 const { dom } = view.serializeForClipboard(selection.content());

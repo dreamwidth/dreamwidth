@@ -18886,26 +18886,6 @@ var DWEditor = (() => {
   }
 
   // src/paste.js
-  function normalizeWrapperContext(fragment) {
-    let changed = false;
-    const nodes2 = [];
-    fragment.forEach((node) => {
-      let next = node;
-      if (!node.isLeaf) {
-        const content = normalizeWrapperContext(node.content);
-        if (node.type.name == "html_mixed") {
-          const extra = wrapperAttrs(node.attrs.extra);
-          next = node.type.create({ extra }, content, node.marks);
-        } else {
-          next = node.copy(content);
-        }
-      }
-      if (next !== node)
-        changed = true;
-      nodes2.push(next);
-    });
-    return changed ? Fragment.fromArray(nodes2) : fragment;
-  }
   function rawBlockTransaction(state, html) {
     const type = state.schema.nodes.html_block;
     const node = type.create(null, html ? state.schema.text(html) : null);
@@ -19191,14 +19171,9 @@ var DWEditor = (() => {
         transformPasted(slice2, view, plain) {
           const stripped = removed;
           removed = false;
+          if (!comment() || plain)
+            return slice2;
           if (view && view.dragging && view.dragging.slice == slice2)
-            return slice2;
-          if (plain)
-            return slice2;
-          const content = normalizeWrapperContext(slice2.content);
-          if (content !== slice2.content)
-            slice2 = new Slice(content, slice2.openStart, slice2.openEnd);
-          if (!comment())
             return slice2;
           const filtered = filterSlice(slice2, settings);
           const emptied = (stripped || filtered !== slice2) && !hasContent2(filtered);
