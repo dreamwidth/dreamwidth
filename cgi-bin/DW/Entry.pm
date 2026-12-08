@@ -200,11 +200,17 @@ sub _form_to_backend {
         { errref => \$errref, editor => $validated_editor, verbose_err => \$verbose_err } );
 
     if ( $errors && $verbose_err ) {
-        if ( ref($verbose_err) eq 'HASH' ) {
-            $errors->add( undef, $verbose_err->{error}, $verbose_err->{opts} );
+        if ( ref($verbose_err) ne 'HASH' ) {
+            $errors->add( undef, $verbose_err );
+        }
+
+        # The cleaner closes these tags whenever the entry is displayed, so a caller
+        # can take them as a warning (the string's arguments) and save the source.
+        elsif ( $opts{unclosed_markup} && $verbose_err->{error} eq '.error.markup.unclosed' ) {
+            ${ $opts{unclosed_markup} } = $verbose_err->{opts};
         }
         else {
-            $errors->add( undef, $verbose_err );
+            $errors->add( undef, $verbose_err->{error}, $verbose_err->{opts} );
         }
     }
 

@@ -1442,7 +1442,8 @@ TOKEN:
     # extra-paranoid check
     1 while $newdata =~ s/<script\b//ig;
 
-    if ( $verbose_err && ref($verbose_err) eq 'SCALAR' && @unclosed_tags ) {
+    # Never replace a fatal parse error with this one: callers may accept unclosed tags.
+    if ( $verbose_err && !$$verbose_err && @unclosed_tags ) {
         my $tag_str = join ', ', map { _unclosed_tag_context( $data, $_ ) } @unclosed_tags;
         $$verbose_err = { error => '.error.markup.unclosed', opts => { tags => $tag_str } };
     }
