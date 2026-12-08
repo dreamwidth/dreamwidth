@@ -64,6 +64,7 @@ use XMLRPC::Lite;
 
 use DW::BlobStore;
 use DW::Importer::Proxy;
+use DW::Stats;
 
 # seconds for the TCP connect, and again for the TLS handshake, of each address; not for reads.
 # Through a proxy it covers the connect to the proxy; the tunnelled handshake does not get it.
@@ -102,6 +103,12 @@ sub _with_connect_timeout {
     return $code->();
 }
 
+sub _count_request {
+    my ( $self, $kind ) = @_;
+    DW::Stats::increment( 'dw.importer.source_request', 1,
+        [ "kind:$kind", 'hostname:' . ( $self->{data}->{hostname} || 'unknown' ) ] );
+}
+
 # XML-RPC ---------------------------------------------------------------------------
 
 # runs the actual request and checks for errors, as well as handling the cases where
@@ -120,6 +127,7 @@ sub _call_helper {
     # call out
     my $res;
     $xmlrpc->transport->http_response(undef);    # a failure mustn't report the last call's
+    $self->_count_request('xmlrpc');
     eval {
         $res = _with_connect_timeout( sub { $xmlrpc->call( $method, $req ) } );
     };
@@ -237,6 +245,7 @@ sub get {
 
     my $ua = LJ::get_useragent(%agent);
     DW::Importer::Proxy->install($ua);
+    $self->_count_request('page');
     return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
@@ -296,6 +305,7 @@ sub comment_export {
     $request->push_header( Cookie => "ljsession=$session" );
 
     # try to get the response
+    $self->_count_request($mode);
     my $response = _with_connect_timeout( sub { $ua->request($request) } );
 
     # a redirect almost always means the source didn't accept our session and is

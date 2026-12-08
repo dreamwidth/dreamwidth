@@ -37,6 +37,7 @@ use base 'DW::Importer::Sink';
 
 use DW::External::Account;
 use DW::Search;
+use DW::Stats;
 use DW::Task::SearchCopier;
 use DW::TaskQueue;
 use DW::Worker::ContentImporter;
@@ -61,10 +62,18 @@ sub data { $_[0]->{data} }
 
 # writes ---------------------------------------------------------------------------------
 
+# counts writes issued, not rows changed: a rerun counts again
+sub _count {
+    my ( $self, $type, $count ) = @_;
+    DW::Stats::increment( 'dw.importer.items_imported', $count,
+        [ "type:$type", 'hostname:' . ( $self->{data}->{hostname} || 'unknown' ) ] );
+}
+
 sub post_entry {
     my ( $self, $entry, %opts ) = @_;
 
     my $posteru = $opts{posterid} ? LJ::load_userid( $opts{posterid} ) : undef;
+    $self->_count( entry => 1 );
     return DW::Worker::ContentImporter::Local::Entries->post_event( $self->{data},
         $self->entry_map, $self->{u}, $posteru, $entry, $opts{errors} );
 }
@@ -84,6 +93,7 @@ sub update_entry_icon {
 
 sub insert_comment {
     my ( $self, $comment, $errref ) = @_;
+    $self->_count( comment => 1 );
     return DW::Worker::ContentImporter::Local::Comments->insert_comment( $self->{u}, $comment,
         $errref, $self->{comment_cache} );
 }
@@ -96,6 +106,7 @@ sub update_comment {
 
 sub merge_tags {
     my ( $self, $tags ) = @_;
+    $self->_count( tag => scalar @{ $tags || [] } );
     return DW::Worker::ContentImporter::Local::Tags->merge_tags( $self->{u}, $tags );
 }
 
@@ -120,6 +131,7 @@ sub save_groupmap {
 
 sub merge_trust {
     my ( $self, $friends ) = @_;
+    $self->_count( friend => scalar @{ $friends || [] } );
     return DW::Worker::ContentImporter->merge_trust( $self->{u}, {}, $friends );
 }
 
@@ -135,6 +147,7 @@ sub merge_bio {
 
 sub import_userpics {
     my ( $self, $errors, $default, $pics, $log ) = @_;
+    $self->_count( icon => scalar @{ $pics || [] } );
     return DW::Worker::ContentImporter::Local::Userpics->import_userpics( $self->{u}, $errors,
         $default, $pics, $log );
 }
