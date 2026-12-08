@@ -315,6 +315,42 @@ class StatusCommentTest(unittest.TestCase):
         self.assertFrozenBy(lambda _: self.gh.events.append(
             {"event": "head_ref_force_pushed", "created_at": self.gh.time()}))
 
+    def test_a_force_push_in_the_same_second_freezes_it(self):
+        self.assertFrozenBy(lambda status: self.gh.events.append(
+            {"event": "head_ref_force_pushed", "created_at": status["created_at"]}))
+
+    def during_final_check(self, change):
+        """A /merge, with `change` made during the final check's last slow read."""
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        self.gh.when("POST", "/labels", lambda: self.gh.when("GET", "/compare/", change))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        return next_part(self.gh.statuses()[-1])
+
+    def test_triage_blocking_during_the_final_check_stops_the_merge(self):
+        shown = self.during_final_check(
+            lambda: self.gh.status(gates_ok=False, nxt="A new finding."))
+        self.assertIn("A new finding.", shown)
+
+    def test_hold_during_the_final_check_stops_the_merge(self):
+        shown = self.during_final_check(lambda: self.gh.comment("other", "/hold"))
+        self.assertRegex(shown, "On hold: other")
+
+    def test_retarget_during_the_final_check_stops_the_merge(self):
+        shown = self.during_final_check(lambda: self.gh.pr["base"].update(ref="other"))
+        self.assertRegex(shown, "Not merged")
+
+    def test_a_push_during_the_last_status_read_stops_the_write(self):
+        self.gh.comment("maint", "/merge")
+        status = self.gh.status()  # after the /merge, so "Merging" would be edited in place
+        body = status["body"]
+        self.gh.when("GET", "/timeline", lambda: self.gh.when(
+            "GET", "/issues/1/comments", lambda: self.gh.pr["head"].update(sha="d" * 40)))
+        bellwether.evaluate(1)
+        self.assertEqual(status["body"], body)
+        self.assertEqual(self.gh.merges(), [])
+
     def test_state_comes_from_triage_not_from_a_newer_copy(self):
         source = self.gh.status(gates_ok=False, nxt="Tests failed.")
         self.gh.status(copy=True, needs_approval=False)
@@ -370,16 +406,19 @@ class StatusCommentTest(unittest.TestCase):
         bellwether.evaluate(1)
         self.assertEqual(self.gh.merged_into, "main")
 
-    def test_a_copy_records_the_head_its_text_describes(self):
-        # Triage and this script posted at once: the copy on display is of an older head than
-        # triage's own state.
-        self.gh.status(nxt="Tests failed.", gates_ok=False)
-        self.gh.status(copy=True, head="e" * 40, shown="Testing.")
+    def test_a_new_status_is_made_from_triages_newest_not_an_older_copy(self):
+        # Triage and this script posted at once: the copy on display is of an older head.
+        source = self.gh.status()
+        source["body"] = source["body"].replace("Review", "Newest review")
+        self.gh.status(copy=True, head="e" * 40)
+        self.gh.pr.update(state="closed", merged=True, merge_commit_sha="c" * 40)
         bellwether.evaluate(1)
-        new = self.gh.statuses()[-1]
-        self.assertEqual(len(self.gh.posted()), 1)
-        self.assertEqual(state_of(new)["head"], "e" * 40)
-        self.assertTrue(state_of(new)["copy"])
+        record = self.gh.statuses()[-1]
+        self.assertRegex(next_part(record), r"\*\*Merged\*\*")
+        # Its text and recorded head are both triage's newest.
+        self.assertTrue(record["body"].startswith("Newest review"))
+        self.assertEqual(state_of(record)["head"], self.gh.HEAD)
+        self.assertTrue(state_of(record)["copy"])
 
     def test_a_mention_right_after_a_hidden_comment_has_notified(self):
         self.gh.status(nxt="@filer, take a look.", shown="text<!-- hidden -->@filer",
