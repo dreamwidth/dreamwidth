@@ -193,6 +193,14 @@ class FakeGitHub:
         return answer
 
     def answer(self, method, path, data):
+        if path == "/graphql":  # a query, not a write
+            return {"data": {"repository": {"pullRequest": {
+                "author": {"login": "author"}, "reviews": {"nodes": []},
+                "reviewThreads": {"nodes": []},
+                "comments": {"nodes": [
+                    {"author": {"login": c["user"]["login"]}, "body": c["body"],
+                     "createdAt": c["created_at"], "lastEditedAt": None, "databaseId": c["id"]}
+                    for c in self.comments]}}}}}
         if method != "GET":
             self.writes.append((method, path, data))
         page = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
@@ -319,9 +327,9 @@ class StatusCommentTest(unittest.TestCase):
         self.assertFrozenBy(lambda status: self.gh.events.append(
             {"event": "head_ref_force_pushed", "created_at": status["created_at"]}))
 
-    def during_final_check(self, change):
+    def during_final_check(self, change, **state):
         """A /merge, with `change` made during the final check's last slow read."""
-        self.gh.status()
+        self.gh.status(**state)
         self.gh.comment("maint", "/merge")
         self.gh.when("POST", "/labels", lambda: self.gh.when("GET", "/compare/", change))
         bellwether.evaluate(1)
@@ -335,6 +343,40 @@ class StatusCommentTest(unittest.TestCase):
 
     def test_hold_during_the_final_check_stops_the_merge(self):
         shown = self.during_final_check(lambda: self.gh.comment("other", "/hold"))
+        self.assertRegex(shown, "On hold: other")
+
+    def test_a_requester_commenting_during_the_final_check_stops_the_merge(self):
+        shown = self.during_final_check(
+            lambda: self.gh.comment("filer", "Wait, let me try it."),
+            requesters=["filer"], requester_key=None)
+        self.assertRegex(shown, "Not merged yet: filer")
+
+    def keeps_happening(self, method, part, change, times=5):
+        """Run `change` at each of the next `times` calls."""
+        def run(left):
+            change()
+            if left > 1:
+                self.gh.when(method, part, lambda: run(left - 1))
+        self.gh.when(method, part, lambda: run(times))
+
+    def test_the_final_check_repeats_for_as_long_as_things_change(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        self.gh.when("POST", "/labels", lambda: self.keeps_happening(
+            "GET", "/compare/", lambda: self.gh.status(nxt=f"Update {self.gh.time()}.")))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.hooks, [])  # every change happened
+        self.assertEqual(len(self.gh.merges()), 1)
+
+    def test_changes_under_the_final_checks_own_write_do_not_end_it(self):
+        def edit():
+            self.gh.statuses()[-1]["body"] += "\nEdited."
+
+        def hold():
+            self.gh.comment("other", "/hold")
+            self.keeps_happening("GET", "/timeline", edit)
+        shown = self.during_final_check(hold)
+        self.assertEqual(self.gh.hooks, [])
         self.assertRegex(shown, "On hold: other")
 
     def test_retarget_during_the_final_check_stops_the_merge(self):

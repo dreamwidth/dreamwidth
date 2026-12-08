@@ -608,14 +608,17 @@ def merge_commit(number, waits=()):
 
 
 def still_stands(number, comment, state, pr, said):
-    """Whether triage's state, the maintainers' commands and the PR's head and base are still what
-    the final check decided on: its slower reads (CI, main) leave time for them to change. These
-    are the last reads before merging, and write nothing. The PR is read last, since the merge
-    request pins its head but not its base."""
+    """Whether triage's state, the maintainers' commands, the requesters' comments and the PR's
+    head and base are still what the final check decided on: its slower reads (CI, main) leave time
+    for them to change. These are the last reads before merging, and write nothing. The PR is read
+    last, since the merge request pins its head but not its base."""
     if triage_state(list_statuses(number)) != comment["triage_state"]:
         return False
     if commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
                 state.get("fix_failed_at")) != said:
+        return False
+    # The final check passes only with the requesters' comments as triage judged them.
+    if unread_requesters(number, state):
         return False
     live = api("GET", f"/repos/{REPO}/pulls/{number}")
     return ((live["state"], live["draft"], live["head"]["sha"], live["base"]["ref"])
@@ -744,16 +747,19 @@ def decide(number, final_check=False):
     # that arrived meanwhile is respected.
     set_next(comment, f"**Merging: {reason}.**")
     label("bw: merging")
-    for _ in range(3):
-        final = decide(number, final_check=True)
+    while True:
+        try:
+            final = decide(number, final_check=True)
+        except StateChanged:
+            # What it had to say went stale before it was written.
+            print("  the comment or head changed meanwhile; checking again")
+            continue
         if not final:
             return
         comment, state, pr, said, reason = final
         if still_stands(number, comment, state, pr, said):
             break
         print("  changed during the final check; checking again")
-    else:
-        raise RuntimeError("the PR kept changing during the final check; gave up for this run")
     # Once a sweep has counted this hour's merges, each merge it asks for counts from the moment
     # it's asked for: one GitHub may have made counts even when its answer was lost.
     counted = auto_merged is not None
