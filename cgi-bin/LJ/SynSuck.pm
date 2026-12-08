@@ -204,7 +204,7 @@ sub get_content {
     $log->info("Synsuck: $user ($synurl)");
 
     my $req        = HTTP::Request->new( "GET", $synurl );
-    my $can_accept = HTTP::Message::decodable;
+    my $can_accept = scalar HTTP::Message::decodable;
     $req->header( 'Accept-Encoding',   $can_accept );
     $req->header( 'If-Modified-Since', LJ::time_to_http($lastmod) )
         if $lastmod;

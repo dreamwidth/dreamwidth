@@ -856,6 +856,14 @@ sub get_useragent {
             # errors.  Force HTTP/1.1 only.
             SSL_alpn_protocols => ['http/1.1'],
 
+            # IO::Socket::SSL asks for a stapled OCSP response only when
+            # verifying, so with verification off our handshake offers
+            # ALPN without status_request, an unusual combination that
+            # WordPress.com's edge answers with a browser challenge
+            # instead of the feed. Ask for stapling as other clients do.
+            # A missing or unverifiable staple is ignored.
+            SSL_ocsp_mode => SSL_OCSP_TRY_STAPLE,
+
             #ca_file => Mozilla::CA::SSL_ca_file()
         }
     );
