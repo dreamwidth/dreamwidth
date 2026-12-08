@@ -44,6 +44,7 @@ my @modules = qw(
     tags displaydate slug
     currents comments age_restriction
     icons crosspost sticky
+    syntax
 );
 
 =head1 NAME
@@ -84,6 +85,12 @@ DW::Routing->register_string( '/entry/options',      \&options_handler,     app 
 DW::Routing->register_string( '/__rpc_entryoptions', \&options_rpc_handler, app => 1 );
 DW::Routing->register_string(
     '/__rpc_entryformlayout', \&layout_rpc_handler,
+    app     => 1,
+    methods => { POST => 1 },
+    format  => 'json'
+);
+DW::Routing->register_string(
+    '/__rpc_entryformsyntax', \&syntax_rpc_handler,
     app     => 1,
     methods => { POST => 1 },
     format  => 'json'
@@ -652,7 +659,11 @@ sub _init {
         @journallist;
 
     $vars = {
-        remote        => $u,
+        remote => $u,
+
+        syntax_highlight => $u ? $u->entryform_syntax_highlight : 0,
+        syntax_bundle    => LJ::res_url('js/vendor/dw-codemirror.js'),
+
         image_alt_faq => LJ::Hooks::run_hook( 'faqlink', 'alttext',
             LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink') )
             || LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink'),
@@ -1902,6 +1913,24 @@ sub layout_rpc_handler {
     return DW::RPC->err('Layout not saved.') unless $layout;
 
     return DW::RPC->out( layout => $layout );
+}
+
+=head2 C<< DW::Controller::Entry::syntax_rpc_handler( ) >>
+
+Save the logged-in user's "Enable HTML syntax highlighting" choice
+
+=cut
+
+sub syntax_rpc_handler {
+    my ( $ok, $rv ) = controller( form_auth => 1 );
+    return $rv unless $ok;
+
+    my $enabled = DW::Request->get->post_args->{enabled} // '';
+    return DW::RPC->err('Preference not saved.')
+        unless $enabled =~ /\A[01]\z/
+        && $rv->{remote}->entryform_syntax_highlight($enabled);
+
+    return DW::RPC->out( enabled => $enabled + 0 );
 }
 
 sub _load_visible_panels {

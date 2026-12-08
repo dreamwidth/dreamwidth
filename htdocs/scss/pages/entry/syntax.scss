@@ -1,0 +1,71 @@
+/* The code editor that stands in for the entry's text box when the poster asks
+ * for syntax highlighting (js/pages/entry/syntax.js). It takes its colors from
+ * the skin (skins/_skin-colors.scss) and its font, size and line spacing from the
+ * text box. */
+
+@import "foundation/base";
+
+/* outranks the rules that lay the text box out */
+#js-post-entry .dw-syntax-source {
+    display: none !important;
+}
+
+#js-post-entry .dw-syntax {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    min-height: 6em;
+    overflow: hidden;
+    resize: both;
+    text-align: left;
+    color: var(--dw-editor-fg, #000);
+    background: var(--dw-editor-bg, #fff);
+    border: 1px solid var(--dw-editor-border, #a9a9a9);
+
+    /* a width left by desktop resizing doesn't apply to a narrow form */
+    @media #{$small-only} {
+        max-width: 100%;
+    }
+
+    .cm-editor {
+        height: 100%;
+    }
+
+    .cm-editor.cm-focused {
+        outline: 2px solid var(--dw-editor-focus, Highlight);
+        outline-offset: -2px;
+    }
+
+    .cm-scroller {
+        overflow: auto;
+        font-family: inherit;
+        line-height: inherit;
+    }
+
+    .cm-content {
+        padding: 0.5rem 0;
+        caret-color: var(--dw-editor-fg, #000);
+    }
+
+    .cm-line {
+        padding: 0 0.5rem;
+    }
+
+    .dw-tok-tag { color: var(--dw-syntax-tag, #0f6b00); }
+    .dw-tok-attr { color: var(--dw-syntax-attr, #0000cc); }
+    .dw-tok-value { color: var(--dw-syntax-value, #aa1111); }
+    .dw-tok-comment { color: var(--dw-syntax-comment, #8a4600); }
+}
+
+/* the simple layout's text box has no border and little padding */
+#js-post-entry #updateForm .dw-syntax {
+    border: none;
+
+    .cm-content {
+        padding: 2px 0;
+    }
+
+    .cm-line {
+        padding: 0 2px;
+    }
+}

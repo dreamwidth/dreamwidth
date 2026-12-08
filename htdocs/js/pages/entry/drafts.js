@@ -32,17 +32,27 @@ LJDraft.handleInput = function (evt) {
 
 }
 
-// Edits made inside the rich text editor don't fire input events on the
-// textarea, so editor.js reports them here. They're handled exactly like plain
-// edits: ignored where autosave isn't running (editing a published entry must
-// never write the new-entry draft), and remembered while the initial draft
-// clear is still in flight.
+// Edits made inside the rich text editor or the syntax highlighting editor don't
+// fire input events on the textarea, so editor.js and syntax.js report them
+// here. They're handled exactly like plain edits: ignored where autosave isn't
+// running (editing a published entry must never write the new-entry draft), and
+// remembered while the initial draft clear is still in flight.
 LJDraft.richInput = function () {
     if (LJDraft.bound) {
         LJDraft.handleInput();
     } else if (LJDraft.clearPending) {
         LJDraft.clearPending.body = true;
     }
+};
+
+// A text box also saves when it loses focus after a change. The syntax
+// highlighting editor fires no change event, so syntax.js reports that here.
+// Where autosave isn't running, nothing happens: richInput has already noted an
+// edit made while the initial draft clear is in flight.
+LJDraft.richChange = function () {
+    if (!LJDraft.bound) return;
+    clearTimeout(LJDraft.timer);    // this save covers the one waiting
+    LJDraft.saveBody();
 };
 
 LJDraft.currentProperties = function () {

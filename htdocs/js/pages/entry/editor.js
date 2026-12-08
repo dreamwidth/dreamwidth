@@ -125,6 +125,8 @@
                 host.classList.remove('dw-editor-busy-host');
                 textarea.readOnly = false;
                 pending = null;
+                // Highlighting can come back, unless the format has moved on.
+                if (window.DWSyntax) DWSyntax.update();
                 return true;
             }
 
@@ -178,6 +180,10 @@
             // Whatever was being converted is no longer what was asked for.
             if (pending) pending.cancel();
             if (format == prev) return;
+
+            // The conversion and the rich editor both read the textarea, and
+            // only one editor may stand in for it at a time.
+            if (format == 'rte1' && window.DWSyntax) DWSyntax.release();
 
             // An empty body has no Markdown to lose, so there's nothing to ask.
             var hasText = /\S/.test(document.getElementById(BODY_ID).value);

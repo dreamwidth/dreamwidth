@@ -12,9 +12,13 @@ Run inside the devcontainer, with the dev server up, from `$LJHOME`:
 bin/dev/screenshot /login >/dev/null   # first run only: installs Chrome and puppeteer-core
 node t/browser/editicons-rename.js
 node t/browser/entry-slug-preview.js
+node t/browser/entry-syntax.js
 node t/browser/leftovers-calendar.js
 node t/browser/message-length.js
 ```
+
+`entry-syntax.js` also checks going Back in WebKit if `DW_BROWSER_PLAYWRIGHT`
+names a Playwright module that has WebKit installed; otherwise it says it didn't.
 
 Each test prints `PASS: ...` lines and exits non-zero on failure. Set `DW_BROWSER_BASE` to test a server other than
 `http://127.0.0.1:8080`.

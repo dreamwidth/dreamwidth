@@ -306,7 +306,8 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
         [% FOREACH component = items %]
         [%- IF forCommunity -%]<div class='columns medium-6 large-4 [% IF loop.count == items.size %]end[% END %]'>[%- END -%]
 
-        <div class='panel component [% component %]-component[% UNLESS forCommunity || panels.show.$component -%] inactive-component[%- END -%]'
+        <div class='panel component [% component %]-component[% UNLESS forCommunity || panels.show.$component -%] inactive-component[%- END -%]
+                    [%- ' display_none js-syntax-offer' IF component == 'syntax' %]'
              data-collapse='[% component %]' data-collapse-state='[% panels.collapsed.$component ? "collapsed" : "expanded" %]'>
         [%- file = forCommunity || editable.$component
             ? "entry/module-${component}.tt"
