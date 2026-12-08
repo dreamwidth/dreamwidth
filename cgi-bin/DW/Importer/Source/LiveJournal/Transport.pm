@@ -122,6 +122,8 @@ sub _cut_off {
     return $cut_off;
 }
 
+my $TIMED_OUT = qr/timed[ -]?out|\btime[ -]?out\b/i;
+
 # what a request came to, from the response (or, if there is none, the exception).
 # $unusable says a successful reply could not be used.
 sub _outcome {
@@ -132,13 +134,15 @@ sub _outcome {
         $response && ( $response->header('Client-Warning') // '' ) eq 'Internal response';
     if ( !$response || $internal ) {
         my $why = ( $response ? $response->status_line : $error ) // '';
-        return 'timeout'      if $why =~ /timed[ -]?out|\btime[ -]?out\b/i;
+        return 'timeout' if $why =~ $TIMED_OUT;
         return 'connect_fail' if $why =~ /can't connect|connection (?:refused|reset)/i;
         return 'error';
     }
 
     return 'http_' . $response->code unless $response->is_success;
-    return $unusable || $response->header('Client-Aborted') || _cut_off($response) ? 'error' : 'ok';
+    my $cut_off = _cut_off($response);
+    return 'timeout' if $cut_off && $cut_off =~ $TIMED_OUT;
+    return $unusable || $response->header('Client-Aborted') || $cut_off ? 'error' : 'ok';
 }
 
 # milliseconds since a request began; taken as soon as the fetch returns

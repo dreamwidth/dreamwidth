@@ -436,6 +436,17 @@ sub internal_reply {
         ['page error'],
         'nor did one that was abandoned'
     );
+    is_deeply(
+        $page->(
+            sub {
+                HTTP::Response->new( 200, 'OK',
+                    [ 'Client-Aborted' => 'die', 'X-Died' => 'read failed: Connection reset' ],
+                    'p' );
+            }
+        ),
+        ['page error'],
+        'or one whose connection broke'
+    );
 
     my $thrown;
     @replies = ( sub { die "read timeout\n" } );
@@ -506,6 +517,36 @@ sub internal_reply {
     is_deeply(
         requests_of( sub { live_transport( dry_run => 1 )->get('http://livejournal.com/') } ),
         [], 'a dry run transport counts nothing' );
+}
+
+# a reply that stalls part way is a timeout, as LWP itself reports it
+{
+    my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 5 )
+        or die "can't listen: $!";
+    my $pid = fork // die "can't fork: $!";
+    unless ($pid) {
+        my $client = $listener->accept;
+        while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n" }
+        $client->autoflush(1);
+        print $client "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart";
+        sleep 30;
+        require POSIX;
+        POSIX::_exit(0);
+    }
+
+    no warnings 'redefine';
+    local *LJ::get_useragent = sub { return LWP::UserAgent->new( timeout => 1 ) };
+    is_deeply(
+        requests_of(
+            sub {
+                live_transport->get( 'http://127.0.0.1:' . $listener->sockport . '/' );
+            }
+        ),
+        ['page timeout'],
+        'a page that stopped arriving timed out'
+    );
+    kill 'TERM', $pid;
+    waitpid $pid, 0;
 }
 
 done_testing();

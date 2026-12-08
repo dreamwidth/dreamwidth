@@ -38,6 +38,7 @@ use base 'DW::Importer::Sink';
 use DW::External::Account;
 use DW::Importer::Metrics;
 use DW::Search;
+use DW::Stats;
 use DW::Task::SearchCopier;
 use DW::TaskQueue;
 use DW::Worker::ContentImporter;
@@ -85,7 +86,7 @@ sub post_entry {
     my @posted  = DW::Worker::ContentImporter::Local::Entries->post_event( $self->{data},
         $self->entry_map, $self->{u}, $posteru, $entry, $opts{errors} );
     $self->_count_new(1) if $posted[0];
-    return @posted;
+    return wantarray ? @posted : $posted[-1];
 }
 
 sub update_entry_icon {
@@ -142,13 +143,12 @@ sub save_groupmap {
 
 sub merge_trust {
     my ( $self, $friends ) = @_;
-    return DW::Worker::ContentImporter->merge_trust(
-        $self->{u},
-        {
-            on_new => sub { $self->_count_new(@_) }
-        },
-        $friends
-    );
+
+    # finding out which edges are new puts each write in a transaction
+    my %opts;
+    $opts{on_new} = sub { $self->_count_new(@_) }
+        if DW::Stats::enabled();
+    return DW::Worker::ContentImporter->merge_trust( $self->{u}, \%opts, $friends );
 }
 
 sub merge_interests {

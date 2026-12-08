@@ -273,15 +273,20 @@ sub comment {
     );
     my $one = "+1 dw.importer.items_imported item:lj_entries hostname:livejournal.com";
 
-    my $res;
+    my ( $res, $scalar );
     my @sent = metrics_of(
         sub {
             ( undef, $res ) = $sink->post_entry( entry("$host/someone/256"), errors => [] );
             $sink->post_entry( entry("$host/someone/256"), errors => [] );
-            $sink->post_entry( entry("$host/someone/512"), errors => [] );
+            $scalar = $sink->post_entry( entry("$host/someone/512"), errors => [] );
         }
     );
     is_deeply( \@sent, [ $one, $one ], 'entries: the one posted before is not counted again' );
+    is(
+        $scalar->{itemid},
+        $sink->entry_map->{"$host/someone/512"},
+        'in scalar context posting gives the result, as the writer does'
+    );
 
     my $id;
     @sent = metrics_of(
@@ -356,6 +361,33 @@ sub comment {
     );
     ok( $looks >= 2, 'create looked again' );
     is_deeply( \@sent, [], 'an icon create found already there is not counted' );
+}
+
+# with stats off there is nothing to count, so friends are written the plain way
+foreach my $stats ( 0, 1 ) {
+    my ( $u, $friend ) = ( temp_user(), temp_user() );
+    my $sink = DW::Importer::Sink::Live->new(
+        u    => $u,
+        data => { userid => $u->id, import_data_id => 1, hostname => 'livejournal.com' },
+        item => 'lj_friends',
+    );
+
+    my ( @writes, $transactions );
+    {
+        my ( $do, $begin ) = ( \&DBI::db::do, \&DBI::db::begin_work );
+        no warnings 'redefine';
+        local *DW::Stats::enabled = sub { $stats };
+        local *DBI::db::do        = sub {
+            push @writes, $1 if $_[1] =~ /^(\w+).*\bwt_edges\b/;
+            goto &$do;
+        };
+        local *DBI::db::begin_work = sub { $transactions++; goto &$begin };
+        $sink->merge_trust( [ { userid => $friend->id, groupmask => 2 } ] );
+    }
+
+    is_deeply( \@writes, ['REPLACE'], "stats $stats: one write" );
+    is( $transactions // 0, $stats, "stats $stats: in a transaction only to count it" );
+    ok( $u->trusts($friend), "stats $stats: the friend is trusted" );
 }
 
 # the edge writer says which of the two edges a call created

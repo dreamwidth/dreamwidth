@@ -176,6 +176,9 @@ sub work {
             ? "$class is not a registered importer item."
             : "Import $opts->{import_data_id} for user $opts->{userid} not found."
         );
+
+        # an empty message counts as reason "other"; a label we don't have as "unknown"
+        $class->_count_outcome( 'fail', $item && $item->{name}, $data && $data->{hostname}, '' );
         return;
     }
 
@@ -186,6 +189,7 @@ sub work {
         $log->info( "$item->{name} of import $data->{import_data_id} for user $data->{userid} "
                 . 'was cancelled before it ran' );
         $job->completed;
+        $class->_count_outcome( 'cancelled', $item->{name}, $data->{hostname} );
         return;
     }
 

@@ -454,6 +454,39 @@ foreach my $case (
     );
 }
 
+# the jobs work() ends before running them are counted too
+{
+
+    package Test::Importer::Unregistered;
+    use base 'DW::Importer::Job';
+}
+foreach my $case (
+    [ 'no import data', 'jt_first', 0, 'fail', 'permanent_failure', 'unknown', ' reason:other' ],
+    [
+        'an unregistered item', undef,             1, 'fail',
+        'permanent_failure',    'livejournal.com', ' reason:other'
+    ],
+    [ 'cancelled while queued', 'jt_first', 1, 'cancelled', 'completed', 'livejournal.com', '' ],
+    )
+{
+    my ( $name, $item, $import, $result, $state, $hostname, $reason ) = @$case;
+    my $u = temp_user();
+    setup( $u, 'livejournal.com' ) if $import;
+    cancel_item( $u, 'jt_first' ) if $result eq 'cancelled';
+
+    my $class = $item ? $reg->item($item)->{class} : 'Test::Importer::Unregistered';
+    my $job   = Test::FakeJob->new( arg => { userid => $u->id, import_data_id => 1 } );
+    my @sent  = metrics_of( sub { $class->work($job) } );
+
+    my $labels = 'item:' . ( $item // 'unknown' ) . " result:$result hostname:$hostname";
+    is( $job->{state}, $state, "$name: the job is finished with" );
+    is_deeply(
+        \@sent,
+        [ "+1 $completed $labels$reason", "$duration $labels" ],
+        "$name: counted and timed once, as $result"
+    );
+}
+
 # a declined job says which item and source, and is timed
 {
     my $u = temp_user();
