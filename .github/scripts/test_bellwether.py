@@ -14,7 +14,11 @@ the same terms as Perl itself. For a copy of the license, please reference
 'perldoc perlartistic' or 'perldoc perlgpl'.
 """
 
+import json
+import re
 import unittest
+import urllib.error
+import urllib.parse
 from unittest import mock
 
 import bellwether
@@ -125,6 +129,297 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(fixing, ["maint"])
         self.assertIsNone(hold)
         self.assertEqual(changes, [])
+
+
+class FakeGitHub:
+    """One pull request, #1, behind `bellwether.request`, so the paging and the rest of the script
+    run as they are. `when` runs a function just before a given call, to change things mid-run."""
+
+    HEAD = "a" * 40
+
+    def __init__(self):
+        self.pr = {"number": 1, "state": "open", "merged": False, "draft": False, "mergeable": True,
+                   "title": "Change", "labels": [], "head": {"sha": self.HEAD},
+                   "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        self.comments, self.reviews, self.events, self.writes, self.hooks = [], [], [], [], []
+        self.clock = 0
+
+    def time(self):
+        self.clock += 1
+        return f"2026-01-02T00:{self.clock // 60:02d}:{self.clock % 60:02d}Z"
+
+    def comment(self, who, body, kind="User"):
+        at = self.time()
+        number = 100 + len(self.comments)
+        c = {"id": number, "user": {"login": who, "type": kind}, "body": body, "created_at": at,
+             "updated_at": at, "html_url": f"https://github.test/pull/1#issuecomment-{number}"}
+        self.comments.append(c)
+        return c
+
+    def status(self, nxt="Waiting for approval.", shown=None, **state):
+        """A status comment as triage writes it."""
+        state = {"v": 1, "head": self.pr["head"]["sha"], "head_seen_at": "2026-01-01T00:00:00Z",
+                 "gates_ok": True, "needs_approval": True, "ready": False, "base": "b", "files": [],
+                 "next": nxt, "label": "bw: needs approval", **state}
+        blob = json.dumps(state, separators=(",", ":"))
+        return self.comment(bellwether.BOT, "\n".join(
+            ["Review", "", bellwether.NEXT_START, nxt if shown is None else shown,
+             bellwether.NEXT_END, bellwether.MARKER, f"<!-- bellwether:state {blob} -->"]), "Bot")
+
+    def statuses(self):
+        return [c for c in self.comments if bellwether.MARKER in c["body"]]
+
+    def posted(self):
+        return [data for method, path, data in self.writes
+                if method == "POST" and path.endswith("/comments")]
+
+    def merges(self):
+        return [data for method, _, data in self.writes if method == "PUT"]
+
+    def when(self, method, part, run):
+        self.hooks.append((method, part, run))
+
+    def request(self, method, path, data=None):
+        for hook in list(self.hooks):
+            if hook[0] == method and re.search(hook[1], path):
+                self.hooks.remove(hook)
+                hook[2]()
+        if method != "GET":
+            self.writes.append((method, path, data))
+        page = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
+        path = path.split("?")[0].replace(f"/repos/{bellwether.REPO}", "")
+
+        def paged(items):
+            return json.loads(json.dumps(items[(page - 1) * 100:page * 100]))
+        if path == "/issues/1/comments":
+            if method == "POST":
+                return dict(self.comment(bellwether.BOT, data["body"], "Bot"))
+            return paged(self.comments)
+        if path.startswith("/issues/comments/"):
+            c = next(c for c in self.comments if c["id"] == int(path.rsplit("/", 1)[1]))
+            if method == "PATCH":
+                c["body"] = data["body"]
+            return dict(c)
+        if path == "/issues/1/timeline":
+            events = [{**c, "event": "commented"} for c in self.comments] + self.events
+            return paged(sorted(events, key=lambda e: e["created_at"]))
+        if path == "/pulls/1":
+            return json.loads(json.dumps(self.pr))
+        if path == "/pulls/1/reviews":
+            return paged(self.reviews)
+        if path == "/pulls/1/merge":
+            self.pr.update(state="closed", merged=True, merge_commit_sha="c" * 40)
+            return {"sha": "c" * 40}
+        if path.startswith("/issues/1/labels"):
+            names = {x["name"] for x in self.pr["labels"]}
+            if method == "POST":
+                names |= set(data["labels"])
+            else:
+                names.discard(urllib.parse.unquote(path.rsplit("/", 1)[1]))
+            self.pr["labels"] = [{"name": x} for x in sorted(names)]
+            return []
+        if path.startswith("/collaborators/"):
+            return {"permission": "write" if path.split("/")[2] in ("maint", "other") else "read"}
+        if path == "/actions/runs":
+            return {"workflow_runs": [{"name": "CI (fast)", "event": "pull_request",
+                                       "status": "completed", "conclusion": "success",
+                                       "created_at": "2026-01-01T00:00:00Z"}]}
+        if path.endswith("/check-runs"):
+            return {"check_runs": []}
+        if path.endswith("/status"):
+            return {"statuses": []}
+        if path.startswith("/compare/"):
+            return {"files": []}
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+def next_part(comment):
+    return bellwether.NEXT.search(comment["body"]).group(0)
+
+
+def state_of(comment):
+    return json.loads(bellwether.STATE.search(comment["body"]).group(1))
+
+
+class StatusCommentTest(unittest.TestCase):
+    def setUp(self):
+        self.gh = FakeGitHub()
+        for name, value in (("request", self.gh.request), ("print", lambda *a, **k: None),
+                            ("DRY_RUN", False), ("_writers", {})):
+            patch = mock.patch.object(bellwether, name, value, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def assertSuperseded(self, comment, body, successor):
+        self.assertEqual(comment["body"],
+                         f"Superseded by [this newer status]({successor['html_url']})\n\n{body}")
+
+    def test_merge_command_posts_one_new_status_and_finishes_on_it(self):
+        first = self.gh.status()
+        body = first["body"]
+        self.gh.comment("maint", "/merge")
+        bellwether.evaluate(1)
+        old, new = self.gh.statuses()
+        self.assertSuperseded(old, body, new)
+        self.assertEqual(len(self.gh.posted()), 1)
+        self.assertEqual(len(self.gh.merges()), 1)
+        self.assertRegex(next_part(new), r"\*\*Merged\*\*")
+        self.assertTrue(state_of(new)["copy"])
+        self.assertEqual(self.gh.pr["labels"], [])
+        # Nothing more to say, so a later run leaves both alone.
+        writes = len(self.gh.writes)
+        bellwether.evaluate(1)
+        self.assertEqual(len(self.gh.writes), writes)
+
+    def test_edits_in_place_while_only_bots_have_followed(self):
+        self.gh.comment("maint", "Looks interesting.")  # before the status: doesn't freeze it
+        status = self.gh.status(nxt="Tests failed.", shown="Testing.", gates_ok=False)
+        self.gh.comment("github-actions[bot]", "A notice.", "Bot")
+        self.gh.comment(bellwether.BOT, "An answer.", "Bot")
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.posted(), [])
+        self.assertIn("Tests failed.", next_part(status))
+
+    def assertFrozenBy(self, act):
+        status = self.gh.status(nxt="Tests failed.", shown="Testing.", gates_ok=False)
+        body = status["body"]
+        act(status)
+        bellwether.evaluate(1)
+        old, new = self.gh.statuses()
+        self.assertSuperseded(old, body, new)
+        self.assertIn("Tests failed.", next_part(new))
+
+    def test_a_persons_question_freezes_it_even_with_the_answer_after(self):
+        def ask(_):
+            self.gh.comment("filer", "/ask why?")
+            self.gh.comment(bellwether.BOT, "Because.", "Bot")
+        self.assertFrozenBy(ask)
+
+    def test_a_published_inline_reply_freezes_it(self):
+        # The same second as the status comment still counts as after it.
+        self.assertFrozenBy(lambda status: self.gh.reviews.append(
+            {"user": {"login": "filer", "type": "User"}, "state": "COMMENTED", "body": "",
+             "commit_id": self.gh.HEAD, "submitted_at": status["created_at"]}))
+
+    def test_a_force_push_back_to_the_same_head_freezes_it(self):
+        self.assertFrozenBy(lambda _: self.gh.events.append(
+            {"event": "head_ref_force_pushed", "created_at": self.gh.time()}))
+
+    def test_state_comes_from_triage_not_from_a_newer_copy(self):
+        source = self.gh.status(gates_ok=False, nxt="Tests failed.")
+        self.gh.status(copy=True, needs_approval=False)
+        self.gh.comment("maint", "/merge")
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertIn("Tests failed.", next_part(self.gh.statuses()[-1]))
+        # The superseded comment got its link and nothing else, though it holds the state.
+        self.assertEqual(sum(path.endswith(f"/{source['id']}")
+                             for _, path, _ in self.gh.writes), 1)
+
+    def test_triage_posting_meanwhile_is_decided_afresh(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        self.gh.when("GET", "/actions/runs",
+                     lambda: self.gh.status(gates_ok=False, nxt="A new finding."))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertEqual(self.gh.posted(), [])
+        self.assertIn("A new finding.", next_part(self.gh.statuses()[-1]))
+
+    def test_a_push_before_the_write_leaves_the_old_head_alone(self):
+        status = self.gh.status()
+        body = status["body"]
+        self.gh.comment("maint", "/merge")
+        self.gh.when("GET", "/timeline", lambda: self.gh.pr["head"].update(sha="d" * 40))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertEqual(self.gh.posted(), [])
+        self.assertEqual(status["body"], body)
+
+    def test_hold_arriving_during_the_status_work_blocks_the_merge(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        # The label is the last of the status work; the check that follows must see the /hold.
+        self.gh.when("POST", "/labels", lambda: self.gh.comment("other", "/hold"))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertRegex(next_part(self.gh.statuses()[-1]), "On hold: other")
+        self.assertEqual(self.gh.pr["labels"], [{"name": "bw: on hold"}])
+
+    def test_merge_credits_who_had_approved_at_the_final_check(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        self.gh.when("POST", "/labels", lambda: self.gh.comment("other", "/approve"))
+        bellwether.evaluate(1)
+        self.assertRegex(next_part(self.gh.statuses()[-1]), "Merged.*maint, other approved")
+
+    def test_closed_while_merging_is_not_left_saying_so(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+        self.gh.when("POST", "/labels", lambda: self.gh.pr.update(state="closed"))
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertRegex(next_part(self.gh.statuses()[-1]), "Not merged")
+        self.assertEqual(self.gh.pr["labels"], [])
+
+    def test_two_new_statuses_from_one_old_one_chain_their_links(self):
+        first = self.gh.status(nxt="Tests failed.", shown="Testing.", gates_ok=False)
+        body = first["body"]
+        self.gh.comment("filer", "Any news?")
+        # Triage posts its own just before this run's POST lands.
+        self.gh.when("POST", "/issues/1/comments",
+                     lambda: self.gh.status(nxt="From triage.", gates_ok=False))
+        bellwether.evaluate(1)
+        old, theirs, ours = self.gh.statuses()
+        self.assertSuperseded(old, body, theirs)
+        self.assertTrue(theirs["body"].startswith(
+            f"Superseded by [this newer status]({ours['html_url']})\n\n"))
+        self.assertFalse(ours["body"].startswith("Superseded"))
+
+    def test_failed_link_does_not_stop_the_merge_record_and_is_repaired(self):
+        first = self.gh.status()
+        body = first["body"]
+        self.gh.comment("maint", "Merging by hand.")
+        self.gh.pr.update(state="closed", merged=True, merge_commit_sha="c" * 40,
+                          labels=[{"name": "bw: needs approval"}])
+
+        def fail():
+            raise urllib.error.URLError("gone")
+        self.gh.when("PATCH", "/issues/comments/", fail)
+        bellwether.evaluate(1)
+        old, new = self.gh.statuses()
+        self.assertEqual(old["body"], body)
+        self.assertRegex(next_part(new), r"\*\*Merged\*\*")
+        self.assertEqual(self.gh.pr["labels"], [])
+        bellwether.evaluate(1)
+        self.assertSuperseded(old, body, new)
+
+    def test_closed_pr_gets_its_links_repaired_but_not_in_a_dry_run(self):
+        first = self.gh.status()
+        body = first["body"]
+        second = self.gh.status()
+        self.gh.pr.update(state="closed")
+        with mock.patch.object(bellwether, "DRY_RUN", True):
+            bellwether.evaluate(1)
+            bellwether.status_comment(1)
+        self.assertEqual(self.gh.writes, [])
+        bellwether.evaluate(1)
+        self.assertSuperseded(first, body, second)
+
+    def test_someone_is_notified_by_only_the_first_status_to_mention_them(self):
+        first = self.gh.status(nxt="@filer and @newer, take a look.", shown="@filer: testing.",
+                               gates_ok=False)
+        state = bellwether.current_state(first)
+        self.gh.comment("filer", "ok")
+        bellwether.evaluate(1)
+        successor = self.gh.statuses()[-1]
+        self.assertIn("@\u2060filer and @newer,", next_part(successor))
+        # The state line is triage's, copied as written.
+        self.assertEqual(bellwether.current_state(successor), state[:-1] + ',"copy":true}')
+        # Edited in place, with only the mentions differing from the state's text: no write.
+        writes = len(self.gh.writes)
+        bellwether.evaluate(1)
+        self.assertEqual(len(self.gh.writes), writes)
 
 
 if __name__ == "__main__":
