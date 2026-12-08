@@ -18883,12 +18883,6 @@ var DWEditor = (() => {
     template.innerHTML = node.attrs.html;
     return !!template.content.querySelector("a");
   }
-  function anchorMarkup(node) {
-    return JSON.stringify([
-      node.marks.filter(isAnchor).map((mark) => mark.toJSON()),
-      node.type.name == "html_inline" ? node.attrs.html : null
-    ]);
-  }
   function addEdit(edits, from2, to, before, after) {
     const same = (a, b) => a === b || !!a && !!b && a.eq(b);
     const last = edits[edits.length - 1];
@@ -18897,46 +18891,18 @@ var DWEditor = (() => {
     else
       edits.push({ from: from2, to, before, after });
   }
-  function addAnchor(anchors, from2, to, markup) {
-    const last = anchors[anchors.length - 1];
-    if (last && last.to === from2 && last.markup === markup)
-      last.to = to;
-    else
-      anchors.push({ from: from2, to, markup });
-  }
-  function changesTo(node, pos, edits, first, anchors, firstAnchor) {
+  function changesTo(node, pos, edits, first) {
     const type = (edits[first].before || edits[first].after).type;
     const mark = type.isInSet(node.marks) || null;
     const end = pos + node.nodeSize;
+    if (!mark && hasAnchor(node))
+      return [];
     const changes = [];
-    let nextAnchor = firstAnchor;
-    let markup;
     for (let i = first; i < edits.length && edits[i].from < end; i++) {
-      const { before, after } = edits[i];
-      const from2 = Math.max(edits[i].from, pos);
-      const to = Math.min(edits[i].to, end);
-      if (before ? !mark || !before.eq(mark) : mark)
-        continue;
-      let remembered = false;
-      if (!before) {
-        while (nextAnchor < anchors.length && anchors[nextAnchor].to <= from2)
-          nextAnchor++;
-        for (let j = nextAnchor; j < anchors.length && anchors[j].from < to; j++) {
-          if (markup === void 0)
-            markup = anchorMarkup(node);
-          if (anchors[j].markup !== markup)
-            continue;
-          remembered = true;
-          changes.push({
-            from: Math.max(from2, anchors[j].from),
-            to: Math.min(to, anchors[j].to),
-            before,
-            after
-          });
-        }
+      const { from: from2, to, before, after } = edits[i];
+      if (before ? mark && before.eq(mark) : !mark) {
+        changes.push({ from: Math.max(from2, pos), to: Math.min(to, end), before, after });
       }
-      if (!remembered && (before || !hasAnchor(node)))
-        changes.push({ from: from2, to, before, after });
     }
     return changes;
   }
@@ -18958,12 +18924,11 @@ var DWEditor = (() => {
       parts.push(node.cut(done - pos, end - pos));
     return parts;
   }
-  function walkChanges(doc3, edits, anchors, visit2) {
+  function walkChanges(doc3, edits, visit2) {
     if (!edits.length)
       return doc3;
     const type = (edits[0].before || edits[0].after).type;
     let next = 0;
-    let nextAnchor = 0;
     const rebuild = (parent, start) => {
       const marks2 = parent.inlineContent && parent.type.allowsMarkType(type);
       const children = [];
@@ -18974,14 +18939,12 @@ var DWEditor = (() => {
         const end = pos + child.nodeSize;
         while (next < edits.length && edits[next].to <= pos)
           next++;
-        while (nextAnchor < anchors.length && anchors[nextAnchor].to <= pos)
-          nextAnchor++;
         let parts = [child];
         if (next < edits.length && edits[next].from < end) {
           if (!child.isInline)
             parts = [rebuild(child, pos + 1)];
           else if (marks2) {
-            const changes = changesTo(child, pos, edits, next, anchors, nextAnchor);
+            const changes = changesTo(child, pos, edits, next);
             parts = visit2(child, pos, changes);
           }
         }
@@ -18995,73 +18958,47 @@ var DWEditor = (() => {
     };
     return rebuild(doc3, 0);
   }
-  function survives(mapping, from2, to) {
-    for (let pos = from2; pos < to; pos++)
-      if (!mapping.mapResult(pos, 1).deleted)
-        return true;
-    return false;
-  }
   var LinkMarksStep = class _LinkMarksStep extends Step {
     // edits: { from, to, before, after } in document order and not overlapping,
     // where before and after are link marks, or null for no link. Content in
     // the range whose link is before gets after instead.
-    //
-    // anchors: { from, to, markup }, ordered likewise: content that holds an
-    // anchor and was inside a link, which may be given that link back.
-    constructor(edits, anchors = []) {
+    constructor(edits) {
       super();
       this.edits = edits;
-      this.anchors = anchors;
     }
     apply(doc3) {
       const { edits } = this;
       if (edits.length && edits[edits.length - 1].to > doc3.content.size)
         return StepResult.fail("Link change beyond the end of the document");
-      return StepResult.ok(walkChanges(doc3, edits, this.anchors, remark));
+      return StepResult.ok(walkChanges(doc3, edits, remark));
     }
     // doc is the document before this step. The inverse takes in only what the
     // step changes there, so that content it passed over is passed over again.
     invert(doc3) {
       const inverse = [];
-      const anchors = [];
-      walkChanges(doc3, this.edits, this.anchors, (node, pos, changes) => {
+      walkChanges(doc3, this.edits, (node, pos, changes) => {
         changes.forEach(({ from: from2, to, before, after }) => {
           addEdit(inverse, from2, to, after, before);
-          if (!after && hasAnchor(node))
-            addAnchor(anchors, from2, to, anchorMarkup(node));
         });
         return [node];
       });
-      return new _LinkMarksStep(inverse, anchors);
+      return new _LinkMarksStep(inverse);
     }
-    // Each range maps as a stock mark step's does: content inserted inside it
-    // is covered, content inserted at either end is not. It is dropped once none
-    // of what it covered is left.
+    // Like the stock mark steps, include insertions inside the range and
+    // exclude insertions just outside it.
     map(mapping) {
       const edits = [];
-      this.edits.forEach((edit) => {
-        const start = mapping.mapResult(edit.from, 1);
-        const end = mapping.mapResult(edit.to, -1);
-        if (start.pos >= end.pos)
-          return;
-        if (start.deleted && end.deleted && !survives(mapping, edit.from + 1, edit.to - 1))
-          return;
-        edits.push(Object.assign({}, edit, { from: start.pos, to: end.pos }));
-      });
-      const anchors = [];
-      this.anchors.forEach(({ from: from2, to, markup }) => {
-        for (let pos = from2; pos < to; pos++) {
-          const result = mapping.mapResult(pos, 1);
-          if (!result.deleted)
-            addAnchor(anchors, result.pos, result.pos + 1, markup);
-        }
-      });
-      return edits.length ? new _LinkMarksStep(edits, anchors) : null;
+      for (const edit of this.edits) {
+        const from2 = mapping.map(edit.from, 1);
+        const to = mapping.map(edit.to, -1);
+        if (from2 < to)
+          edits.push({ ...edit, from: from2, to });
+      }
+      return edits.length ? new _LinkMarksStep(edits) : null;
     }
     toJSON() {
       return {
         stepType: "dwLinkMarks",
-        anchors: this.anchors,
         edits: this.edits.map(
           (edit) => Object.assign({}, edit, {
             before: edit.before && edit.before.toJSON(),
@@ -19073,13 +19010,10 @@ var DWEditor = (() => {
     static fromJSON(schema2, json) {
       const mark = (value) => value ? schema2.markFromJSON(value) : null;
       const isRange = (r) => typeof r.from == "number" && typeof r.to == "number";
-      if (!Array.isArray(json.edits) || !json.edits.every((e) => isRange(e) && (e.before || e.after)) || !Array.isArray(json.anchors) || !json.anchors.every((a) => isRange(a) && typeof a.markup == "string"))
+      if (!Array.isArray(json.edits) || !json.edits.every((e) => isRange(e) && (e.before || e.after)))
         throw new RangeError("Invalid input for LinkMarksStep.fromJSON");
       return new _LinkMarksStep(
-        json.edits.map(
-          (e) => Object.assign({}, e, { before: mark(e.before), after: mark(e.after) })
-        ),
-        json.anchors
+        json.edits.map((e) => ({ ...e, before: mark(e.before), after: mark(e.after) }))
       );
     }
   };

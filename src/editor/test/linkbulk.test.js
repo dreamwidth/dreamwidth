@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { Node } from "prosemirror-model";
 import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
 import { Step } from "prosemirror-transform";
-import { closeHistory, history, redo, undo } from "prosemirror-history";
+import { history, redo, undo } from "prosemirror-history";
 import { CellSelection } from "prosemirror-tables";
 import { schema, importHTML, exportHTML } from "./helpers.js";
 
@@ -285,26 +285,6 @@ test("undo reaches what's left when both ends of a change are removed or replace
     undoRedo(replaced, "<p>" + to(OLD, "AbcdeF") + "</p>", "ends retyped");
 });
 
-test("undo leaves alone what has wholly replaced the content it changed", () => {
-    const changed = change(text(load("<p>x" + to(OLD, "abcdef") + "y</p>"), 3, 4), NEW);
-    // Each replacement carries the very link the change made.
-    const made = changed.doc.nodeAt(2).marks;
-    const typed = (value) => schema.text(value, made);
-    const cases = {
-        "all at once": (tr) => tr.replaceWith(2, 8, typed("1234")),
-        "in two halves": (tr) => tr.replaceWith(2, 5, typed("12")).replaceWith(4, 7, typed("34")),
-        "removed, then typed again": (tr) => tr.delete(2, 8).insert(2, typed("1234")),
-    };
-    for (const [name, replace] of Object.entries(cases)) {
-        const state = outside(changed, replace);
-        assert.equal(html(state), "<p>x" + to(NEW, "1234") + "y</p>", name);
-        // With nothing of the change left to undo, there's nothing to redo.
-        const undone = run(state, undo);
-        assert.ok(undone.doc.eq(state.doc), name);
-        assert.ok((run(undone, redo) || undone).doc.eq(state.doc), name + ": redo");
-    }
-});
-
 test("redo relinks only what undo unlinked", () => {
     let state = everything(load("<p>abcd</p>"));
     state = state.apply(linkSelection(state, NEW));
@@ -347,71 +327,4 @@ test("undoing an unlink goes round anchors that have appeared inside it", () => 
     assert.equal(html(state), "<p>ab" + anchors + "Pcd</p>");
     // Plain text that has appeared is linked, as it would be by a stock step.
     undoRedo(state, "<p>" + to(OLD, "ab") + anchors + to(OLD, "Pcd") + "</p>", "anchors");
-});
-
-// A link round anchor text and an anchor chip. Stored HTML can't make this, but
-// undo has to give back what it took.
-function aroundAnchors() {
-    const link = linkTo(OLD);
-    const paragraph = schema.node("paragraph", null, [
-        schema.text("a", [link]),
-        schema.text("bb", anchor().addToSet([link])),
-        schema.nodes.html_inline.create({ html: '<a name="chip"></a>' }, null, [link]),
-    ]);
-    return everything(
-        EditorState.create({ doc: schema.node("doc", null, paragraph), plugins: [history()] })
-    );
-}
-
-test("undoing an unlink puts a link back on an anchor it was already round", () => {
-    const state = aroundAnchors();
-    const tr = changeLinks(state, selectedLinks(state), false);
-    const unlinked = state.apply(tr);
-    assert.equal(html(unlinked), '<p>a<a name="n">bb</a><a name="chip"></a></p>');
-
-    const inverse = Step.fromJSON(schema, tr.steps[0].invert(state.doc).toJSON());
-    assert.ok(inverse.apply(unlinked.doc).doc.eq(state.doc), "the inverse survives JSON");
-    const back = run(unlinked, undo);
-    assert.ok(back.doc.eq(state.doc));
-    const again = run(back, redo);
-    assert.ok(again.doc.eq(unlinked.doc));
-    assert.ok(run(again, undo).doc.eq(state.doc));
-});
-
-test("only anchors that were inside the link are given it back", () => {
-    const state = aroundAnchors();
-    const unlinked = state.apply(changeLinks(state, selectedLinks(state), false));
-    const chip = unlinked.doc.nodeAt(4);
-    const alike = (text) => schema.text(text, [anchor()]);
-    const renamed = schema.marks.html_mark.create({ tag: "a", extra: { name: "m" } });
-    // One letter per character or chip of the paragraph: linked or not.
-    const linked = ({ doc }) => {
-        let result = "";
-        doc.firstChild.forEach((node) => {
-            result += (schema.marks.link.isInSet(node.marks) ? "L" : "-").repeat(node.nodeSize);
-        });
-        return result;
-    };
-
-    [
-        ["anchor text typed inside the old", (tr) => tr.insert(3, alike("x")), "LL-LL"],
-        ["a chip put between the old", (tr) => tr.insert(4, chip), "LLL-L"],
-        ["the chip replaced by its twin", (tr) => tr.replaceWith(4, 5, chip), "LLL-"],
-        ["a letter replaced by its twin", (tr) => tr.replaceWith(3, 4, alike("b")), "LL-L"],
-        ["a renamed anchor", (tr) => tr.removeMark(2, 4).addMark(2, 4, renamed), "L--L"],
-        ["a rewritten chip", (tr) => tr.setNodeAttribute(4, "html", "<a></a>"), "LLL-"],
-        ["plain text typed before them", (tr) => tr.insert(2, schema.text("p")), "LLLLL"],
-    ].forEach(([label, make, expected]) => {
-        const edited = outside(unlinked, make);
-        const back = run(edited, undo);
-        assert.equal(linked(back), expected, label);
-        const again = run(back, redo);
-        assert.ok(again.doc.eq(edited.doc), `redo after ${label}`);
-        assert.ok(run(again, undo).doc.eq(back.doc), `undo again after ${label}`);
-    });
-
-    // Anchors deleted and then brought back by undo are still the old ones.
-    const deleted = unlinked.apply(closeHistory(unlinked.tr.delete(2, 5)));
-    const edited = outside(deleted, (tr) => tr.insert(1, schema.text("z")));
-    assert.equal(linked(run(run(edited, undo), undo)), "-LLLL", "deleted and restored");
 });
