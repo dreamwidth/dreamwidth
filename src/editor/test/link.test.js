@@ -18,21 +18,21 @@ import { NodeSelection, TextSelection } from "prosemirror-state";
 import { undo, undoDepth } from "prosemirror-history";
 import { CellSelection } from "prosemirror-tables";
 import { schema, exportHTML, normalized, roundTrip } from "./helpers.js";
-import { addLink, changeLinks, selectedLinks } from "../src/link.js";
+import { changeLinks, linkSelection, selectedLinks } from "../src/link.js";
 
-const { mount, unmount, getHTML, isDirty, flush } = await import("../src/index.js");
+const { mount, unmount, getHTML, isDirty, flush, setProfile } = await import("../src/index.js");
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 // A new link scrolls to the selection, and jsdom has no layout to measure.
 window.Range.prototype.getClientRects = () => [];
 window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0 });
 
 // Runs body with an editor on the given HTML, then takes it down.
-async function withEditor(html, body) {
+async function withEditor(html, body, options) {
     const textarea = document.createElement("textarea");
     textarea.id = "link-test";
     textarea.value = html;
     document.body.appendChild(textarea);
-    const { view } = mount("link-test");
+    const { view } = mount("link-test", options);
     try {
         await body(view, textarea);
     } finally {
@@ -365,7 +365,8 @@ test("a URL change across anchors goes round them", async () => {
         button().click();
         await save(NEW);
         assertStored(
-            "<p>" + to(OLD, "li") + to(NEW, "nk a ") + NAMED + to(NEW, " b ") + EMPTY +
+            "<p>" + to(OLD, "li") + to(NEW, "nk") + to(NEW, " a ") + NAMED + to(NEW, " b ") +
+                EMPTY +
                 to(NEW, " c ") + INNER + to(NEW, " d ") + WRAPPED + to(NEW, " e ") +
                 AROUND_RAW + to(NEW, " f") + "</p>"
         );
@@ -448,10 +449,8 @@ test("formatting boundaries do not multiply the steps for adding or changing lin
     const counts = [];
     for (const body of ["ab".repeat(32), "a<strong>b</strong>".repeat(32)]) {
         await withEditor("<p>" + body + " tail</p>", async (view) => {
-            const { state } = view;
-            const tr = state.tr;
-            addLink(tr, 1, before(view, " tail"), schema.marks.link.create({ href: NEW }));
-            counts.push(tr.steps.length);
+            select(view, 1, before(view, " tail"));
+            counts.push(linkSelection(view.state, NEW).steps.length);
         });
         await withEditor("<p>" + identified(OLD, IDS, "start " + body) + " tail</p>", async (view) => {
             select(view, after(view, "start "), after(view, " tail"));
@@ -587,5 +586,146 @@ test("a URL added inside a named anchor goes after it, leaving the anchor whole"
         button().click();
         await save(NEW);
         assertStored('<p><em><a name="inner">deep</a></em>' + url + " z</p>");
+    });
+});
+
+// Two links alike in every attribute, right up against each other.
+const pair = (a, b) => "<p>" + linked(a, "left") + linked(b, "right") + "</p>";
+
+test("links alike in every attribute stay two, and one can be removed", async () => {
+    await withEditor(pair(OLD, OLD), async (view) => {
+        assertStored(pair(OLD, OLD));
+        select(view, before(view, "right"));
+        assert.equal(button().title, "Link", "the cursor between them is in neither");
+        select(view, after(view, "ri"));
+        button().click();
+        await remove();
+        assertStored(pair(OLD, false));
+        assert.equal(undoneStored(view), pair(OLD, OLD));
+    });
+});
+
+test("changing a link to its neighbour's URL doesn't join them", async () => {
+    for (const [text, original] of [
+        ["le", pair(OLD, NEW)],
+        ["ri", pair(NEW, OLD)],
+    ]) {
+        await withEditor(original, async (view) => {
+            select(view, after(view, text));
+            button().click();
+            await save(NEW);
+            assertStored(pair(NEW, NEW));
+            assert.equal(undoneStored(view), original);
+            select(view, after(view, "ri"));
+            button().click();
+            await remove();
+            assertStored(pair(NEW, false));
+        });
+    }
+});
+
+test("giving two links the URL they already have records nothing", async () => {
+    await withEditor(pair(OLD, OLD), async (view) => {
+        select(view, after(view, "le"), after(view, "ri"));
+        button().click();
+        await save(OLD);
+        assertStored(pair(OLD, OLD));
+        assert.equal(undoDepth(view.state), 0);
+        assert.equal(isDirty("link-test"), false);
+    });
+});
+
+test("a piece split off a link stays its own when given the old URL back", async () => {
+    await withEditor("<p>" + to(OLD, "one two") + " tail</p>", async (view) => {
+        select(view, before(view, "two"), after(view, " ta"));
+        button().click();
+        await save(NEW);
+        assertStored("<p>" + to(OLD, "one ") + to(NEW, "two") + to(NEW, " ta") + "il</p>");
+        select(view, after(view, "tw"));
+        button().click();
+        await save(OLD);
+        assertStored("<p>" + to(OLD, "one ") + to(OLD, "two") + to(NEW, " ta") + "il</p>");
+    });
+});
+
+test("splitting two identical named links keeps each name on its own first piece", async () => {
+    const named = (href, text) => '<a href="' + href + '" name="n">' + text + "</a>";
+    const html = "<p>" + named(OLD, "onetwo") + named(OLD, "threefour") + "</p>";
+    await withEditor(html, async (view) => {
+        select(view, after(view, "one"), after(view, "three"));
+        button().click();
+        await save(NEW);
+        assertStored(
+            "<p>" + named(OLD, "one") + to(NEW, "two") + named(NEW, "three") + to(OLD, "four") +
+                "</p>"
+        );
+        assert.equal(undoneStored(view), html);
+    });
+});
+
+test("new links either side of an anchor or a wrapper stay two once it is gone", async () => {
+    await withEditor("<p>one" + NAMED + "two</p>", async (view) => {
+        select(view, before(view, "one"), after(view, "two"));
+        button().click();
+        await save(NEW);
+        view.dispatch(view.state.tr.delete(before(view, "named"), after(view, "named")));
+        assertStored("<p>" + to(NEW, "one") + to(NEW, "two") + "</p>");
+    });
+
+    await withEditor("<p>" + wrap("one") + "two</p>", async (view) => {
+        select(view, before(view, "one"), after(view, "two"));
+        button().click();
+        await save(NEW);
+        view.dispatch(view.state.tr.removeMark(1, after(view, "one"), schema.marks.html_mark));
+        assertStored("<p>" + to(NEW, "one") + to(NEW, "two") + "</p>");
+    });
+});
+
+const paste = (view, text) => view.pasteText(text, new window.Event("paste"));
+
+test("plain text pasted into a link becomes part of that link and not its twin", async () => {
+    await withEditor(pair(OLD, OLD), async (view) => {
+        select(view, after(view, "le"));
+        paste(view, "XY");
+        assertStored("<p>" + to(OLD, "leXYft") + to(OLD, "right") + "</p>");
+        select(view, after(view, "ri"));
+        paste(view, "one\ntwo");
+        const lines = [to(OLD, "leXYft") + to(OLD, "rione"), to(OLD, "twoght")];
+        assertStored("<p>" + lines.join("</p>\n\n<p>") + "</p>");
+    });
+});
+
+test("plain paste into a wrapped, named link keeps URL and title, anonymous too", async () => {
+    // As ProseMirror has always pasted it: without the name or the wrapper.
+    const bare = (text) => '<a href="' + OLD + '" title="T">' + text + "</a>";
+    const full = (text) =>
+        wrap('<a href="' + OLD + '" title="T" name="n">' + text + "</a>");
+    for (const anonymous of [false, true]) {
+        await withEditor(
+            "<p>" + full("abcd") + "</p>",
+            async (view) => {
+                if (anonymous) setProfile("link-test", "anon");
+                select(view, after(view, "ab"));
+                paste(view, "XY");
+                assertStored("<p>" + full("ab") + bare("XY") + full("cd") + "</p>");
+                select(view, after(view, "X"));
+                paste(view, "1\n2");
+                assertStored(
+                    "<p>" + full("ab") + bare("X1") + "</p>\n\n<p>" + bare("2Y") + full("cd") +
+                        "</p>"
+                );
+            },
+            { profile: "comment" }
+        );
+    }
+});
+
+test("a link pasted as HTML is a new link, even beside the one it was copied from", async () => {
+    await withEditor("<p>" + to(OLD, "abc") + "</p>", async (view) => {
+        select(view, before(view, "abc"), after(view, "abc"));
+        const { dom } = view.serializeForClipboard(view.state.selection.content());
+        select(view, after(view, "abc"));
+        view.pasteHTML(dom.innerHTML, new window.Event("paste"));
+        assertStored("<p>" + to(OLD, "abc") + to(OLD, "abc") + "</p>");
     });
 });

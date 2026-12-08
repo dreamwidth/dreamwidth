@@ -18,7 +18,6 @@
 
 import { toggleMark, setBlockType, wrapIn } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
-import { AddMarkStep } from "prosemirror-transform";
 import { undo, redo } from "prosemirror-history";
 import {
     addRowBefore,
@@ -43,7 +42,7 @@ import {
 import { insertRawBlock } from "./paste.js";
 import { isCommentProfile } from "./pastefilter.js";
 import { newImage, imageSelected, imageEdit } from "./image.js";
-import { selectedLinks, changeLinks, addLink, insertLink } from "./link.js";
+import { selectedLinks, changeLinks, linkSelection, insertLink } from "./link.js";
 import {
     blockAlignment,
     setAlignment,
@@ -97,9 +96,8 @@ function markActive(state, type) {
 
 // Add a link, or edit or remove the one at the cursor or selection. With an
 // empty selection outside a link, the URL itself is inserted as the link text.
-function makeEditLink(schema, strings) {
+function makeEditLink(strings) {
     return function (state, dispatch, view) {
-        const type = schema.marks.link;
         const links = selectedLinks(state);
         if (!dispatch) return !!links || !state.selection.$from.parent.type.spec.code;
         linkDialog(strings, links).then((href) => {
@@ -110,20 +108,8 @@ function makeEditLink(schema, strings) {
                 if ((href || href === false) && current.doc === state.doc)
                     view.dispatch(changeLinks(current, links, href));
             } else if (href) {
-                if (current.selection.empty) {
-                    view.dispatch(insertLink(current, href));
-                } else {
-                    // toggleMark picks what to link, leaving out space at the
-                    // ends; addLink then leaves anchors out of that.
-                    toggleMark(type, { href: href })(current, (picked) => {
-                        const tr = current.tr;
-                        picked.steps.forEach((step) => {
-                            if (step instanceof AddMarkStep) addLink(tr, step.from, step.to, step.mark);
-                            else tr.step(step);
-                        });
-                        view.dispatch(tr.scrollIntoView());
-                    });
-                }
+                const empty = current.selection.empty;
+                view.dispatch(empty ? insertLink(current, href) : linkSelection(current, href));
             }
             view.focus();
         });
@@ -254,7 +240,7 @@ export function buildToolbar(schema, strings, pageOptions) {
     const comment = isCommentProfile(options.profile);
     const anon = options.profile == "anon";
     const noMargins = () => comment;
-    const editLink = makeEditLink(schema, strings);
+    const editLink = makeEditLink(strings);
     const insertImage = makeInsertImage(schema, strings, options.onImage);
     // For Enter and double-click, which only ever change an existing image.
     const editImage = (state, dispatch, view) =>

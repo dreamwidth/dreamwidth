@@ -14,6 +14,8 @@
 
 import { Mark } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
+import { LinkMarksStep, addEdit, hasAnchor, isAnchor } from "./linkstep.js";
+import { newLinkIdentity } from "./schema.js";
 
 // Whether neighbouring content a and b is saved inside one element for mark.
 // The element stays open only while the marks down to and including it are the
@@ -54,26 +56,81 @@ function wholeLink(doc, pos, mark) {
     return { href: mark.attrs.href, spans: [{ from, to, mark }] };
 }
 
-// A change to one link can cover several nodes with different formatting.
-// Keep those nodes in one span so marking them takes a single range operation.
-function collectLinkSpans(doc, type, start, end, spans) {
-    doc.nodesBetween(start, end, (node, pos, parent) => {
-        if (!node.isInline || !parent.type.allowsMarkType(type)) return;
-        const from = Math.max(pos, start);
-        const to = Math.min(pos + node.nodeSize, end);
-        const mark = type.isInSet(node.marks) || null;
-        const last = spans[spans.length - 1];
-        if (
-            last &&
-            last.to === from &&
-            (mark ? shareElement(last.node, node, mark) : !last.mark)
-        ) {
-            last.to = to;
-            last.node = node;
-        } else {
-            spans.push({ from, to, mark, node });
+// The selection's ranges in document order. (A table cell selection lists the
+// cell its head is in first.)
+function orderedRanges(selection) {
+    return selection.ranges.slice().sort((a, b) => a.$from.pos - b.$from.pos);
+}
+
+// A textblock's inline content, cut where the ranges start and end: pieces of
+// { from, to, node, selected }. next is the first range that may reach it.
+function cutAtRanges(block, start, ranges, next) {
+    const pieces = [];
+    let pos = start;
+    for (let i = 0; i < block.childCount; i++) {
+        const node = block.child(i);
+        const end = pos + node.nodeSize;
+        let done = pos;
+        while (next < ranges.length && ranges[next].from < end) {
+            const from = Math.max(ranges[next].from, done);
+            const to = Math.min(ranges[next].to, end);
+            if (from < to) {
+                if (done < from) pieces.push({ from: done, to: from, node, selected: false });
+                pieces.push({ from, to, node, selected: true });
+                done = to;
+            }
+            if (ranges[next].to > end) break;
+            next++;
         }
-    });
+        if (done < end) pieces.push({ from: done, to: end, node, selected: false });
+        pos = end;
+    }
+    return pieces;
+}
+
+// Calls visit with the pieces of each textblock that can hold a link and that
+// any range reaches, in one walk of the document however many ranges there are.
+// The ranges, of { from, to }, are in order and don't overlap.
+function eachTextblock(doc, type, ranges, visit) {
+    let next = 0;
+    const walk = (parent, start) => {
+        let pos = start;
+        for (let i = 0; i < parent.childCount && next < ranges.length; i++) {
+            const child = parent.child(i);
+            const end = pos + child.nodeSize;
+            while (next < ranges.length && ranges[next].to <= pos) next++;
+            if (next < ranges.length && ranges[next].from < end) {
+                if (!child.inlineContent) walk(child, pos + 1);
+                else if (child.type.allowsMarkType(type))
+                    visit(cutAtRanges(child, pos + 1, ranges, next));
+            }
+            pos = end;
+        }
+    };
+    walk(doc, 0);
+}
+
+// The selected content in spans of one saved link, or of none.
+function linkSpans(doc, type, ranges) {
+    const spans = [];
+    eachTextblock(doc, type, ranges, (pieces) =>
+        pieces.forEach(({ from, to, node, selected }) => {
+            if (!selected) return;
+            const mark = type.isInSet(node.marks) || null;
+            const last = spans[spans.length - 1];
+            if (
+                last &&
+                last.to === from &&
+                (mark ? shareElement(last.node, node, mark) : !last.mark)
+            ) {
+                last.to = to;
+                last.node = node;
+            } else {
+                spans.push({ from, to, mark, node });
+            }
+        })
+    );
+    return spans;
 }
 
 // What the Link command would change, or null if there's no link at the cursor
@@ -97,10 +154,11 @@ export function selectedLinks(state) {
             : null;
     }
 
-    const spans = [];
-    selection.ranges.forEach(({ $from, $to }) =>
-        collectLinkSpans(doc, type, $from.pos, $to.pos, spans)
-    );
+    const ranges = orderedRanges(selection).map(({ $from, $to }) => ({
+        from: $from.pos,
+        to: $to.pos,
+    }));
+    const spans = linkSpans(doc, type, ranges);
     if (!spans.some((span) => span.mark)) return null;
 
     const { from, mark } = spans[0];
@@ -114,43 +172,12 @@ export function selectedLinks(state) {
     return { href: "", spans };
 }
 
-// An <a> without an href, kept as a generic mark.
-function isAnchor(mark) {
-    return (
-        (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
-        mark.attrs.tag == "a"
-    );
-}
-
-// Whether content is or holds an <a> of its own: a generic mark, or one inside
-// HTML kept verbatim.
-function hasAnchor(node) {
-    if (node.marks.some(isAnchor)) return true;
-    if (node.type.name != "html_inline") return false;
-
-    // A template's content is inert: nothing in it loads or runs.
-    const template = document.createElement("template");
-    template.innerHTML = node.attrs.html;
-    return !!template.content.querySelector("a");
-}
-
-// Link the content between from and to, going round anchors: an <a> inside
-// another is pulled apart when the entry is next read.
-export function addLink(tr, from, to, mark) {
-    let start = from;
-    tr.doc.nodesBetween(from, to, (node, pos) => {
-        if (!node.isInline || !hasAnchor(node)) return;
-        if (start < pos) tr.addMark(start, pos, mark);
-        start = Math.min(pos + node.nodeSize, to);
-    });
-    if (start < to) tr.addMark(start, to, mark);
-}
-
 // A transaction inserting href, linked to itself, at the cursor. Inside a named
 // anchor it goes just after the anchor instead, which would otherwise be split
 // into two with the same name.
 export function insertLink(state, href) {
-    const node = state.schema.text(href, [state.schema.marks.link.create({ href })]);
+    const mark = state.schema.marks.link.create({ href, identity: newLinkIdentity() });
+    const node = state.schema.text(href, [mark]);
     const { from, $from } = state.selection;
     const { nodeBefore, nodeAfter } = $from;
 
@@ -168,43 +195,114 @@ export function insertLink(state, href) {
     return tr.scrollIntoView();
 }
 
-// Changing part of a link splits it in two. An id or name must stay unique, so
-// only the piece at the link's start keeps it. from and to bound the link as it
-// was before the change.
-function keepIdentifiersAtStart(tr, { from, to }) {
-    const type = tr.doc.type.schema.marks.link;
-    const fragments = [];
-    collectLinkSpans(tr.doc, type, from, to, fragments);
-    fragments.slice(1).forEach(({ from, to, mark }) => {
-        const extra = Object.assign({}, mark.attrs.extra);
-        delete extra.id;
-        delete extra.name;
-        const attrs = Object.assign({}, mark.attrs, {
+// A piece split off a link: a link of its own from then on. An id or name must
+// stay unique, so it doesn't take those along.
+function splitOff(mark) {
+    const extra = Object.assign({}, mark.attrs.extra);
+    delete extra.id;
+    delete extra.name;
+    return mark.type.create(
+        Object.assign({}, mark.attrs, {
             extra: Object.keys(extra).length ? extra : null,
-        });
-        tr.addMark(from, to, type.create(attrs));
+            identity: newLinkIdentity(),
+        })
+    );
+}
+
+// The changes to one saved link, given as the pieces it is made of, for giving
+// href to the selected ones, or unlinking them if href is false.
+function changeOne(pieces, mark, href, edit) {
+    if (href === false) {
+        pieces.forEach(({ from, to, selected }) => selected && edit(from, to, mark, null));
+        return;
+    }
+    if (href === mark.attrs.href || !pieces.some((piece) => piece.selected)) return;
+
+    const target = mark.type.create(Object.assign({}, mark.attrs, { href }));
+    const parts = [];
+    pieces.forEach(({ from, to, node, selected }) => {
+        const next = selected && !hasAnchor(node) ? target : mark;
+        const last = parts[parts.length - 1];
+        if (last && last.mark === next) last.to = to;
+        else parts.push({ from, to, mark: next });
+    });
+    parts.forEach((part, i) => {
+        const after = i ? splitOff(part.mark) : part.mark;
+        if (after !== mark) edit(part.from, part.to, mark, after);
     });
 }
 
-// A transaction pointing what selectedLinks() found at href, or unlinking it if
-// href is false. Content already linked keeps its link's other attributes.
-export function changeLinks(state, links, href) {
-    const type = state.schema.marks.link;
-    const tr = state.tr;
-    links.spans.forEach(({ from, to, mark }) => {
-        if (href === false) tr.removeMark(from, to, type);
-        else addLink(tr, from, to, type.create(Object.assign({}, mark && mark.attrs, { href })));
-    });
-    if (href !== false) {
-        const processed = new Set();
-        links.spans.forEach(({ from, mark }) => {
-            const extra = mark && mark.attrs.extra;
-            if (!extra || href === mark.attrs.href || !("id" in extra || "name" in extra)) return;
-            const [original] = wholeLink(state.doc, from, mark).spans;
-            if (processed.has(original.from)) return;
-            processed.add(original.from);
-            keepIdentifiersAtStart(tr, original);
+// Every change to link marks that giving the ranges href, or unlinking them if
+// href is false, calls for, as LinkMarksStep takes them. Content already linked
+// keeps its link's other attributes, a link changed as a whole stays the same
+// link, and anchors are gone round: an <a> inside another is pulled apart when
+// the entry is next read.
+function planLinks(doc, type, ranges, href) {
+    const edits = [];
+    const edit = (from, to, before, after) => addEdit(edits, from, to, before, after);
+    // Marks ranked outside a link, to find where each new <a> has to end.
+    const probe = type.create({ href: "" });
+
+    eachTextblock(doc, type, ranges, (pieces) => {
+        let link = []; // the pieces of the saved link being read
+        let added = null; // the new link being made
+        const endLink = () => {
+            if (link.length) changeOne(link, type.isInSet(link[0].node.marks), href, edit);
+            link = [];
+        };
+        pieces.forEach((piece) => {
+            const { from, to, node, selected } = piece;
+            const mark = type.isInSet(node.marks);
+            if (mark) {
+                if (link.length && !shareElement(link[link.length - 1].node, node, mark)) endLink();
+                link.push(piece);
+                return;
+            }
+            endLink();
+            if (href === false || !selected || hasAnchor(node)) return;
+
+            const marks = probe.addToSet(node.marks);
+            const outer = marks.slice(0, marks.indexOf(probe));
+            // What's wrapped around a link ends one <a> and starts another.
+            if (!added || added.to !== from || !Mark.sameSet(added.outer, outer))
+                added = { outer, mark: type.create({ href, identity: newLinkIdentity() }) };
+            added.to = to;
+            edit(from, to, null, added.mark);
         });
-    }
-    return tr;
+        endLink();
+    });
+    return edits;
+}
+
+// A transaction making the planned changes, if there are any, in one step.
+function applyLinks(state, ranges, href) {
+    const edits = planLinks(state.doc, state.schema.marks.link, ranges, href);
+    return edits.length ? state.tr.step(new LinkMarksStep(edits)) : state.tr;
+}
+
+// A transaction pointing what selectedLinks() found at href, or unlinking it if
+// href is false.
+export function changeLinks(state, links, href) {
+    return applyLinks(state, links.spans, href);
+}
+
+// A transaction giving href to a selection that had no link when it was asked
+// for, taking what toggleMark would: space at the ends is left out, and if the
+// selection has since moved onto a link, that is unlinked instead.
+export function linkSelection(state, href) {
+    const unlink = !!selectedLinks(state);
+    const ranges = orderedRanges(state.selection).map(({ $from, $to }) => {
+        let from = $from.pos;
+        let to = $to.pos;
+        const start = $from.nodeAfter;
+        const end = $to.nodeBefore;
+        const before = start && start.isText ? /^\s*/.exec(start.text)[0].length : 0;
+        const after = end && end.isText ? /\s*$/.exec(end.text)[0].length : 0;
+        if (!unlink && from + before < to) {
+            from += before;
+            to -= after;
+        }
+        return { from, to };
+    });
+    return applyLinks(state, ranges, unlink ? false : href).scrollIntoView();
 }
