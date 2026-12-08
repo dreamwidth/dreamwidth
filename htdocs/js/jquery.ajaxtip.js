@@ -6,7 +6,8 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
 
         loadingContent: undefined,
 
-        tooltipClass: "ajaxtip",
+        // replaces the tooltip's default classes, which add a theme drop shadow
+        classes: { "ui-tooltip": "ui-corner-all ajaxtip" },
         position: {
             my: "left top+10",
             at: "left bottom",
@@ -14,8 +15,12 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         }
     },
     _create: function() {
-        // we override completely because we want to control what events trigger this widget
         var self = this;
+
+        // we want to control what events trigger this widget, so remove the
+        // tooltip's hover and focus triggers once it has set itself up
+        this._super();
+        this._off( this.element, "mouseover focusin" );
 
         // attach (and remove) custom handlers
         this._on({
@@ -33,8 +38,52 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             }
         });
 
-        this.tooltips = {};
         this.requests = [];
+    },
+    _open: function(event, target) {
+        this._superApply( arguments );
+
+        var tooltipData = this._find( target );
+        if ( ! tooltipData ) return;
+
+        var self = this;
+        var $content = tooltipData.tooltip.find( ".ui-tooltip-content" );
+        this._announce( $content );
+
+        // forms inside a tooltip rewrite its content without going through the widget
+        this._unwatch();
+        this.watcher = new MutationObserver( function() {
+            // a spinner coming or going changes no text, so there is nothing new to read
+            if ( $content.text() !== self.liveRegion.text() ) self._announce( $content );
+        });
+        this.watcher.observe( $content[0], { childList: true, characterData: true, subtree: true } );
+    },
+    _unwatch: function() {
+        if ( ! this.watcher ) return;
+        this.watcher.disconnect();
+        // its callback holds the tooltip's content, which would outlive the tooltip
+        this.watcher = null;
+    },
+    // The tooltip fills its visually hidden live region for screen readers only
+    // when it is created, so it misses content loaded later. Keep one copy of the
+    // current content there, which must not be reachable by keyboard.
+    _announce: function($content) {
+        var $copy = $( "<div>" ).append( $content.contents().clone() );
+        $copy.find( "[id], [name]" ).removeAttr( "id name" );
+        $copy.find( "a[href]" ).removeAttr( "href" );
+        $copy.find( "[tabindex]" ).removeAttr( "tabindex" );
+        $copy.find( "button, input, select, textarea" ).prop( "disabled", true );
+        this.liveRegion.empty().append( $copy );
+    },
+    close: function(event) {
+        // a focused trigger keeps its tooltip when the pointer moves away
+        if ( event && event.type === "mouseleave"
+                && this.document[0].activeElement === event.currentTarget ) {
+            return;
+        }
+        this._superApply( arguments );
+        this._unwatch();
+        this.liveRegion.empty();
     },
     // close everything except the target (if it was a tooltip)
     closeinactive: function($target) {
@@ -59,11 +108,11 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
         var self = this;
         self.option("content", msg);
         self.open();
-        $.each(self.tooltips, function(id, element) {
+        $.each(self.tooltips, function(id, data) {
             // auto-close handlers on the tooltip itself:
-            self._off($('#' + id), "mouseleave focusout");
+            self._off(data.tooltip, "mouseleave focusout");
             // auto-close handlers on the trigger element:
-            element.off("mouseleave focusout");
+            data.element.off("mouseleave focusout");
         });
     },
     abort: function () {
@@ -102,7 +151,7 @@ $.widget("dw.ajaxtip", $.ui.tooltip, {
             self.open();
         }
 
-        $.each( $.isArray( args ) ? args : [ args ], function (i, opts) {
+        $.each( Array.isArray( args ) ? args : [ args ], function (i, opts) {
             var endpoint_url = $.endpoint( opts["endpoint"] );
 
             var deferred = $.ajax( $.extend({

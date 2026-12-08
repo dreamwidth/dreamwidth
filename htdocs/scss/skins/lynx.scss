@@ -53,7 +53,8 @@ label.hidden {
     background-color: #fff;
     border: 1px solid;
 
-    .ui-state-focus {
+    .ui-state-focus,
+    .ui-state-active {
         border: 1px solid;
     }
 }

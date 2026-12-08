@@ -101,7 +101,7 @@ _create: function() {
             }
 
             trigger.ajaxtip({
-                tooltipClass: "ContextualPopup",
+                classes: { "ui-tooltip": "ui-corner-all ContextualPopup" },
                 loadingContent: "<img src='" + $.throbber.src + "' alt='Loading' />",
 
                 // called after the popup is opened
@@ -404,7 +404,7 @@ _changeRelation: function($link) {
 
 jQuery(document).ready(function($){
     $(document).contextualhoversetup();
-    $(document.body).delegate( "*", "updatedcontent.entry.poll.comment", function(e) {
+    $(document.body).on( "updatedcontent.entry.poll.comment", "*", function(e) {
         e.stopPropagation();
         $(this).contextualhoversetup();
     });

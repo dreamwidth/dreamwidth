@@ -35,11 +35,6 @@ $half-form-spacing: $form-spacing / 2;
         box-shadow: none;
         background-color:transparent;
 
-        // this forces the autocomplete dropdown to have z-index: 2 (to overcome buttons z-index)
-        // see jquery.ui.autocomplete.js
-        position: relative;
-        z-index: 1;
-
         &:focus{
             box-shadow: none;
             background-color:transparent;
@@ -78,6 +73,12 @@ $half-form-spacing: $form-spacing / 2;
     list-style-type: none;
     display: inline;
     margin-left: 0;
+}
+
+// our menu items are links, which must fill the row for the highlight to cover it
+.ui-autocomplete a.ui-menu-item-wrapper {
+    display: block;
+    text-decoration: none;
 }
 
 .autocomplete-count {
