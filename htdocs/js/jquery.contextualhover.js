@@ -225,7 +225,8 @@ _renderPopup: function() {
                         '</div>';
     }
 
-    var username = data.display_username;
+    // identity display names can contain markup characters, and some identities have none
+    var username = $( "<div>" ).text( data.display_username || data.username ).html();
     var rel_strings = {
         member: "You are a member of " + username,
         watching: "You have subscribed to " + username,
