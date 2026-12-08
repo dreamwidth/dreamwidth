@@ -202,11 +202,20 @@ def parse_state(raw):
         return {}
 
 
-def list_statuses(number):
-    """Bellwether's status comments on a PR, oldest first; the newest is the one shown and edited."""
-    return sorted((c for c in paged(f"/repos/{REPO}/issues/{number}/comments")
+def is_person(item):
+    return (item.get("user") or {}).get("type") == "User"
+
+
+def statuses_in(comments):
+    """Bellwether's status comments among a PR's comments, oldest first; the newest is the one shown
+    and edited."""
+    return sorted((c for c in comments
                    if c["user"]["login"] == BOT and MARKER in (c["body"] or "")),
                   key=lambda c: c["id"])
+
+
+def list_statuses(number):
+    return statuses_in(paged(f"/repos/{REPO}/issues/{number}/comments"))
 
 
 def status_comments(number):
@@ -257,7 +266,7 @@ def status_comment(number, repair=True):
     return comment, parse_state(raw) or None
 
 
-def commands(pr, since, fixes_done=(), go_since=None):
+def commands(pr, since, fixes_done=(), go_since=None, comments=None, reviews=None):
     """Maintainers' go-aheads on the current head, whether the PR is on hold, who has requested
     changes, and who has a `/fix` that triage hasn't dealt with yet.
 
@@ -270,11 +279,14 @@ def commands(pr, since, fixes_done=(), go_since=None):
     then would merge the commit without the fix, so the PR waits for triage to push it.
 
     `go_since`, when later than `since`, is when a `/fix` on this head failed: go-aheads from before
-    it asked for the fix, so only later ones count."""
+    it asked for the fix, so only later ones count.
+
+    `comments` and `reviews` are the PR's, when the caller has just read them."""
     since = parse_time(since)
     go_since = max(since, parse_time(go_since)) if go_since else since
     go, hold, fixing = [], None, []
-    comments = paged(f"/repos/{REPO}/issues/{pr['number']}/comments")
+    if comments is None:
+        comments = paged(f"/repos/{REPO}/issues/{pr['number']}/comments")
     for c in sorted(comments, key=lambda c: parse_time(c["updated_at"])):
         who = c["user"]["login"]
         found = [m.lower() for m in COMMAND.findall(c["body"] or "")]
@@ -291,7 +303,9 @@ def commands(pr, since, fixes_done=(), go_since=None):
             elif cmd == "unhold":
                 hold = None
     latest = {}
-    for r in paged(f"/repos/{REPO}/pulls/{pr['number']}/reviews"):
+    if reviews is None:
+        reviews = paged(f"/repos/{REPO}/pulls/{pr['number']}/reviews")
+    for r in reviews:
         who = (r.get("user") or {}).get("login")
         if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[who] = r  # the API lists reviews oldest first
@@ -427,24 +441,20 @@ def frozen(number, comment):
     if comment["body"].startswith(SUPERSEDED):
         return True
     posted = parse_time(comment["created_at"])
-
-    def person(item):
-        return (item.get("user") or {}).get("type") == "User"
-
     after = False
     for e in paged(f"/repos/{REPO}/issues/{number}/timeline"):
         if e.get("event") == "commented":
             # The timeline's order settles comments posted in the same second.
             if e["id"] == comment["id"]:
                 after = True
-            elif after and person(e):
+            elif after and is_person(e):
                 return True
         elif e.get("event") == "head_ref_force_pushed":
             # Either one places it after: the order covers a push in the same second.
             if after or parse_time(e["created_at"]) > posted:
                 return True
     # Reviews are read separately: the timeline leaves out published inline replies.
-    return any(r["state"] != "PENDING" and person(r) and parse_time(r["submitted_at"]) >= posted
+    return any(r["state"] != "PENDING" and is_person(r) and parse_time(r["submitted_at"]) >= posted
                for r in paged(f"/repos/{REPO}/pulls/{number}/reviews"))
 
 
@@ -508,17 +518,21 @@ def set_next(comment, text, unless=()):
     if DRY_RUN:
         return
     replied = frozen(number, fresh)
-    # That takes a while, and triage may have written meanwhile. `body` is only still good if the
-    # comment it was built from is unchanged.
-    statuses = list_statuses(number)
-    if (not statuses or statuses[-1]["id"] != fresh["id"] or statuses[-1]["body"] != fresh["body"]
-            or triage_state(statuses) != comment["triage_state"]):
-        raise StateChanged()
-    # The head is read last, right before writing.
     pr = api("GET", f"/repos/{REPO}/pulls/{number}")
     head = pr["head"]["sha"]
     if pr["state"] == "open" and parse_state(comment["triage_state"]).get("head") != head:
         raise StateChanged()
+    # The comments are read last, right before writing, so an edit can't put back an older state
+    # than triage's latest: `body` is only good if the comment it was built from is unchanged. A
+    # push during this read can leave this text on the old head's comment; the final check before
+    # a merge reads the head again.
+    comments = paged(f"/repos/{REPO}/issues/{number}/comments")
+    statuses = statuses_in(comments)
+    if (not statuses or statuses[-1]["id"] != fresh["id"] or statuses[-1]["body"] != fresh["body"]
+            or triage_state(statuses) != comment["triage_state"]):
+        raise StateChanged()
+    # Someone may have replied since the timeline was read.
+    replied = replied or any(is_person(c) and c["id"] > fresh["id"] for c in comments)
     if not replied and parse_state(current_state(fresh)).get("head") == head:
         comment["body"] = api("PATCH", f"/repos/{REPO}/issues/comments/{comment['id']}",
                               {"body": quiet(body, statuses[:-1])})["body"]
@@ -608,21 +622,28 @@ def merge_commit(number, waits=()):
 
 
 def still_stands(number, comment, state, pr, said):
-    """Whether triage's state, the maintainers' commands, the requesters' comments and the PR's
-    head and base are still what the final check decided on: its slower reads (CI, main) leave time
-    for them to change. These are the last reads before merging, and write nothing. The PR is read
-    last, since the merge request pins its head but not its base."""
-    if triage_state(list_statuses(number)) != comment["triage_state"]:
+    """Whether the PR's head and base, the requesters' comments, the maintainers' commands and
+    triage's state are still what the final check decided on: its slower reads (CI, main) leave
+    time for them to change.
+
+    These are the last reads before merging, and write nothing. The comments are read last, and
+    answer for both the commands and triage's state, so a /hold or a blocker from triage is missed
+    only if it arrives between that read and the merge request: the API can't make the merge
+    conditional on them."""
+    def target(p):
+        # The base's commit too: if main moved, its drift has to be checked again.
+        return p["state"], p["draft"], p["head"]["sha"], p["base"]["ref"], p["base"]["sha"]
+
+    if target(api("GET", f"/repos/{REPO}/pulls/{number}")) != target(pr):
         return False
-    if commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
-                state.get("fix_failed_at")) != said:
-        return False
+    reviews = paged(f"/repos/{REPO}/pulls/{number}/reviews")
     # The final check passes only with the requesters' comments as triage judged them.
     if unread_requesters(number, state):
         return False
-    live = api("GET", f"/repos/{REPO}/pulls/{number}")
-    return ((live["state"], live["draft"], live["head"]["sha"], live["base"]["ref"])
-            == (pr["state"], pr["draft"], pr["head"]["sha"], pr["base"]["ref"]))
+    comments = paged(f"/repos/{REPO}/issues/{number}/comments")
+    now_said = commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
+                        state.get("fix_failed_at"), comments=comments, reviews=reviews)
+    return now_said == said and triage_state(statuses_in(comments)) == comment["triage_state"]
 
 
 def decide(number, final_check=False):

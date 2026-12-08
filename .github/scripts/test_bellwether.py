@@ -140,7 +140,8 @@ class FakeGitHub:
     def __init__(self):
         self.pr = {"number": 1, "state": "open", "merged": False, "draft": False, "mergeable": True,
                    "title": "Change", "labels": [], "head": {"sha": self.HEAD},
-                   "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+                   "base": {"ref": "main", "sha": "m1", "repo": {"default_branch": "main"}}}
+        self.drifted = []  # files main has changed since triage tested
         self.comments, self.reviews, self.events, self.writes, self.hooks = [], [], [], [], []
         self.clock = 0
         self.merged_into = None
@@ -247,7 +248,7 @@ class FakeGitHub:
         if path.endswith("/status"):
             return {"statuses": []}
         if path.startswith("/compare/"):
-            return {"files": []}
+            return {"files": [{"filename": name} for name in self.drifted]}
         raise AssertionError(f"unexpected {method} {path}")
 
 
@@ -327,11 +328,12 @@ class StatusCommentTest(unittest.TestCase):
         self.assertFrozenBy(lambda status: self.gh.events.append(
             {"event": "head_ref_force_pushed", "created_at": status["created_at"]}))
 
-    def during_final_check(self, change, **state):
-        """A /merge, with `change` made during the final check's last slow read."""
+    def during_final_check(self, change, after=False, **state):
+        """A /merge, with `change` made during (or just `after`) the final check's last slow read."""
         self.gh.status(**state)
         self.gh.comment("maint", "/merge")
-        self.gh.when("POST", "/labels", lambda: self.gh.when("GET", "/compare/", change))
+        self.gh.when("POST", "/labels",
+                     lambda: self.gh.when("GET", "/compare/", change, after=after))
         bellwether.evaluate(1)
         self.assertEqual(self.gh.merges(), [])
         return next_part(self.gh.statuses()[-1])
@@ -350,6 +352,25 @@ class StatusCommentTest(unittest.TestCase):
             lambda: self.gh.comment("filer", "Wait, let me try it."),
             requesters=["filer"], requester_key=None)
         self.assertRegex(shown, "Not merged yet: filer")
+
+    def during_last_look(self, change):
+        """`change` made during the first of the last reads before merging."""
+        return self.during_final_check(lambda: self.gh.when("GET", r"/pulls/1$", change))
+
+    def test_triage_blocking_during_the_last_reads_stops_the_merge(self):
+        shown = self.during_last_look(lambda: self.gh.status(gates_ok=False, nxt="A new finding."))
+        self.assertIn("A new finding.", shown)
+
+    def test_hold_during_the_last_reads_stops_the_merge(self):
+        shown = self.during_last_look(lambda: self.gh.comment("other", "/hold"))
+        self.assertRegex(shown, "On hold: other")
+
+    def test_main_moving_during_the_final_check_has_its_drift_checked_again(self):
+        def move():
+            self.gh.pr["base"]["sha"] = "m2"
+            self.gh.drifted = ["a.pm"]
+        shown = self.during_final_check(move, after=True, files=["a.pm"])
+        self.assertRegex(shown, "main has changed files")
 
     def keeps_happening(self, method, part, change, times=5):
         """Run `change` at each of the next `times` calls."""
@@ -383,14 +404,12 @@ class StatusCommentTest(unittest.TestCase):
         shown = self.during_final_check(lambda: self.gh.pr["base"].update(ref="other"))
         self.assertRegex(shown, "Not merged")
 
-    def test_a_push_during_the_last_status_read_stops_the_write(self):
+    def test_a_push_during_the_last_status_read_still_stops_the_merge(self):
         self.gh.comment("maint", "/merge")
-        status = self.gh.status()  # after the /merge, so "Merging" would be edited in place
-        body = status["body"]
+        self.gh.status()
         self.gh.when("GET", "/timeline", lambda: self.gh.when(
             "GET", "/issues/1/comments", lambda: self.gh.pr["head"].update(sha="d" * 40)))
         bellwether.evaluate(1)
-        self.assertEqual(status["body"], body)
         self.assertEqual(self.gh.merges(), [])
 
     def test_state_comes_from_triage_not_from_a_newer_copy(self):
@@ -414,16 +433,28 @@ class StatusCommentTest(unittest.TestCase):
         self.assertEqual(self.gh.posted(), [])
         self.assertIn("A new finding.", next_part(self.gh.statuses()[-1]))
 
+    def during_the_writes_head_read(self, change):
+        """Make `change` while the first status write is reading the PR's head."""
+        self.gh.when("GET", "/timeline", lambda: self.gh.when("GET", r"/pulls/1$", change))
+
     def test_triage_editing_during_the_write_is_not_undone(self):
         self.gh.comment("maint", "/merge")
         status = self.gh.status()  # after the /merge, so "Merging" would be edited in place
 
         def block():
             status["body"] = status["body"].replace('"gates_ok":true', '"gates_ok":false')
-        self.gh.when("GET", "/timeline", block)
+        self.during_the_writes_head_read(block)
         bellwether.evaluate(1)
         self.assertFalse(state_of(status)["gates_ok"])
         self.assertEqual(self.gh.merges(), [])
+
+    def test_a_reply_after_the_timeline_was_read_is_not_edited_above(self):
+        status = self.gh.status(nxt="Tests failed.", shown="Testing.", gates_ok=False)
+        body = status["body"]
+        self.during_the_writes_head_read(lambda: self.gh.comment("filer", "Wait."))
+        bellwether.evaluate(1)
+        old, new = self.gh.statuses()
+        self.assertSuperseded(old, body, new)
 
     def test_linking_keeps_an_edit_made_since_the_comments_were_listed(self):
         first = self.gh.status()
