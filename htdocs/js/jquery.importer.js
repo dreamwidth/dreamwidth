@@ -25,7 +25,7 @@ $.each(dependencies, function(elementId) {
     // enable everything this item is dependent on
     $("#"+elementId).click(function(e) {
         $(this).filter(":checked").trigger( "dw.importer.on" );
-    }).bind( "dw.importer.on", function() {
+    }).on( "dw.importer.on", function() {
         $(this).toggleDependencies( dependencies, true );
     });
 });
@@ -34,7 +34,7 @@ $.each(reverseDependencies, function(elementId) {
     // disable everything that's dependent upon this item
     $("#"+elementId).click(function(e) {
         $(this).filter(":not(:checked)").trigger( "dw.importer.off" );
-    }).bind( "dw.importer.off", function () {
+    }).on( "dw.importer.off", function () {
         $(this).toggleDependencies( reverseDependencies, false );
     });
 });

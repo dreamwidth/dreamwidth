@@ -39,6 +39,13 @@
 .ui-widget-content, .ui-sortable {
   border-color: #ccc
 }
+/* jQuery UI calls the highlighted menu item "active"; show it as a focused item */
+.ui-menu .ui-menu-item-wrapper.ui-state-active {
+  border: 1px solid #999;
+  border-radius: 3px;
+  background: #dadada url(/img/jquery/smoothness/ui-bg_gloss-wave_75_dadada_500x100.png) 50% 50% repeat-x;
+  color: #212121;
+}
 .ui-state-highlight, .ui-widget-content .ui-state-highlight, .ui-widget-header .ui-state-highlight {
   color: #000;
   background:#FFF8DC none repeat scroll 0 0;

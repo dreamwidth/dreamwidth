@@ -271,7 +271,7 @@ $.widget("dw.delcomment", {
                         deletecomment();
                     }
                 },
-                dialogClass: "popdel",
+                classes: { "ui-dialog": "ui-corner-all popdel" },
                 maxWidth: "80%",
                 width: 500
             });
@@ -283,7 +283,7 @@ $.widget("dw.delcomment", {
 
 jQuery(function($) {
     $(document).commentmanagesetup();
-    $(document.body).delegate("*","updatedcontent.comment", function(e) {
+    $(document.body).on("updatedcontent.comment", "*", function(e) {
         e.stopPropagation();
         $(this).commentmanagesetup();
     });

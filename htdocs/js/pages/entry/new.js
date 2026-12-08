@@ -338,7 +338,7 @@ var postForm = (function($) {
 
         }
 
-        $form.bind( "journalselect", function(e, journal) {
+        $form.on( "journalselect", function(e, journal) {
             var anon = ! journal.name;
             if ( $security_select.length > 0 ) {
                 if ( anon ) {
@@ -460,7 +460,7 @@ var postForm = (function($) {
             if ( canGetTags )
                 $taglist.tagBrowser({fallbackLink: "#js-taglist-link"});
 
-            $form.bind("journalselect", function(e, journal) {
+            $form.on("journalselect", function(e, journal) {
                 if ( journal.name ) {
                     $taglist.autocompletewithunknown( "populate",
                         Site.siteroot + "/__rpc_gettags?user=" + journal.name, journal.name );
@@ -594,7 +594,8 @@ var postForm = (function($) {
                 .find(".last-visible")
                     .removeClass("last-visible")
                 .end()
-                .find(".row:visible:last")
+                .find(".row:visible")
+                .last()
                     .addClass("last-visible");
         }
 
@@ -604,7 +605,7 @@ var postForm = (function($) {
         $crosspost.find("input[type=checkbox]").change(setLastVisible);
         setLastVisible();
 
-        $form.bind("journalselect", function(e, journal) {
+        $form.on("journalselect", function(e, journal) {
             if ( journal.name && journal.isremote )
                 $crosspost.crosspost("toggle", "community", ! journal.iscomm, true);
             else
@@ -613,7 +614,7 @@ var postForm = (function($) {
     };
 
     var initSticky = function($form) {
-        $form.bind("journalselect-full", function(e, journal) {
+        $form.on("journalselect-full", function(e, journal) {
             if ( journal.name && journal.isremote ) {
                 if ( journal.iscomm ) {
                     $(".components-columns .sticky-component:not(.inactive-component)").hide();
@@ -623,10 +624,10 @@ var postForm = (function($) {
 
                 $(".sticky-component")
                     .filter(":visible")
-                        .find("input").removeAttr("disabled")
+                        .find("input").prop("disabled", false)
                     .end().end()
                     .filter(":not(:visible)")
-                        .find("input").attr("disabled", "");
+                        .find("input").prop("disabled", true);
             }
         });
 

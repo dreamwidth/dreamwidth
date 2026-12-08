@@ -25,7 +25,7 @@ $.widget("dw.mediaplaceholder", {
 
 jQuery(document).ready(function($){
     $("img.LJ_Placeholder").mediaplaceholder();
-    $(document.body).delegate("*","updatedcontent.entry", function(e) {
+    $(document.body).on("updatedcontent.entry", "*", function(e) {
         $(this).find("img.LJ_Placeholder").mediaplaceholder();
     });
 });
