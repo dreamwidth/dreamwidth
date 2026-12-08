@@ -182,8 +182,13 @@
             if (format == prev) return;
 
             // The conversion and the rich editor both read the textarea, and
-            // only one editor may stand in for it at a time.
-            if (format == 'rte1' && window.DWSyntax) DWSyntax.release();
+            // only one editor may stand in for it at a time. A blur during
+            // teardown still belongs to the old format.
+            if (format == 'rte1' && window.DWSyntax) {
+                select.value = prev;
+                DWSyntax.release();
+                select.value = format;
+            }
 
             // An empty body has no Markdown to lose, so there's nothing to ask.
             var hasText = /\S/.test(document.getElementById(BODY_ID).value);
