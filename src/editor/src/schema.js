@@ -50,6 +50,7 @@ import {
     parseStyle,
     formatStyle,
     textStyleFromCSS,
+    wrapperAttrs,
     wrapperStyle,
     wrapperDirection,
     BLOCK_STYLE_PROPS,
@@ -142,7 +143,14 @@ function withExtra(attrs, extra) {
     if (extra) {
         Object.keys(extra).forEach((name) => {
             if (!render.raw && (EVENT_ATTR.test(name) || !safeForView(extra[name]))) return;
-            if (!(name in attrs)) attrs[name] = extra[name];
+            if (!Object.prototype.hasOwnProperty.call(attrs, name)) {
+                Object.defineProperty(attrs, name, {
+                    value: extra[name],
+                    enumerable: true,
+                    configurable: true,
+                    writable: true,
+                });
+            }
         });
     }
     return attrs;
@@ -415,19 +423,22 @@ const nodes = {
         group: "block",
         definingAsContext: true,
         isolating: true,
-        parseDOM: [{ tag: "div[data-dw-mixed]", getAttrs: extraOf }],
+        parseDOM: [{
+            tag: "div[data-dw-mixed]",
+            getAttrs: (dom) => ({ extra: wrapperAttrs(readExtra(dom)) }),
+        }],
         // The live view and the clipboard; serialize.js draws it for export.
         // The live element gets formatting and direction only: an imported
         // class or attribute could hide it or stop it being edited. The rest
         // rides in data-dw-x, which copy and paste read.
         toDOM(node) {
-            const extra = node.attrs.extra;
+            const extra = wrapperAttrs(node.attrs.extra);
             const attrs = { "data-dw-mixed": "1" };
             const style = formatStyle(wrapperStyle(extra));
             if (style) attrs.style = style;
             const dir = wrapperDirection(extra);
             if (dir) attrs.dir = dir;
-            if (extra) attrs["data-dw-x"] = JSON.stringify(extra);
+            if (Object.keys(extra).length) attrs["data-dw-x"] = JSON.stringify(extra);
             return ["div", attrs, 0];
         },
     },

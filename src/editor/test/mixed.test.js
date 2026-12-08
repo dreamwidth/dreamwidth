@@ -16,6 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EditorState, NodeSelection, Selection, TextSelection } from "prosemirror-state";
+import { Fragment, Slice } from "prosemirror-model";
 import { splitBlock, setBlockType } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
 import { schema, importHTML, exportHTML, roundTrip } from "./helpers.js";
@@ -177,8 +178,6 @@ test("anything else in the div leaves all of it literal", () => {
         '<div><p style="text-align: end;">a</p>b' + cut + "</div>",
         // Cuts with only space between them.
         "<div>a<br><cut>b</cut> <cut>c</cut></div>",
-        // All blocks outside the cut, loose lines inside it.
-        '<div><p class="x">a</p><cut>b<br></cut></div>',
         // Not a top-level <div>.
         "<center>a" + cut + "</center>",
         "<blockquote><div>a" + cut + "</div></blockquote>",
@@ -189,18 +188,35 @@ test("anything else in the div leaves all of it literal", () => {
     });
 });
 
-test("existing cut containers stay editable with other directions and alignments", () => {
-    for (const html of [
-        '<div dir="auto"><p>Heading</p><cut>Chapter<br></cut></div>',
-        '<div><p style="text-align: end">Heading</p><cut>Chapter<br></cut></div>',
+// The editor already opened these, with the cut's lines becoming paragraphs.
+test("a div of blocks and cuts that can't be a mixed wrapper stays a container", () => {
+    const body = "<cut><p>Chapter<br></p></cut></div>";
+    for (const [html, saved] of [
+        [
+            '<div><p>Heading</p><cut><span class="byline">Chapter</span><br></cut></div>',
+            '<div><p>New Heading</p><cut><p><span class="byline">Chapter</span><br></p></cut></div>',
+        ],
+        [
+            '<div><p class="x">Heading</p><cut>Chapter<br></cut></div>',
+            '<div><p class="x">New Heading</p>' + body,
+        ],
+        [
+            '<div dir="auto"><p>Heading</p><cut>Chapter<br></cut></div>',
+            '<div dir="auto"><p>New Heading</p>' + body,
+        ],
+        [
+            '<div><p style="text-align: end">Heading</p><cut>Chapter<br></cut></div>',
+            '<div><p style="text-align: end;">New Heading</p>' + body,
+        ],
+        [
+            '<div class="hide" id="top"><p>Heading</p><cut>Chapter<br></cut></div>',
+            '<div class="hide" id="top"><p>New Heading</p>' + body,
+        ],
     ]) {
-        const out = edit(html, ["Heading", 0, type("New ")]);
-        assert.match(out, /New Heading/, html);
-        assert.deepEqual(snippets(importHTML(schema, out)), [], html);
-        assert.match(out, /<div(?: dir="auto")?>/, html);
-        assert.match(out, /<cut>[\s\S]*Chapter[\s\S]*<\/cut>/, html);
-        if (html.includes("text-align: end")) assert.match(out, /text-align: end/, html);
-        else assert.match(out, /dir="auto"/, html);
+        assert.equal(importHTML(schema, html).firstChild.type.name, "html_container", html);
+        assert.equal(edit(html, ["Heading", 0, type("New ")]), saved);
+        assert.deepEqual(snippets(importHTML(schema, saved)), [], html);
+        assert.equal(roundTrip(saved), saved);
     }
 });
 
@@ -247,7 +263,7 @@ test("only real user tags are rewritten, and only those are restored", () => {
         '<div>Head<br><cut><user name="alice" data-dw-tag="user"><br></cut></div>',
         // A table kept as written, and one inside a list kept as written.
         '<table><cut><tr><td><user name="alice" title="a>b"></td></tr></cut></table>',
-        "<div><cut>a<br></cut><table><cut><tr><td>kept</td></tr></cut></table></div>",
+        "<div>Head<br><cut>a<br></cut><table><cut><tr><td>kept</td></tr></cut></table></div>",
         '<table><cut><tr><td title="</table>">kept</td></tr></cut></table>',
     ].forEach((html) => assert.equal(savedTwice(html), html + "\n\n<p>The Tail</p>"));
     // Text in a textarea comes back escaped, still text, even where a quoted
@@ -372,6 +388,86 @@ test("a right-to-left wrapper keeps its direction, and Left is saved against it"
     assert.equal(blockAlignment(again.view.state), "left");
     again.done();
     assert.equal(roundTrip(out), out);
+});
+
+// A pasted wrapper's attributes come from data-dw-x, or from the record in
+// data-pm-slice, which ProseMirror builds a node from without parseDOM. Neither
+// need be what the editor wrote.
+test("wrapper attributes that no element can take are left off", () => {
+    const x = {
+        "bad name": "a",
+        "": "b",
+        "1st": "c",
+        title: "kept",
+        ["__proto__"]: "also kept",
+        lang: 5,
+        dir: ["rtl"],
+        align: { toString: 1 },
+    };
+    const quoted = (value) => JSON.stringify(value).replace(/"/g, "&quot;");
+    const arrive = {
+        "pasted data-dw-x": (view, value) =>
+            view.pasteHTML(
+                '<div data-dw-mixed="1" data-dw-x="' + quoted(value) + '">' +
+                    "<p data-dw-bare>Pasted<br></p></div>",
+                { clipboardData: null }
+            ),
+        // ProseMirror can create this node from a slice record, without parseDOM.
+        "reconstructed slice context": (view, value) => {
+            const { schema: s } = view.state;
+            const line = s.nodes.paragraph.create({ bare: true }, s.text("Pasted"));
+            const wrapper = s.nodes.html_mixed.create({ extra: value }, line);
+            let slice = new Slice(Fragment.from(wrapper), 0, 0);
+            view.someProp("transformPasted", (transform) => {
+                slice = transform(slice, view, false);
+            });
+            view.dispatch(view.state.tr.replaceSelection(slice));
+        },
+        "a node made with them": (view, value) => {
+            const { schema: s } = view.state;
+            const line = s.nodes.paragraph.create({ bare: true }, s.text("Pasted"));
+            const wrapper = s.nodes.html_mixed.create({ extra: value }, line);
+            view.dispatch(view.state.tr.replaceSelectionWith(wrapper));
+        },
+    };
+    for (const [how, put] of Object.entries(arrive)) {
+        for (const [value, wrapper] of [
+            [x, '<div title="kept" __proto__="also kept">'],
+            [["title"], "<div>"],
+            ["title", "<div>"],
+            [7, "<div>"],
+        ]) {
+            const label = how + " " + JSON.stringify(value);
+            const { view, done } = mountAt("<p>Before</p>");
+            // On an empty line after it.
+            view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
+            splitBlock(view.state, view.dispatch);
+            put(view, value);
+            const start = find(view.state.doc, "Pasted");
+            if (how !== "a node made with them" && value === x) {
+                const selection = TextSelection.create(view.state.doc, start + 1, start + 3);
+                view.dispatch(view.state.tr.setSelection(selection));
+                const { dom } = view.serializeForClipboard(selection.content());
+                const metadata = dom.firstElementChild.getAttribute("data-pm-slice");
+                const context = JSON.parse(metadata.replace(/^\d+ \d+ /, ""));
+                assert.deepEqual(context, [
+                    "html_mixed",
+                    { extra: { title: "kept", ["__proto__"]: "also kept" } },
+                ], label);
+            }
+            const at = start + "Pasted".length;
+            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+            view.dispatch(view.state.tr.insertText(" typed"));
+            assert.ok(view.dom.querySelector("[data-dw-mixed]"), label);
+            assert.equal(blockAlignment(view.state), "left", label);
+            const out = getHTML("mixed-align");
+            done();
+            assert.ok(out.includes(wrapper), label + ": " + out);
+            assert.match(out, /Before[\s\S]*Pasted typed/, label);
+            assert.deepEqual(snippets(importHTML(schema, out)), [], label);
+            if (value === x) assert.ok(roundTrip(out).includes('__proto__="also kept"'), label);
+        }
+    }
 });
 
 // An engine takes only so many arguments in one call, and a list within the

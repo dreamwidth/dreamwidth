@@ -14386,6 +14386,14 @@ var DWEditor = (() => {
     return appliedStyle(text).every(([prop]) => props.includes(prop));
   }
   var ALIGNMENTS = ["left", "center", "right", "justify"];
+  var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
+  function wrapperAttrs(extra) {
+    if (!extra || typeof extra != "object" || Array.isArray(extra))
+      return {};
+    return Object.fromEntries(
+      Object.entries(extra).filter(([name, value]) => ATTR_NAME.test(name) && typeof value == "string")
+    );
+  }
   function wrapperDirection(extra) {
     const dir = String(extra && extra.dir || "").toLowerCase();
     return dir == "rtl" || dir == "ltr" ? dir : null;
@@ -14519,8 +14527,14 @@ var DWEditor = (() => {
       Object.keys(extra).forEach((name) => {
         if (!render.raw && (EVENT_ATTR.test(name) || !safeForView(extra[name])))
           return;
-        if (!(name in attrs))
-          attrs[name] = extra[name];
+        if (!Object.prototype.hasOwnProperty.call(attrs, name)) {
+          Object.defineProperty(attrs, name, {
+            value: extra[name],
+            enumerable: true,
+            configurable: true,
+            writable: true
+          });
+        }
       });
     }
     return attrs;
@@ -14773,13 +14787,16 @@ var DWEditor = (() => {
       group: "block",
       definingAsContext: true,
       isolating: true,
-      parseDOM: [{ tag: "div[data-dw-mixed]", getAttrs: extraOf }],
+      parseDOM: [{
+        tag: "div[data-dw-mixed]",
+        getAttrs: (dom) => ({ extra: wrapperAttrs(readExtra(dom)) })
+      }],
       // The live view and the clipboard; serialize.js draws it for export.
       // The live element gets formatting and direction only: an imported
       // class or attribute could hide it or stop it being edited. The rest
       // rides in data-dw-x, which copy and paste read.
       toDOM(node) {
-        const extra = node.attrs.extra;
+        const extra = wrapperAttrs(node.attrs.extra);
         const attrs = { "data-dw-mixed": "1" };
         const style = formatStyle(wrapperStyle(extra));
         if (style)
@@ -14787,7 +14804,7 @@ var DWEditor = (() => {
         const dir = wrapperDirection(extra);
         if (dir)
           attrs.dir = dir;
-        if (extra)
+        if (Object.keys(extra).length)
           attrs["data-dw-x"] = JSON.stringify(extra);
         return ["div", attrs, 0];
       }
@@ -15166,7 +15183,6 @@ var DWEditor = (() => {
     "dw-style",
     "dw-user"
   ]);
-  var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
   var madeHere = "data-dw-made";
   function chooseMark(source) {
     const taken = /* @__PURE__ */ new Set();
@@ -15465,13 +15481,10 @@ var DWEditor = (() => {
     return true;
   }
   function allAttrs(el) {
-    const extra = {};
-    for (let i = 0; i < el.attributes.length; i++)
-      extra[el.attributes[i].name] = el.attributes[i].value;
-    return extra;
+    return Object.fromEntries(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
   }
   function stashAttrs(el, modeled) {
-    const extra = {};
+    const extra = /* @__PURE__ */ Object.create(null);
     Array.from(el.attributes).forEach((attr) => {
       if (modeled.indexOf(attr.name) >= 0)
         return;
@@ -15742,12 +15755,12 @@ var DWEditor = (() => {
     }
     return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
   }
-  function isLineBlock(node, requireToolbarAlignment) {
+  function isLineBlock(node) {
     if (!WRAPPER_BLOCK.test(node.localName))
       return false;
     const plain = Array.from(node.attributes).every((a) => {
       const decls = a.name == "style" && parseStyle(a.value);
-      const fits = ([prop, value]) => BLOCK_STYLE_PROPS.includes(prop) && (!requireToolbarAlignment || prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+      const fits = ([prop, value]) => BLOCK_STYLE_PROPS.includes(prop) && (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
       return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
     });
     return plain && Array.from(node.childNodes).every(isPlainLine);
@@ -15765,10 +15778,8 @@ var DWEditor = (() => {
       near = near[step];
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
   }
-  function isWrapperCut(cut, requireToolbarAlignment) {
-    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every(
-      (child) => isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
-    );
+  function isWrapperCut(cut) {
+    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child));
   }
   function followsCut(cut) {
     let prev = cut.previousSibling;
@@ -15776,9 +15787,9 @@ var DWEditor = (() => {
       prev = prev.previousSibling;
     return !!prev && prev.localName == "cut";
   }
-  function holdsWrapperContent(el, requireToolbarAlignment = true) {
+  function holdsWrapperContent(el) {
     return Array.from(el.children).some((child) => child.localName == "cut") && Array.from(el.childNodes).every(
-      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child, requireToolbarAlignment) : isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
+      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
     );
   }
   function isLoose(node) {
@@ -15798,23 +15809,23 @@ var DWEditor = (() => {
   }
   var NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^data-dw-/i;
   var HIDING_CLASS = /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
-  function refusedInWrapper(a, requireToolbarAlignment) {
+  function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value))
       return true;
     if (a.name == "style")
       return !appliesOnly(a.value, FORMAT_PROPS);
     if (a.name == "dir")
-      return requireToolbarAlignment && !wrapperDirection({ dir: a.value });
+      return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
       return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
     return false;
   }
-  function isMixedWrapper(el, requireToolbarAlignment = true) {
+  function isMixedWrapper(el) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11)
       return false;
-    if (Array.from(el.attributes).some((a) => refusedInWrapper(a, requireToolbarAlignment)))
+    if (Array.from(el.attributes).some(refusedInWrapper))
       return false;
-    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el, requireToolbarAlignment))
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el))
       return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child)))
@@ -15934,12 +15945,10 @@ var DWEditor = (() => {
     }
     if (GENERIC_BLOCK.has(tag)) {
       const kind = classifyBlock(el);
-      if (kind == "raw" || isCutList(el)) {
-        if (isMixedWrapper(el))
-          return openMixedWrapper(el);
-        if (kind == "raw" || !isMixedWrapper(el, false))
-          return replaceRaw(el, true);
-      }
+      if ((kind == "raw" || isCutList(el)) && isMixedWrapper(el))
+        return openMixedWrapper(el);
+      if (kind == "raw")
+        return replaceRaw(el, true);
       toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
       return;
     }
@@ -16139,7 +16148,7 @@ var DWEditor = (() => {
     };
     nodes2.html_mixed = (node) => {
       const dom = inertDocument().createElement("div");
-      const extra = node.attrs.extra || {};
+      const extra = wrapperAttrs(node.attrs.extra);
       Object.keys(extra).forEach((name) => dom.setAttribute(name, extra[name]));
       dom.dwMixed = true;
       return { dom, contentDOM: dom };
@@ -17462,7 +17471,7 @@ var DWEditor = (() => {
   function ownAlignment(node) {
     const extra = node.attrs.extra;
     if (node.type.name == "html_mixed")
-      return wrapperAlignment(extra);
+      return wrapperAlignment(wrapperAttrs(extra));
     const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
     if (extra && node.type.name != "table")
       candidates.push(extra.align);
@@ -18877,6 +18886,26 @@ var DWEditor = (() => {
   }
 
   // src/paste.js
+  function normalizeWrapperContext(fragment) {
+    let changed = false;
+    const nodes2 = [];
+    fragment.forEach((node) => {
+      let next = node;
+      if (!node.isLeaf) {
+        const content = normalizeWrapperContext(node.content);
+        if (node.type.name == "html_mixed") {
+          const extra = wrapperAttrs(node.attrs.extra);
+          next = node.type.create({ extra }, content, node.marks);
+        } else {
+          next = node.copy(content);
+        }
+      }
+      if (next !== node)
+        changed = true;
+      nodes2.push(next);
+    });
+    return changed ? Fragment.fromArray(nodes2) : fragment;
+  }
   function rawBlockTransaction(state, html) {
     const type = state.schema.nodes.html_block;
     const node = type.create(null, html ? state.schema.text(html) : null);
@@ -19162,9 +19191,14 @@ var DWEditor = (() => {
         transformPasted(slice2, view, plain) {
           const stripped = removed;
           removed = false;
-          if (!comment() || plain)
-            return slice2;
           if (view && view.dragging && view.dragging.slice == slice2)
+            return slice2;
+          if (plain)
+            return slice2;
+          const content = normalizeWrapperContext(slice2.content);
+          if (content !== slice2.content)
+            slice2 = new Slice(content, slice2.openStart, slice2.openEnd);
+          if (!comment())
             return slice2;
           const filtered = filterSlice(slice2, settings);
           const emptied = (stripped || filtered !== slice2) && !hasContent2(filtered);

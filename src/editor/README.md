@@ -81,14 +81,17 @@ that is saved without its `<p>`. Editing the text with the toolbar keeps it that
 way; if something else is put in the `<div>` (an image, say), its lines are saved as
 paragraphs so that it still opens as rich text.
 
-A stored `<div>` with loose lines in a cut that doesn't fit stays literal (unless a
-cut tag in it starts and ends in different elements). That includes one with images,
-with styles beyond the toolbar's own formatting, hidden (by attribute, style or one
-of the site's hiding classes) or not editable, or with two cuts and no line break
-between them, so opening one loads and hides nothing. The editor applies only the
-wrapper's formatting styles and `dir` to it, taking its alignment from an old `align`
-or `dir="rtl"` attribute where the style sets none; its class and other attributes
-are saved unchanged but not applied.
+A stored `<div>` that doesn't fit that shape opens as it otherwise would. If it mixes
+loose text with blocks it stays literal, including one with images, with styles beyond
+the toolbar's own formatting, hidden (by attribute, style or one of the site's hiding
+classes) or not editable, or with two cuts and no line break between them, so opening
+one loads and hides nothing. If it holds only blocks and cuts it is an ordinary
+container, applying its attributes and showing its images, and its cut's lines are
+saved as paragraphs.
+
+The editor applies only a mixed wrapper's formatting styles and `dir` to it, taking
+its alignment from an old `align` or `dir="rtl"` attribute where the style sets none;
+its class and other attributes are saved unchanged but not applied.
 
 An entry opened and saved without edits is stored byte-for-byte as it was; the
 textarea is only rewritten once the document changes (or a format conversion

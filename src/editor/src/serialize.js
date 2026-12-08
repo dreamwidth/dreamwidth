@@ -48,8 +48,10 @@ import {
     parseStyle,
     textStyleFromCSS,
     appliesOnly,
+    wrapperAttrs,
     wrapperDirection,
     ALIGNMENTS,
+    ATTR_NAME,
     BLOCK_STYLE_PROPS,
     FORMAT_PROPS,
     TEXT_STYLE_PROPS,
@@ -144,8 +146,6 @@ const INLINE_PARENTS = new Set([
     "dw-style",
     "dw-user",
 ]);
-
-const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
 
 // Marks the placeholders import makes, so that one somebody wrote in an entry
 // is never taken for ours. Chosen for each source, as a name it doesn't use.
@@ -536,16 +536,13 @@ function validAttrs(el) {
 }
 
 function allAttrs(el) {
-    const extra = {};
-    for (let i = 0; i < el.attributes.length; i++)
-        extra[el.attributes[i].name] = el.attributes[i].value;
-    return extra;
+    return Object.fromEntries(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
 }
 
 // Move every attribute the schema doesn't model into data-dw-x, and off the
 // element, so the parser's own style/attribute rules never see them.
 function stashAttrs(el, modeled) {
-    const extra = {};
+    const extra = Object.create(null);
     Array.from(el.attributes).forEach((attr) => {
         if (modeled.indexOf(attr.name) >= 0) return;
         extra[attr.name] = attr.value;
@@ -870,14 +867,14 @@ function isPlainLine(node) {
 }
 
 // A paragraph or heading with at most the alignment and indent the toolbar sets.
-function isLineBlock(node, requireToolbarAlignment) {
+function isLineBlock(node) {
     if (!WRAPPER_BLOCK.test(node.localName)) return false;
     const plain = Array.from(node.attributes).every((a) => {
         const decls = a.name == "style" && parseStyle(a.value);
         // Only the toolbar's own alignments, which it can report.
         const fits = ([prop, value]) =>
             BLOCK_STYLE_PROPS.includes(prop) &&
-            (!requireToolbarAlignment || prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+            (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
         return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
     });
     return plain && Array.from(node.childNodes).every(isPlainLine);
@@ -900,13 +897,11 @@ function atLineBreak(cut, before) {
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
 }
 
-function isWrapperCut(cut, requireToolbarAlignment) {
+function isWrapperCut(cut) {
     return (
         Array.from(cut.attributes).every((a) => a.name == "text") &&
         hasContent(cut) &&
-        Array.from(cut.childNodes).every((child) =>
-            isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
-        )
+        Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child))
     );
 }
 
@@ -920,13 +915,13 @@ function followsCut(cut) {
 
 // Whether everything in a <div> is something a mixed wrapper can hold, with a
 // cut among it. Used on stored markup and again on what's about to be saved.
-function holdsWrapperContent(el, requireToolbarAlignment = true) {
+function holdsWrapperContent(el) {
     return (
         Array.from(el.children).some((child) => child.localName == "cut") &&
         Array.from(el.childNodes).every((child) =>
             child.localName == "cut"
-                ? !followsCut(child) && isWrapperCut(child, requireToolbarAlignment)
-                : isLineBlock(child, requireToolbarAlignment) || isPlainLine(child)
+                ? !followsCut(child) && isWrapperCut(child)
+                : isLineBlock(child) || isPlainLine(child)
         )
     );
 }
@@ -937,10 +932,10 @@ function isLoose(node) {
     return node.nodeType == 1 && !isBlockish(node);
 }
 
-// The old-editor shape: a top-level <div> with loose lines in a cut. One that
-// can't be opened up is kept verbatim, even if its own children are all blocks.
-// Not one with a cut tag crossing an element's edge, which pairing the tags has
-// already rearranged.
+// The old-editor shape: a top-level <div> with loose lines in a cut, which is
+// tried as a mixed wrapper even if its own children are all blocks. Not one
+// with a cut tag crossing an element's edge, which pairing the tags has already
+// rearranged.
 function isCutList(el) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
     const children = Array.from(el.childNodes);
@@ -959,21 +954,20 @@ const NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^
 const HIDING_CLASS =
     /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
 
-function refusedInWrapper(a, requireToolbarAlignment) {
+function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
     if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
-    if (a.name == "dir") return requireToolbarAlignment && !wrapperDirection({ dir: a.value });
+    if (a.name == "dir") return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
         return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
     return false;
 }
 
 // Only looks; nothing may change before every part has been accepted.
-function isMixedWrapper(el, requireToolbarAlignment = true) {
+function isMixedWrapper(el) {
     if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
-    if (Array.from(el.attributes).some((a) => refusedInWrapper(a, requireToolbarAlignment))) return false;
-    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el, requireToolbarAlignment))
-        return false;
+    if (Array.from(el.attributes).some(refusedInWrapper)) return false;
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child))) return false;
     const cuts = children.filter((child) => child.localName == "cut");
@@ -1099,12 +1093,10 @@ function visit(el) {
 
     if (GENERIC_BLOCK.has(tag)) {
         const kind = classifyBlock(el);
-        if (kind == "raw" || isCutList(el)) {
-            if (isMixedWrapper(el)) return openMixedWrapper(el);
-            // Existing containers can retain alignments the mixed wrapper
-            // cannot report. Other reasons to keep the cut list still apply.
-            if (kind == "raw" || !isMixedWrapper(el, false)) return replaceRaw(el, true);
-        }
+        // A cut list is a mixed wrapper where it can be, which keeps its lines
+        // loose; where it can't, it opens as any other <div> of its kind.
+        if ((kind == "raw" || isCutList(el)) && isMixedWrapper(el)) return openMixedWrapper(el);
+        if (kind == "raw") return replaceRaw(el, true);
         toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
         return;
     }
@@ -1338,7 +1330,7 @@ function buildSerializer(schema, rawChunks) {
     // tells unwrapBare which <div>s are wrappers.
     nodes.html_mixed = (node) => {
         const dom = inertDocument().createElement("div");
-        const extra = node.attrs.extra || {};
+        const extra = wrapperAttrs(node.attrs.extra);
         Object.keys(extra).forEach((name) => dom.setAttribute(name, extra[name]));
         dom.dwMixed = true;
         return { dom, contentDOM: dom };

@@ -24,6 +24,7 @@ import {
     styleOfExtra,
     getStyleProp,
     wrapperAlignment,
+    wrapperAttrs,
     ALIGNMENTS,
 } from "./style.js";
 
@@ -80,7 +81,7 @@ function updateBlockStyle(state, dispatch, prop, update, alsoRemove) {
 // wrapper reports what the editor shows for it.
 function ownAlignment(node) {
     const extra = node.attrs.extra;
-    if (node.type.name == "html_mixed") return wrapperAlignment(extra);
+    if (node.type.name == "html_mixed") return wrapperAlignment(wrapperAttrs(extra));
     const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
     if (extra && node.type.name != "table") candidates.push(extra.align);
     if (node.attrs.tag == "center") candidates.push("center");

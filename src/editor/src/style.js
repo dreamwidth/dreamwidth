@@ -131,6 +131,19 @@ export function appliesOnly(text, props) {
 // The alignments the toolbar sets.
 export const ALIGNMENTS = ["left", "center", "right", "justify"];
 
+// An attribute name the editor can carry: import keeps an element with any other
+// as literal HTML (serialize.js).
+export const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
+
+// A mixed wrapper's `extra`, as attributes an element can be given. Pasting can
+// rebuild a wrapper from the clipboard's record of it, which may hold anything.
+export function wrapperAttrs(extra) {
+    if (!extra || typeof extra != "object" || Array.isArray(extra)) return {};
+    return Object.fromEntries(
+        Object.entries(extra).filter(([name, value]) => ATTR_NAME.test(name) && typeof value == "string")
+    );
+}
+
 // The direction a dir="..." sets, if it names one.
 export function wrapperDirection(extra) {
     const dir = String((extra && extra.dir) || "").toLowerCase();
