@@ -143,6 +143,7 @@ class FakeGitHub:
                    "base": {"ref": "main", "repo": {"default_branch": "main"}}}
         self.comments, self.reviews, self.events, self.writes, self.hooks = [], [], [], [], []
         self.clock = 0
+        self.merged_into = None
 
     def time(self):
         self.clock += 1
@@ -176,14 +177,22 @@ class FakeGitHub:
     def merges(self):
         return [data for method, _, data in self.writes if method == "PUT"]
 
-    def when(self, method, part, run):
-        self.hooks.append((method, part, run))
+    def when(self, method, part, run, after=False):
+        self.hooks.append((method, part, run, after))
 
-    def request(self, method, path, data=None):
+    def fire(self, method, path, after):
         for hook in list(self.hooks):
-            if hook[0] == method and re.search(hook[1], path):
+            if hook[0] == method and hook[3] == after and re.search(hook[1], path):
                 self.hooks.remove(hook)
                 hook[2]()
+
+    def request(self, method, path, data=None):
+        self.fire(method, path, after=False)
+        answer = self.answer(method, path, data)
+        self.fire(method, path, after=True)
+        return answer
+
+    def answer(self, method, path, data):
         if method != "GET":
             self.writes.append((method, path, data))
         page = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
@@ -208,6 +217,7 @@ class FakeGitHub:
         if path == "/pulls/1/reviews":
             return paged(self.reviews)
         if path == "/pulls/1/merge":
+            self.merged_into = self.pr["base"]["ref"]
             self.pr.update(state="closed", merged=True, merge_commit_sha="c" * 40)
             return {"sha": "c" * 40}
         if path.startswith("/issues/1/labels"):
@@ -325,6 +335,58 @@ class StatusCommentTest(unittest.TestCase):
         self.assertEqual(self.gh.merges(), [])
         self.assertEqual(self.gh.posted(), [])
         self.assertIn("A new finding.", next_part(self.gh.statuses()[-1]))
+
+    def test_triage_editing_during_the_write_is_not_undone(self):
+        self.gh.comment("maint", "/merge")
+        status = self.gh.status()  # after the /merge, so "Merging" would be edited in place
+
+        def block():
+            status["body"] = status["body"].replace('"gates_ok":true', '"gates_ok":false')
+        self.gh.when("GET", "/timeline", block)
+        bellwether.evaluate(1)
+        self.assertFalse(state_of(status)["gates_ok"])
+        self.assertEqual(self.gh.merges(), [])
+
+    def test_linking_keeps_an_edit_made_since_the_comments_were_listed(self):
+        first = self.gh.status()
+        edited = first["body"] + "\nEdited."
+        second = self.gh.status()
+        self.gh.pr.update(state="closed")
+        self.gh.when("GET", "/issues/1/comments", lambda: first.update(body=edited), after=True)
+        bellwether.evaluate(1)
+        self.assertSuperseded(first, edited, second)
+
+    def test_nothing_is_written_between_the_final_check_and_the_merge(self):
+        self.gh.status()
+        self.gh.comment("maint", "/merge")
+
+        # The link to the new comment fails once; its retry is slow, and the PR is retargeted
+        # meanwhile. The retry must not come between checking the target and merging.
+        def fail():
+            self.gh.when("PATCH", "/issues/comments/",
+                         lambda: self.gh.pr["base"].update(ref="other"))
+            raise urllib.error.URLError("gone")
+        self.gh.when("PATCH", "/issues/comments/", fail)
+        bellwether.evaluate(1)
+        self.assertEqual(self.gh.merged_into, "main")
+
+    def test_a_copy_records_the_head_its_text_describes(self):
+        # Triage and this script posted at once: the copy on display is of an older head than
+        # triage's own state.
+        self.gh.status(nxt="Tests failed.", gates_ok=False)
+        self.gh.status(copy=True, head="e" * 40, shown="Testing.")
+        bellwether.evaluate(1)
+        new = self.gh.statuses()[-1]
+        self.assertEqual(len(self.gh.posted()), 1)
+        self.assertEqual(state_of(new)["head"], "e" * 40)
+        self.assertTrue(state_of(new)["copy"])
+
+    def test_a_mention_right_after_a_hidden_comment_has_notified(self):
+        self.gh.status(nxt="@filer, take a look.", shown="text<!-- hidden -->@filer",
+                       gates_ok=False)
+        self.gh.comment("filer", "ok")
+        bellwether.evaluate(1)
+        self.assertIn("@\u2060filer, take a look.", next_part(self.gh.statuses()[-1]))
 
     def test_a_push_before_the_write_leaves_the_old_head_alone(self):
         status = self.gh.status()

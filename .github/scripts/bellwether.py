@@ -15,7 +15,7 @@ re-checks CI, the head commit and main right before merging.
 
 A status comment is edited in place only until a person replies or the PR is
 pushed. The next change then goes in a new status comment, and the old one gets
-a line linking to it. A new one posted here copies triage's state line and
+a line linking to it. A new one posted here copies the old one's state line and
 marks it `copy`; only the states triage wrote itself are acted on.
 
 Usage: bellwether.py event        handle the GitHub event in $GITHUB_EVENT_PATH
@@ -201,22 +201,30 @@ def parse_state(raw):
         return {}
 
 
-def status_comments(number):
-    """Bellwether's status comments on a PR, oldest first; the newest is the one shown and edited.
+def list_statuses(number):
+    """Bellwether's status comments on a PR, oldest first; the newest is the one shown and edited."""
+    return sorted((c for c in paged(f"/repos/{REPO}/issues/{number}/comments")
+                   if c["user"]["login"] == BOT and MARKER in (c["body"] or "")),
+                  key=lambda c: c["id"])
 
-    Each one that a newer one replaced gets a line linking to the next, if it lacks it. That is
-    best effort: a failure is logged, and a later read tries again."""
-    found = sorted((c for c in paged(f"/repos/{REPO}/issues/{number}/comments")
-                    if c["user"]["login"] == BOT and MARKER in (c["body"] or "")),
-                   key=lambda c: c["id"])
+
+def status_comments(number):
+    """`list_statuses`, after giving each one that a newer one replaced a line linking to the next,
+    if it lacks it. That is best effort: a failure is logged, and a later call tries again."""
+    found = list_statuses(number)
     if DRY_RUN:
         return found
     for old, new in zip(found, found[1:]):
         if old["body"].startswith(SUPERSEDED):
             continue
         try:
-            old["body"] = api("PATCH", f"/repos/{REPO}/issues/comments/{old['id']}",
-                              {"body": f"{SUPERSEDED}{new['html_url']})\n\n{old['body']}"})["body"]
+            path = f"/repos/{REPO}/issues/comments/{old['id']}"
+            # Read again: it may have been edited, or linked, since the list was read.
+            body = api("GET", path)["body"]
+            if not body.startswith(SUPERSEDED):
+                body = api("PATCH", path,
+                           {"body": f"{SUPERSEDED}{new['html_url']})\n\n{body}"})["body"]
+            old["body"] = body
         except Exception as e:
             print(f"  couldn't mark status comment {old['id']} superseded: {e!r}")
     return found
@@ -231,12 +239,13 @@ def triage_state(statuses):
     return None
 
 
-def status_comment(number):
-    """The PR's newest status comment and the state triage last recorded, or (None, None).
+def status_comment(number, repair=True):
+    """The PR's newest status comment and the state triage last recorded, or (None, None). Without
+    `repair`, nothing is written.
 
     The comment also carries the PR number (`pr`) and that state line (`triage_state`), which
     `set_next` checks are still current."""
-    statuses = status_comments(number)
+    statuses = (status_comments if repair else list_statuses)(number)
     if not statuses:
         return None, None
     raw = triage_state(statuses)
@@ -444,11 +453,12 @@ def quiet(body, older):
     return "".join(parts)
 
 
-def as_copy(body, raw):
-    """The body of a new status comment made from an older one's: no superseded line, and triage's
-    state line `raw` marked as a copy."""
+def as_copy(body):
+    """The body of a new status comment made from an older one's: no superseded line, and its state
+    line marked as a copy. The state stays the old one's, so its `head` is the commit the rest of
+    the text describes."""
     body = SUPERSEDED_LINE.sub("", body)
-    raw = raw or current_state({"body": body}) or "{}"
+    raw = current_state({"body": body}) or "{}"
     if not parse_state(raw).get("copy"):
         # Added to the text as written: triage escapes `<` and `>` so nothing closes the comment.
         raw = raw[:-1] + ("," if raw != "{}" else "") + '"copy":true}'
@@ -461,10 +471,10 @@ def set_next(comment, text, unless=()):
     with one of `unless`. A frozen comment is left as it was and a new one posted; `comment` then
     becomes the new one.
 
-    Triage owns the state line. This re-reads the comments first and only ever rewrites the next
-    part of what it finds, so it can't put back a state that triage has since replaced. If triage's
-    state, the newest status comment or an open PR's head has changed, the decision this run made
-    is stale."""
+    Triage owns the state line. This only ever rewrites the next part of the comment as it is now,
+    and reads it again right before writing, so it can't put back a state that triage has since
+    replaced. If triage's state, the newest status comment or its text, or an open PR's head has
+    changed, the decision this run made is stale."""
     number = comment["pr"]
     if DRY_RUN:
         statuses = [comment]
@@ -488,17 +498,22 @@ def set_next(comment, text, unless=()):
     if DRY_RUN:
         return
     replied = frozen(number, fresh)
-    # Read last, right before writing.
     pr = api("GET", f"/repos/{REPO}/pulls/{number}")
     head = pr["head"]["sha"]
     if pr["state"] == "open" and parse_state(comment["triage_state"]).get("head") != head:
+        raise StateChanged()
+    # The reads above take a while, and triage may have written meanwhile. This is the last read
+    # before writing, and `body` is only still good if the comment it was built from is unchanged.
+    statuses = list_statuses(number)
+    if (not statuses or statuses[-1]["id"] != fresh["id"] or statuses[-1]["body"] != fresh["body"]
+            or triage_state(statuses) != comment["triage_state"]):
         raise StateChanged()
     if not replied and parse_state(current_state(fresh)).get("head") == head:
         comment["body"] = api("PATCH", f"/repos/{REPO}/issues/comments/{comment['id']}",
                               {"body": quiet(body, statuses[:-1])})["body"]
         return
     print("  replied to or pushed since; posting a new status comment")
-    body = quiet(as_copy(body, comment["triage_state"]), statuses)
+    body = quiet(as_copy(body), statuses)
     comment.update(api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": body}))
     try:
         status_comments(number)  # links the one just replaced
@@ -581,8 +596,9 @@ def merge_commit(number, waits=()):
 
 def decide(number, final_check=False):
     """Evaluate one PR. `final_check` is the last look before merging, after the comment and label
-    say it's merging: if it may still merge right now, return (comment, state, pr, reason) and
-    leave the comment and labels alone; if not, say why on the comment."""
+    say it's merging: if it may still merge right now, return (comment, state, pr, reason) having
+    written nothing, so the merge request directly follows what was read; if not, say why on the
+    comment."""
     global auto_merged, dry_merged
     pr = api("GET", f"/repos/{REPO}/pulls/{number}")
     print(f"#{number}:")
@@ -601,7 +617,9 @@ def decide(number, final_check=False):
         if comment and NEXT.search(comment["body"] or "") and not says_merged(comment):
             return finish_merge(number, comment, pr.get("merge_commit_sha") or "")
         return set_label(pr, None)
-    comment, state = status_comment(number)
+    # Linking replaced comments is a write, so the final check leaves it to the writes before and
+    # after it.
+    comment, state = status_comment(number, repair=not final_check)
     if not comment or not state or state.get("v") != 1:
         return print("  no Bellwether status")
 
