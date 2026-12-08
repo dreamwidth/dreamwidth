@@ -41,7 +41,7 @@ sub retry_delay {
     return ( 10, 30, 60, 300, 600 )[$fails];
 }
 
-=head2 C<< $class->transport_for( $data, [ dry_run => 1 ] ) >>
+=head2 C<< $class->transport_for( $data, [ dry_run => 1, logger => $logger ] ) >>
 
 The transport a job talks to the remote site through: the real one.
 
@@ -61,10 +61,10 @@ The source adapter for this job, made once per job.
 sub source_for {
     my ( $class, $ctx ) = @_;
 
+    my %opts = ( dry_run => $ctx->dry_run, logger => $ctx->logger );
     return $ctx->cache->{source} ||= DW::Importer::Source::LiveJournal->new(
         data      => $ctx->data,
-        transport => $ctx->transport
-            || $class->transport_for( $ctx->data, dry_run => $ctx->dry_run ),
+        transport => $ctx->transport || $class->transport_for( $ctx->data, %opts ),
     );
 }
 

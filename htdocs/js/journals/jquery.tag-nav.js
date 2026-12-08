@@ -33,7 +33,7 @@
                             "</span>");
                     $dlg.dialog({
                         autoOpen: false,
-                        dialogClass: 'tag-nav-actions tag-nav-none-selected',
+                        classes: { "ui-dialog": "ui-corner-all tag-nav-actions tag-nav-none-selected" },
                         position: {
                             my: "center top",
                             at: "center bottom",
@@ -102,15 +102,19 @@ jQuery(document).ready(function() {
 // properly, so the position is calculated accurately
 var hash = location.hash;
 if ( hash.indexOf( "#tagnav-" ) == 0 ) {
-    $(window).load(function() {
-        var tagnav_tag = decodeURIComponent(hash.slice(8));
-        var scrollPosition = $(window).scrollTop();
+    $(window).on("load", function() {
+        // ready callbacks run asynchronously and can lag the load event, so
+        // queue behind the tagnav() setup above
+        $(function() {
+            var tagnav_tag = decodeURIComponent(hash.slice(8));
+            var scrollPosition = $(window).scrollTop();
 
-        $(".tag-nav-trigger").click();
-        $(".tag a").filter(function() {
-            var text = $(this).text();
-            return text === tagnav_tag || text.replace(/ /g, '+') === tagnav_tag;
-        }).click();
-        $(window).scrollTop(scrollPosition);
+            $(".tag-nav-trigger").click();
+            $(".tag a").filter(function() {
+                var text = $(this).text();
+                return text === tagnav_tag || text.replace(/ /g, '+') === tagnav_tag;
+            }).click();
+            $(window).scrollTop(scrollPosition);
+        });
     })
 }

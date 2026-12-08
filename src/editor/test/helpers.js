@@ -20,6 +20,7 @@ globalThis.document = dom.window.document;
 // prosemirror-view (pulled in by prosemirror-tables) reads these at load time.
 if (!globalThis.navigator) globalThis.navigator = dom.window.navigator;
 
+const { DOMParser } = await import("prosemirror-model");
 const { schema } = await import("../src/schema.js");
 const { importHTML, exportHTML } = await import("../src/serialize.js");
 
@@ -28,6 +29,16 @@ export { schema, importHTML, exportHTML };
 // Load HTML into a document and write it straight back out.
 export function roundTrip(html, importOpts, exportOpts) {
     return exportHTML(schema, importHTML(schema, html, importOpts), exportOpts);
+}
+
+// Make the editor fail to read any text, as a bug in importing might. Returns a
+// function that puts it right again.
+export function breakImport() {
+    const parser = DOMParser.fromSchema(schema);
+    parser.parse = () => {
+        throw new Error("unreadable");
+    };
+    return () => delete parser.parse;
 }
 
 // Compare markup ignoring whitespace between tags, so a test states what has

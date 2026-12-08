@@ -18,6 +18,16 @@
 //   DWEditor.insertHTMLBlock("entry-body", html)
 //   DWEditor.focus("entry-body")
 //
+// Comments pass mount() a profile -- "comment", or "anon" for a logged-out
+// commenter (the default is "entry") -- with allowedTags, the tags the comment
+// cleaner allows. autolink: false leaves bare URLs unlinked when converting
+// casual HTML, for commenters whose URLs the server wouldn't link; textarea
+// gives the element itself, where the page's ids can't be relied on.
+//
+//   DWEditor.setProfile("body", "anon")    // toolbar etc.; the document is kept
+//   DWEditor.appendQuote("body", text)     // text, quoted, at the end
+//   DWEditor.reset("body")                 // empty document and undo history
+//
 // Authors:
 //     Mark Smith <mark@qq.is>
 //
@@ -27,7 +37,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { EditorState, NodeSelection } from "prosemirror-state";
+import { EditorState, NodeSelection, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { history } from "prosemirror-history";
 import { dropCursor } from "prosemirror-dropcursor";
@@ -36,7 +46,7 @@ import { tableEditing } from "prosemirror-tables";
 
 import { schema } from "./schema.js";
 import { importHTML, exportHTML } from "./serialize.js";
-import { buildNodeViews, activeHtmlBlock, cutChips } from "./nodeviews.js";
+import { buildViews, activeHtmlBlock, cutChips } from "./nodeviews.js";
 import { cutJoins } from "./commands.js";
 import { mentionsPlugin } from "./mentions.js";
 import { buildInputRules } from "./inputrules.js";
@@ -44,6 +54,7 @@ import { buildKeymap } from "./keymap.js";
 import { buildToolbar } from "./menu.js";
 import { trailingNode, appendTrailingParagraph } from "./trailingnode.js";
 import { pastePlugin, insertRawBlock } from "./paste.js";
+import { isCommentProfile } from "./pastefilter.js";
 import { newImage } from "./image.js";
 import { imageResize } from "./imageresize.js";
 
@@ -154,10 +165,10 @@ const CASUAL_FORMATS = { html_casual1: 1, html_casual0: 1 };
 const MENTION_FORMATS = { html_casual1: 1, markdown0: 1 };
 const NEWLINE_FORMATS = { html_casual1: 1, html_casual0: 1, markdown0: 1 };
 
-function casualOptions(fromFormat, sites) {
+function casualOptions(fromFormat, sites, autolink) {
     if (!NEWLINE_FORMATS[fromFormat]) return null;
     return {
-        links: !!CASUAL_FORMATS[fromFormat],
+        links: !!CASUAL_FORMATS[fromFormat] && autolink !== false,
         mentions: !!MENTION_FORMATS[fromFormat],
         sites: sites,
     };
@@ -180,7 +191,7 @@ export function mount(id, opts) {
     if (instances[id]) return instances[id];
     opts = opts || {};
 
-    const textarea = document.getElementById(id);
+    const textarea = opts.textarea || document.getElementById(id);
     if (!textarea) return null;
 
     const strings = Object.assign({}, DEFAULT_STRINGS, opts.strings || {});
@@ -188,41 +199,58 @@ export function mount(id, opts) {
 
     // Converting out of a casual format rewrites the source, so the textarea
     // can no longer be trusted to mean the same thing until we write it back.
-    const casual = casualOptions(opts.fromFormat, sites);
+    const casual = casualOptions(opts.fromFormat, sites, opts.autolink);
 
-    const toolbar = buildToolbar(schema, strings, {
-        onImage: opts.onImage,
-        pollUrl: opts.pollUrl,
-        canEmbed: !!opts.canEmbed,
-    });
+    // Read by the paste plugin and keymap each time, so setProfile reaches them.
+    const settings = {
+        profile: opts.profile || "entry",
+        allowedTags: opts.allowedTags ? new Set(opts.allowedTags) : null,
+    };
+    const comment = isCommentProfile(settings.profile);
+    const makeToolbar = () =>
+        buildToolbar(schema, strings, {
+            onImage: opts.onImage,
+            pollUrl: opts.pollUrl,
+            canEmbed: !!opts.canEmbed,
+            profile: settings.profile,
+        });
+    const makeViews = () =>
+        buildViews({ strings: strings, icons: opts.icons, profile: settings.profile });
+    let toolbar = makeToolbar();
 
     // The text area is as tall as the text box it replaces, if that's on
     // the page to measure; otherwise the stylesheet's height.
     const boxHeight = textarea.offsetHeight;
 
+    // Nothing in the page changes until the editor is built, and the text box
+    // is only hidden once all of that has worked: text the editor can't read
+    // stays where the poster can see it and send it.
     const wrapper = document.createElement("div");
-    wrapper.className = "dw-editor";
+    wrapper.className = "dw-editor" + (comment ? " dw-editor-comment" : "");
     wrapper.appendChild(toolbar.dom);
-    textarea.parentNode.insertBefore(wrapper, textarea);
-    textarea.style.display = "none";
 
     const state = EditorState.create({
         doc: importHTML(schema, textarea.value, { casual: casual }),
         plugins: [
             // Mentions first: its handleKeyDown must see Enter/Tab/arrows
-            // before the keymaps do.
-            mentionsPlugin({
-                circleUrl: opts.circleUrl,
-                strings: strings,
-                sites: sites,
-            }),
+            // before the keymaps do. A logged-out commenter has no circle to
+            // suggest from.
+            ...(comment && !opts.circleUrl
+                ? []
+                : [
+                      mentionsPlugin({
+                          circleUrl: opts.circleUrl,
+                          strings: strings,
+                          sites: sites,
+                      }),
+                  ]),
             buildInputRules(schema),
-            ...buildKeymap(schema, toolbar.commands),
+            ...buildKeymap(schema, toolbar.commands, () => isCommentProfile(settings.profile)),
             history(),
             dropCursor(),
             gapCursor(),
             trailingNode(),
-            pastePlugin(),
+            pastePlugin(settings),
             tableEditing(),
             activeHtmlBlock(),
             cutJoins(schema),
@@ -254,11 +282,32 @@ export function mount(id, opts) {
             instance.stale = false;
         },
         onSubmit: () => instance.sync(),
+        setProfile(profile) {
+            if (profile == settings.profile) return;
+            settings.profile = profile;
+            const next = makeToolbar();
+            toolbar.dom.replaceWith(next.dom);
+            toolbar = next;
+            instance.view.setProps(makeViews());
+            toolbar.update(instance.view);
+        },
+        reset() {
+            if (syncTimer) clearTimeout(syncTimer);
+            syncTimer = null;
+            const plugins = instance.view.state.plugins;
+            instance.view.updateState(EditorState.create({ schema, plugins }));
+            textarea.value = "";
+            instance.edited = false;
+            instance.stale = false;
+            toolbar.update(instance.view);
+        },
     };
 
+    // The profile's node views go in from the start: an anonymous comment's
+    // image must never be drawn as an image, even for a moment.
     instance.view = new EditorView(wrapper, {
         state: state,
-        nodeViews: buildNodeViews({ strings: strings, icons: opts.icons }),
+        ...makeViews(),
         dispatchTransaction(tr) {
             const view = instance.view;
             view.updateState(view.state.apply(tr));
@@ -289,18 +338,26 @@ export function mount(id, opts) {
             },
         },
     });
-    toolbar.update(instance.view);
-    if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
+    textarea.parentNode.insertBefore(wrapper, textarea);
+    try {
+        toolbar.update(instance.view);
+        if (boxHeight > 0) instance.view.dom.style.height = boxHeight + "px";
 
-    // If the imported entry already ends in a cut (or other non-paragraph
-    // block), seed the trailing paragraph now -- the plugin above only runs on
-    // edits, so without this you'd be unable to click below it.
-    const seed = appendTrailingParagraph(instance.view.state);
-    if (seed) {
-        seed.setMeta("addToHistory", false);
-        seed.setMeta("dwSeed", true);
-        instance.view.dispatch(seed);
+        // If the imported entry already ends in a cut (or other non-paragraph
+        // block), seed the trailing paragraph now -- the plugin above only runs
+        // on edits, so without this you'd be unable to click below it.
+        const seed = appendTrailingParagraph(instance.view.state);
+        if (seed) {
+            seed.setMeta("addToHistory", false);
+            seed.setMeta("dwSeed", true);
+            instance.view.dispatch(seed);
+        }
+    } catch (e) {
+        instance.view.destroy();
+        wrapper.remove();
+        throw e;
     }
+    textarea.style.display = "none";
 
     // Make sure the textarea is current before the form leaves the page. The
     // submit event covers the buttons; the preview and login-modal paths call
@@ -393,6 +450,55 @@ export function insertHTMLBlock(id, html) {
 export function focus(id) {
     const instance = instances[id];
     if (instance) instance.view.focus();
+}
+
+export function setProfile(id, profile) {
+    const instance = instances[id];
+    if (instance) instance.setProfile(profile);
+}
+
+export function reset(id) {
+    const instance = instances[id];
+    if (instance) instance.reset();
+}
+
+// Add text, quoted, at the end of the document: one line as an inline quote,
+// more as a quote block. It's only ever text, whatever characters are in it.
+export function appendQuote(id, text) {
+    const instance = instances[id];
+    if (!instance) return false;
+    const view = instance.view;
+    if (!text) {
+        view.focus();
+        return true;
+    }
+
+    const { paragraph, blockquote, hard_break } = schema.nodes;
+    const lines = String(text).split(/\r\n?|\n/);
+    let nodes;
+    if (lines.length == 1) {
+        const q = schema.marks.html_mark.create({ tag: "q" });
+        nodes = [paragraph.create(null, schema.text(lines[0], [q]))];
+    } else {
+        const inline = [];
+        lines.forEach((line, i) => {
+            if (i) inline.push(hard_break.create());
+            if (line) inline.push(schema.text(line));
+        });
+        // With an empty line under the quote to carry on writing in.
+        nodes = [blockquote.create(null, paragraph.create(null, inline)), paragraph.create()];
+    }
+
+    const { doc, tr } = view.state;
+    const last = doc.lastChild;
+    const blank = last.type == paragraph && !last.content.size && !last.attrs.extra;
+    tr.replaceWith(doc.content.size - (blank ? last.nodeSize : 0), doc.content.size, nodes);
+    tr.setSelection(Selection.atEnd(tr.doc));
+    // Whatever is typed next isn't part of the quote.
+    tr.setStoredMarks([]);
+    view.dispatch(tr.scrollIntoView());
+    view.focus();
+    return true;
 }
 
 export function getHTML(id) {

@@ -517,8 +517,8 @@ sub _editor_props {
 
     # Preferences for a retired or unavailable format are interpreted, not
     # rewritten: the stored value stays as it is. An entry preference for rte0
-    # means the rich text editor; comments have no rich text editor at all, so
-    # a rich preference there means the default format.
+    # means the rich text editor; a comment preference for it means the default
+    # format.
     if ($comment) {
         return $DW::Formats::default_format
             unless DW::Formats::is_active( $editor_default, comment => 1 );

@@ -35,6 +35,7 @@ use warnings;
 use DW::Importer::Items;
 use DW::Importer::Queue;
 use DW::Importer::Registry;
+use DW::Stats;
 use TheSchwartz::Job;
 
 =head2 C<< DW::Importer::Scheduler->recover_stale_claims( dbh => $dbh, log => $log, [ userid => $uid ] ) >>
@@ -246,6 +247,48 @@ sub run_once {
         }
 
         $u->set_prop( import_job => $item->{impid} );
+    }
+}
+
+=head2 C<< DW::Importer::Scheduler->emit_backlog >>
+
+Sends gauges of the import items waiting to run, by item and status, and of the
+importer's jobs in TheSchwartz, by item.
+
+=cut
+
+sub emit_backlog {
+    my ($class) = @_;
+    return unless DW::Stats::enabled();
+
+    my $dbr  = LJ::get_dbh('slave') or die "no replica\n";
+    my $rows = $dbr->selectall_arrayref(
+        q{SELECT item, status, COUNT(*) FROM import_items
+          WHERE status IN ('init', 'ready', 'queued') GROUP BY item, status}
+    );
+    die $dbr->errstr . "\n" if $dbr->err;
+    my %items;
+    $items{ $_->[0] }->{ $_->[1] } = $_->[2] foreach @$rows;
+
+    my %jobs;
+    DW::Importer::Queue->each_dbh(
+        sub {
+            my $rows = $_[0]->selectall_arrayref( 'SELECT f.funcname, COUNT(*) FROM job j '
+                    . 'JOIN funcmap f ON f.funcid = j.funcid GROUP BY f.funcname' );
+            foreach my $row ( @{ $rows || [] } ) {
+                my $item = DW::Importer::Registry->item_for_class( $row->[0] ) or next;
+                $jobs{ $item->{name} } += $row->[1];
+            }
+        }
+    );
+
+    foreach my $item ( map { $_->{name} } DW::Importer::Registry->items ) {
+        DW::Stats::gauge(
+            'dw.importer.items',
+            $items{$item}->{$_} || 0,
+            [ "item:$item", "status:$_" ]
+        ) foreach qw( init ready queued );
+        DW::Stats::gauge( 'dw.importer.queue_jobs', $jobs{$item} || 0, ["item:$item"] );
     }
 }
 

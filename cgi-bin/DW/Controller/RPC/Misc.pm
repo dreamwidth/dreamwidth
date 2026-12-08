@@ -19,7 +19,10 @@ use strict;
 use LJ::JSON;
 use DW::Routing;
 use DW::Controller;
+use DW::RichText;
+use LJ::Lang;
 
+DW::Routing->register_rpc( "comment_editor", \&comment_editor_handler, format => 'json' );
 DW::Routing->register_rpc( "contentfilters", \&contentfilters_handler, format => 'json' );
 DW::Routing->register_rpc( "extacct_auth",   \&extacct_auth_handler,   format => 'json' );
 DW::Routing->register_rpc( "general",        \&general_handler,        format => 'json' );
@@ -28,6 +31,19 @@ DW::Routing->register_rpc(
     format  => 'json',
     methods => { POST => 1 }
 );
+
+# The comment editor's labels and icons, fetched when someone chooses rich text.
+# They're the same for everyone reading in a language, logged in or not.
+sub comment_editor_handler {
+    my $r    = DW::Request->get;
+    my $lang = $r->get_args->{lang};
+    $lang = $LJ::DEFAULT_LANG unless $lang && LJ::Lang::get_lang($lang);
+
+    # private: other things may add cookies to the response
+    $r->header_out( 'Cache-Control' => 'private, max-age=3600' );
+    $r->print( to_json( DW::RichText::comment_resources($lang) ) );
+    return $r->OK;
+}
 
 sub contentfilters_handler {
     my $r    = DW::Request->get;

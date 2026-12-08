@@ -120,7 +120,10 @@ sub ReplyPage {
         $comment_values{prop_opt_preformatted} = $comment->prop('opt_preformatted');
         $comment_values{prop_admin_post}       = $comment->admin_post;
         $comment_values{prop_picture_keyword}  = $comment->userpic_kw;
-        $comment_values{prop_editor}           = $comment->prop('editor');
+
+        # The format it renders in, even if no editor prop records one.
+        $comment_values{prop_editor} = $comment->editor_format;
+        $comment_values{editreason}  = $comment->edit_reason;
     }
 
     if ($replytoid) {
@@ -278,8 +281,15 @@ sub ReplyForm__print {
     my $parent  = $parpost ? $parpost->{'jtalkid'} : 0;
 
     my $post_vars = DW::Request->get->post_args;
-    $post_vars = $form->{_values}
-        unless keys %$post_vars;    # _values only gets populated when editing comment. -NF
+    my $foreign_draft;
+    if ( keys %$post_vars ) {
+
+        # Quick reply's "more options" posts here, but so can another site.
+        $foreign_draft = !LJ::check_form_auth( $post_vars->{lj_form_auth} );
+    }
+    else {
+        $post_vars = $form->{_values};    # _values only gets populated when editing comment. -NF
+    }
 
     my $do_captcha =
         LJ::Talk::Post::require_captcha_test( $remote, $u, $post_vars->{body}, $form->{'_entry'} );
@@ -298,6 +308,7 @@ sub ReplyForm__print {
                 'form'                    => $post_vars,
                 'do_captcha'              => $do_captcha,
                 'captcha_journal_setting' => $captcha_journal_setting,
+                'foreign_draft'           => $foreign_draft,
             }
         )
     );

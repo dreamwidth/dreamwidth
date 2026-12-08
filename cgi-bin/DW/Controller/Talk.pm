@@ -202,6 +202,10 @@ sub talkpost_do_handler {
     # Track form_auth specially, since we want to bail on some things if it fails.
     my $form_auth_ok = 0;
 
+    # Whether this browser wrote what's in $POST. If it may not have (anything
+    # can be sent here from another site), the redisplayed form mustn't render it.
+    my $own_draft = 0;
+
     # First, make sure we've got POST data and confirm that it's from a legit
     # local form (and not some CSRF shenanigans). Usually that's a real POST,
     # but sometimes it's a saved POST that we set aside while an OpenID
@@ -209,6 +213,7 @@ sub talkpost_do_handler {
     if ( $r->did_post ) {
         $form_auth_ok = LJ::check_form_auth( $POST->{lj_form_auth} );
         push @errors, LJ::Lang::ml('/talkpost_do.tt.error.invalidform') unless $form_auth_ok;
+        $own_draft = $form_auth_ok;
     }
     elsif ( my $mode = $GET->{'openid.mode'} ) {
 
@@ -217,6 +222,7 @@ sub talkpost_do_handler {
 
         unless ( $GET->{jid}
             && $GET->{pendcid}
+            && $GET->{pendkey}
             && ( $mode eq 'id_res' || $mode eq 'cancel' ) )
         {
             return error_ml('/talkpost_do.tt.error.badrequest');
@@ -259,7 +265,20 @@ sub talkpost_do_handler {
 
         my $penddata = eval { Storable::thaw($pending) };
 
-        $POST = $penddata;
+        # pendcid is a guessable counter; only the browser that was handed the
+        # secret in its return_to may resume the comment, so nobody else can
+        # read or post someone's pending draft. Same error as a missing row, so
+        # a wrong key tells nobody that the comment exists.
+        # Comments saved before secrets existed are a bare form, not this pair.
+        my $pendkey = ref $penddata eq 'HASH' ? $penddata->{pendkey} : undef;
+        return error_ml("/talkpost_do.tt.error.openid.nopending")
+            unless defined $pendkey && $pendkey eq $GET->{pendkey};
+
+        $POST = $penddata->{form};
+
+        # Any browser can be sent to this URL, so a saved draft is only its own
+        # if the form auth saved with it is.
+        $own_draft = LJ::check_form_auth( $POST->{lj_form_auth} );
 
         # Not fatal, maybe just decided to be someone else for this comment:
         push @errors, "You chose to cancel your identity verification"
@@ -424,6 +443,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => @errors ? \@errors : undef,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
 
@@ -444,10 +464,16 @@ sub talkpost_do_handler {
         my $dbcr = LJ::get_cluster_def_reader($journalu);
         return error_ml('/talkpost_do.tt.error.nodb') unless $dbcr;
 
-        $sth = $dbcr->prepare(
-            "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
-        $sth->execute( $journalu->{userid}, $POST->{itemid} + 0 );
-        $parpost = $sth->fetchrow_hashref;
+        # Only a parent on this entry that the form's viewer can see, as on the
+        # reply page: the form offers to unscreen one it's told is screened.
+        if (   $parenttalkid
+            && $entry->visible_comment( $parenttalkid * 256 + $entry->anum, LJ::get_remote() ) )
+        {
+            $sth = $dbcr->prepare(
+                "SELECT posterid, state FROM talk2 " . "WHERE journalid=? AND jtalkid=?" );
+            $sth->execute( $journalu->{userid}, $parenttalkid );
+            $parpost = $sth->fetchrow_hashref;
+        }
 
         # yer a reply page, Harry. (keep consistent behavior by loading same
         # JS/CSS as journal pages.)
@@ -467,6 +493,7 @@ sub talkpost_do_handler {
                 captcha_journal_setting => $captcha_journal_setting,
                 errors                  => \@errors,
                 form                    => $POST,
+                foreign_draft           => !$own_draft,
             }
         );
         $vars->{title} = '.title.error';
@@ -850,7 +877,13 @@ sub authenticate_user_and_mutate_form {
             $form->{exptype} = $exptype;
             $form->{ipfixed} = $ipfixed;
 
-            my $penddata = Storable::freeze($form);
+            # The secret the return from the identity server must carry to
+            # resume this comment (see talkpost_do_handler), kept beside the
+            # form. The form is saved as a plain copy: as a Hash::MultiValue,
+            # its Storable hooks would drop everything set on it above.
+            my $pendkey = LJ::rand_chars(20);
+
+            my $penddata = Storable::freeze( { form => {%$form}, pendkey => $pendkey } );
 
             return $err->("Unable to get database handle to store pending comment")
                 unless $journalu->writer;
@@ -865,7 +898,8 @@ sub authenticate_user_and_mutate_form {
             return $err->( $journalu->errstr ) if $journalu->err;
 
             my $check_url = $claimed_id->check_url(
-                return_to      => "$LJ::SITEROOT/talkpost_do?jid=$journalid&pendcid=$pendcid",
+                return_to =>
+                    "$LJ::SITEROOT/talkpost_do?jid=$journalid&pendcid=$pendcid&pendkey=$pendkey",
                 trust_root     => "$LJ::SITEROOT",
                 delayed_return => 1,
             );
@@ -886,11 +920,13 @@ sub preview_comment_args {
     my $cleansubject = $comment->{subject};
     LJ::CleanHTML::clean_subject( \$cleansubject );
 
-    my $cleanbody = $comment->{body};
+    my $cleanbody    = $comment->{body};
+    my $anon_comment = LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal );
     LJ::CleanHTML::clean_comment(
         \$cleanbody,
         {
-            anon_comment => LJ::Talk::treat_as_anon( $comment->{u}, $comment->{entry}->journal ),
+            anon_comment => $anon_comment,
+            nocss        => $anon_comment,
             preformatted => $comment->{preformat},
             admin_post   => $comment->{admin_post},
             editor       => $comment->{editor},

@@ -175,3 +175,9 @@ test("a cut around table rows, or across cells, keeps the table as written", () 
     assert.equal(importHTML(schema, nested).firstChild.type.name, "table");
     assert.match(roundTrip(nested), /<table><cut><tr><td>in<\/td><\/tr><\/cut><\/table>/);
 });
+
+test("a cut with an attribute name the DOM won't take loads without it", () => {
+    const doc = importHTML(schema, '<cut a"b="1" text="x"><p>secret</p></cut><p>shown</p>');
+    assert.deepEqual(hidden(doc), ["secret"]);
+    assert.equal(exportHTML(schema, doc), '<cut text="x"><p>secret</p></cut>\n\n<p>shown</p>');
+});

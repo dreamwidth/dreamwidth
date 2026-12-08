@@ -3,8 +3,10 @@
 function Collapsible($el, options) {
     var self = this;
 
-    var $trigger = $el.find(options.triggerSelector)
-        .wrap("<button class='collapse-trigger theme-color-on-hover fi-icon--with-fallback' />");
+    var $trigger = options.triggerSelector
+        ? $el.find(options.triggerSelector)
+        : $el.find(":header").first();
+    $trigger.wrap("<button class='collapse-trigger theme-color-on-hover fi-icon--with-fallback' />");
     $trigger.append("<span class='fi-icon' aria-hidden='true'></span><span class='collapse-trigger-action fi-icon--fallback'></span>");
 
     var $target = $el.find(options.targetSelector);
@@ -103,7 +105,7 @@ $.fn.extend({
 
         return $(this).find("[data-collapse]").each(function(){
             new Collapsible($(this), {
-                triggerSelector: options.trigger || ":header:first",
+                triggerSelector: options.trigger,
                 targetSelector:  options.target || ".inner",
                 strings: { expand: "Expand", collapse: "Collapse" },
                 endpointUrl: options.endpointUrl

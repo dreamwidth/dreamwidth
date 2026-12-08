@@ -161,11 +161,11 @@ _create: function() {
     $accounts = $("#js-crosspost-accounts input[name='crosspost']")
         .crosspostaccount({ mainCheckbox: "#js-crosspost-entry" })
         .change(crosspostAccountUpdated)
-        .bind("crosspostaccountcancel", function() {
+        .on("crosspostaccountcancel", function() {
             $(this).closest("form").find("input[type='submit']")
                 .prop("disabled", false);
         })
-        .bind("crosspostaccountchalrespcomplete", function () {
+        .on("crosspostaccountchalrespcomplete", function () {
             // use an array intead of $.each so that we can return out of the function
             for ( var i = 0; i < $accounts.length;  i++ ) {
                 if ( $accounts.eq(i).crosspostaccount( "option", "locked" ) ) return false;
@@ -184,7 +184,7 @@ _create: function() {
                 $accounts.crosspostaccount( "cancel" );
             } else {
                 $accounts.crosspostaccount( "submit" );
-                $form.unbind("submit", this._checkSubmit).submit();
+                $form.off("submit", this._checkSubmit).submit();
             }
 
             $form.find("input[type='submit']")

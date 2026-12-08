@@ -3,6 +3,10 @@
 // The editor toolbar: a hand-rolled strip of buttons (no menu library).
 // Button state refreshes on every editor update via update().
 //
+// The comment profiles are the entry toolbar with buttons taken away: no cut,
+// poll or embed in a comment, and for anonymous commenters nothing whose
+// result their comment would lose (styles and tables).
+//
 // Authors:
 //     Mark Smith <mark@qq.is>
 //
@@ -37,6 +41,7 @@ import {
     tableDialog,
 } from "./dialogs.js";
 import { insertRawBlock } from "./paste.js";
+import { isCommentProfile } from "./pastefilter.js";
 import { newImage, imageSelected, imageEdit } from "./image.js";
 import { selectedLinks, changeLinks, addLink, insertLink } from "./link.js";
 import {
@@ -246,6 +251,9 @@ function blockOptions(schema, strings) {
 
 export function buildToolbar(schema, strings, pageOptions) {
     const options = pageOptions || {};
+    const comment = isCommentProfile(options.profile);
+    const anon = options.profile == "anon";
+    const noMargins = () => comment;
     const editLink = makeEditLink(schema, strings);
     const insertImage = makeInsertImage(schema, strings, options.onImage);
     // For Enter and double-click, which only ever change an existing image.
@@ -599,26 +607,28 @@ export function buildToolbar(schema, strings, pageOptions) {
     });
 
     // Text color, highlight, size
-    group = addGroup();
-    addColorPicker(group, {
-        name: "text-color",
-        title: strings.textColor,
-        html: ICONS.textColor,
-        attr: "color",
-    });
-    addColorPicker(group, {
-        name: "highlight",
-        title: strings.highlight,
-        html: ICONS.highlight,
-        attr: "background",
-    });
-    addButton(group, {
-        name: "remove-color",
-        title: strings.removeColor,
-        html: ICONS.removeColor,
-        command: setTextStyles(schema, { color: null, background: null }),
-    });
-    addFontSize(group);
+    if (!anon) {
+        group = addGroup();
+        addColorPicker(group, {
+            name: "text-color",
+            title: strings.textColor,
+            html: ICONS.textColor,
+            attr: "color",
+        });
+        addColorPicker(group, {
+            name: "highlight",
+            title: strings.highlight,
+            html: ICONS.highlight,
+            attr: "background",
+        });
+        addButton(group, {
+            name: "remove-color",
+            title: strings.removeColor,
+            html: ICONS.removeColor,
+            command: setTextStyles(schema, { color: null, background: null }),
+        });
+        addFontSize(group);
+    }
 
     // Insertions: link, image, user mention
     group = addGroup();
@@ -639,7 +649,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         opensDialog: true,
     });
     // Tables: insert one, and edit the one the cursor is in
-    addDropdown(group, {
+    if (!anon) addDropdown(group, {
         name: "table",
         title: strings.tableMenu,
         icon: () => ICONS.table,
@@ -671,7 +681,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         opensDialog: true,
     });
 
-    if (options.canEmbed)
+    if (options.canEmbed && !comment)
         addButton(group, {
             name: "embed",
             title: strings.embed,
@@ -679,7 +689,7 @@ export function buildToolbar(schema, strings, pageOptions) {
             command: makeInsertEmbed(strings),
             opensDialog: true,
         });
-    if (options.pollUrl)
+    if (options.pollUrl && !comment)
         addButton(group, {
             name: "poll",
             title: strings.poll,
@@ -707,12 +717,13 @@ export function buildToolbar(schema, strings, pageOptions) {
         html: ICONS.quote,
         command: wrapIn(schema.nodes.blockquote),
     });
-    addButton(group, {
-        name: "cut",
-        title: strings.cut,
-        html: ICONS.cut,
-        command: insertCut(schema),
-    });
+    if (!comment)
+        addButton(group, {
+            name: "cut",
+            title: strings.cut,
+            html: ICONS.cut,
+            command: insertCut(schema),
+        });
     addButton(group, {
         name: "hr",
         title: strings.hr,
@@ -723,24 +734,23 @@ export function buildToolbar(schema, strings, pageOptions) {
         name: "outdent",
         title: strings.outdent,
         html: ICONS.outdent,
-        command: outdent(schema),
+        command: outdent(schema, noMargins),
     });
     addButton(group, {
         name: "indent",
         title: strings.indent,
         html: ICONS.indent,
-        command: indent(schema),
+        command: indent(schema, noMargins),
     });
 
     // Alignment, as one button showing the current alignment
-    group = addGroup();
     const alignments = [
         { value: "left", label: strings.alignLeft, icon: ICONS.alignLeft },
         { value: "center", label: strings.alignCenter, icon: ICONS.alignCenter },
         { value: "right", label: strings.alignRight, icon: ICONS.alignRight },
         { value: "justify", label: strings.alignJustify, icon: ICONS.alignJustify },
     ];
-    addDropdown(group, {
+    if (!anon) addDropdown(addGroup(), {
         name: "align",
         title: strings.alignLabel,
         icon: (state) => {
