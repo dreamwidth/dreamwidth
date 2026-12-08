@@ -32,8 +32,8 @@ use DW::User::Edges::WatchTrust::Loader;
 use DW::User::Edges::WatchTrust::UserHelper;
 use LJ::Global::Constants;
 
-# either edge may be added with created_ref => \$scalar, which gets 1 if the edge did not
-# exist before and 0 if it did
+# either edge may be added with created_ref => \$scalar, which gets 1 if the write created
+# the edge and 0 if it was already there, or is left alone if that can't be told
 
 # the watch edge simply adds one user's content to another user's watch page
 # and has no security implications whatsoever
@@ -136,16 +136,21 @@ sub _add_wt_edge {
         $mask |= ( $trust_edge->{mask} + 0 & ~( 7 << 61 ) );
     }
 
-    my @report = grep { $_->[0]->{created_ref} } ( [ $watch_edge, 1 << 61 ], [ $trust_edge, 1 ] );
-    _report_created( $dbh, [ $from_u->id, $to_u->id ], [ $fgcol, $bgcol, $mask ], @report )
-        if @report;
-
     # now add the row
-    $dbh->do(
+    my $write = sub {
+        $dbh->do(
 'REPLACE INTO wt_edges (from_userid, to_userid, fgcolor, bgcolor, groupmask) VALUES (?, ?, ?, ?, ?)',
-        undef, $from_u->id, $to_u->id, $fgcol, $bgcol, $mask
-    );
-    confess $dbh->errstr if $dbh->err;
+            undef, $from_u->id, $to_u->id, $fgcol, $bgcol, $mask
+        );
+        confess $dbh->errstr if $dbh->err;
+    };
+    my @report = grep { $_->[0]->{created_ref} } ( [ $watch_edge, 1 << 61 ], [ $trust_edge, 1 ] );
+    if (@report) {
+        _write_and_report( $dbh, [ $from_u->id, $to_u->id ], $write, @report );
+    }
+    else {
+        $write->();
+    }
 
     # delete friend-of memcache keys for anyone who was added
     my ( $from_userid, $to_userid ) = ( $from_u->id, $to_u->id );
@@ -189,30 +194,31 @@ sub _add_wt_edge {
     return 1;
 }
 
-# Fills the created_ref of each [ edge options, bit ]. It does so by making the part of the
-# change that creates the row or sets the bit first: the rows each statement affects are what
-# that statement itself changed, so no other writer of the row can be mistaken for us. A
-# statement that fails reports nothing and is left for the write that follows to run into.
-sub _report_created {
-    my ( $dbh, $key, $values, @report ) = @_;
+# Runs $write, the change to one edge's row, in a transaction that holds that row locked, so
+# that the created_ref of each [ edge options, bit ] says what this write created. They are
+# set only once it has committed; a failure rolls it back and is raised. If no transaction
+# can be started (one is already open) the write is made as usual and nothing is reported.
+sub _write_and_report {
+    my ( $dbh, $key, $write, @report ) = @_;
+    return $write->() unless $dbh->begin_work;
 
-    my $inserted = $dbh->do(
-        'INSERT IGNORE INTO wt_edges (from_userid, to_userid, fgcolor, bgcolor, groupmask) '
-            . 'VALUES (?, ?, ?, ?, ?)',
-        undef, @$key, @$values
-    );
-    return unless defined $inserted;
-
-    foreach (@report) {
-        my ( $edge, $bit ) = @$_;
-        my $changed = $inserted;
-        $changed = $dbh->do(
-            "UPDATE wt_edges SET groupmask = groupmask | $bit "
-                . "WHERE from_userid = ? AND to_userid = ? AND groupmask & $bit = 0",
-            undef, @$key
-        ) unless $inserted > 0;
-        ${ $edge->{created_ref} } = $changed > 0 ? 1 : 0 if defined $changed;
+    my $before;
+    my $committed = eval {
+        ($before) = $dbh->selectrow_array(
+            'SELECT groupmask FROM wt_edges WHERE from_userid = ? AND to_userid = ? FOR UPDATE',
+            undef, @$key );
+        confess $dbh->errstr if $dbh->err;
+        $write->();
+        $dbh->commit or confess $dbh->errstr;
+        1;
+    };
+    unless ($committed) {
+        my $error = $@;
+        $dbh->rollback;
+        die $error;
     }
+
+    ${ $_->[0]->{created_ref} } = ( $before // 0 ) & $_->[1] ? 0 : 1 foreach @report;
 }
 
 # internal method to delete an edge

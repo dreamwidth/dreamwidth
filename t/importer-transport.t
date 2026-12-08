@@ -488,6 +488,16 @@ sub internal_reply {
         'a fetch that throws is counted'
     );
 
+    {
+        my $milliseconds;
+        local *DW::Stats::timing       = sub { $milliseconds = $_[1] };
+        local *DW::BlobStore::retrieve = sub { return undef };
+        @replies = ( sub { xml_reply( 200, 'OK', '<html>log in' ) } );
+        live_transport->comment_export( 'comment_body', 1, 10, sub { sleep 1 } );
+        ok( defined $milliseconds && $milliseconds < 900,
+            'the time to check a reply is not part of the request\'s' );
+    }
+
     local *DW::BlobStore::retrieve = sub { return \"$whole" };
     is_deeply( $export->( sub { die 'fetched' } ),
         [], 'an export from the cache is not a request' );

@@ -380,4 +380,86 @@ sub comment {
     );
 }
 
+# what the edge writer reports comes from the row it replaced, and from a write that happened
+{
+    my ( $from, $to ) = ( temp_user(), temp_user() );
+    my $other = LJ::get_dbh( { unshared => 1 }, 'master' );
+    my $mask  = sub {
+        return
+            scalar $other->selectrow_array(
+            'SELECT groupmask FROM wt_edges WHERE from_userid = ? AND to_userid = ?',
+            undef, $from->id, $to->id );
+    };
+
+    my %created;
+    my $add = sub {
+        %created = ();
+        return eval {
+            $from->add_edge( $to, trust => { nonotify => 1, created_ref => \$created{trust} } );
+            1;
+        };
+    };
+
+    my ( $do, $commit, $select ) = ( \&DBI::db::do, \&DBI::db::commit, \&DBI::db::selectrow_array );
+    foreach my $failing (qw( do commit )) {
+        no warnings 'redefine';
+        local *DBI::db::do = sub {
+            goto &$do unless $failing eq 'do' && $_[1] =~ /^REPLACE INTO wt_edges/;
+            return $_[0]->set_err( 1, 'the write failed' );
+        };
+        local *DBI::db::commit = sub {
+            goto &$commit unless $failing eq 'commit';
+            return $_[0]->set_err( 1, 'the commit failed' );
+        };
+
+        ok( !$add->(), "a failed $failing is raised" );
+        is( $created{trust}, undef, 'nothing is reported' );
+        is( $mask->(),       undef, 'no part of the edge is there' );
+        ok( LJ::get_db_writer()->{AutoCommit}, 'and no transaction is left open' );
+    }
+
+    $from->remove_edge( $to, trust => { nonotify => 1 } );
+    $from->add_edge( $to, watch => { nonotify => 1 } );
+    my $watching = $mask->();
+    {
+        no warnings 'redefine';
+        local *DBI::db::do = sub {
+            goto &$do unless $_[1] =~ /^REPLACE INTO wt_edges/;
+            return $_[0]->set_err( 1, 'the write failed' );
+        };
+        $add->();
+        is( $mask->(), $watching, 'an edge that was there is left as it was' );
+    }
+
+    # someone removes the edge after the writer has first read it
+    ok( $add->(), 'trust is added' );
+    {
+        no warnings 'redefine';
+        local *DBI::db::selectrow_array = sub {
+            $other->do( 'DELETE FROM wt_edges WHERE from_userid = ? AND to_userid = ?',
+                undef, $from->id, $to->id )
+                if $_[1] =~ /FOR UPDATE/;
+            goto &$select;
+        };
+        ok( $add->(), 'the edge is added again' );
+    }
+    is( $created{trust}, 1, 'and reported as created, which it was' );
+
+    # asking for no report leaves the write as it was: no transaction, one statement
+    my ( @writes, $transactions );
+    {
+        my $begin = \&DBI::db::begin_work;
+        no warnings 'redefine';
+        local *DBI::db::do = sub {
+            push @writes, $1 if $_[1] =~ /^(\w+).*\bwt_edges\b/;
+            goto &$do;
+        };
+        local *DBI::db::begin_work = sub { $transactions++; goto &$begin };
+        $from->add_edge( $to, trust => { mask => 4, nonotify => 1 } );
+    }
+    is_deeply( \@writes, ['REPLACE'], 'one write' );
+    is( $transactions,         undef, 'outside any transaction' );
+    is( $from->trustmask($to), 5,     'with the same result' );
+}
+
 done_testing();

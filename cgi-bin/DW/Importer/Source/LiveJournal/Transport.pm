@@ -141,11 +141,15 @@ sub _outcome {
     return $unusable || $response->header('Client-Aborted') || _cut_off($response) ? 'error' : 'ok';
 }
 
-# counts one request and times it; $started is when it began. Never dies, and leaves $@
-# alone.
+# milliseconds since a request began; taken as soon as the fetch returns
+sub _ms_since {
+    my ($started) = @_;
+    return ( Time::HiRes::time() - $started ) * 1000;
+}
+
+# counts one request, which took $elapsed milliseconds. Never dies, and leaves $@ alone.
 sub _count_request {
-    my ( $self, $kind, $started, $response, $error, $unusable ) = @_;
-    my $elapsed = ( Time::HiRes::time() - $started ) * 1000;
+    my ( $self, $kind, $elapsed, $response, $error, $unusable ) = @_;
     return if $self->{dry_run};
 
     local $@;
@@ -186,9 +190,9 @@ sub _call_helper {
     my $error = $@;
 
     $self->_count_request(
-        DW::Importer::Metrics->xmlrpc_kind($method), $started,
-        scalar $xmlrpc->transport->http_response,    $error,
-        scalar( !$res || $res->fault )
+        DW::Importer::Metrics->xmlrpc_kind($method),
+        _ms_since($started), scalar $xmlrpc->transport->http_response,
+        $error, scalar( !$res || $res->fault )
     );
 
     # an error status is logged even when its body parses and we go on to use it
@@ -311,7 +315,7 @@ sub get {
         1;
     };
     my $error = $@;
-    $self->_count_request( 'page', $started, $response, $error );
+    $self->_count_request( 'page', _ms_since($started), $response, $error );
     die $error unless $returned;
 
     return $response;
@@ -379,14 +383,15 @@ sub comment_export {
         $response = _with_connect_timeout( sub { $ua->request($request) } );
         1;
     };
+    my $elapsed = _ms_since($started);
     unless ($returned) {
         my $error = $@;
-        $self->_count_request( $mode, $started, undef, $error );
+        $self->_count_request( $mode, $elapsed, undef, $error );
         die $error;
     }
 
     my $xml = $self->_checked_export( $response, $mode, $startid, $log );
-    $self->_count_request( $mode, $started, $response, undef, !defined $xml );
+    $self->_count_request( $mode, $elapsed, $response, undef, !defined $xml );
     return undef unless defined $xml;
 
     if ( $self->{dry_run} ) {
