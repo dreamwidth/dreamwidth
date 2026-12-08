@@ -418,16 +418,24 @@ def ci_state(sha, ignore, required):
     return "passing"
 
 
+def branch_commit(ref):
+    """The commit a branch is at, read from the branch itself: a PR's `base.sha` can lag behind."""
+    got = api("GET", f"/repos/{REPO}/git/ref/heads/{urllib.parse.quote(ref)}")
+    return got["object"]["sha"]
+
+
 def main_drift(state, base_ref):
-    """Files the PR touches that main has changed since Bellwether's tests ran on it."""
+    """Files the PR touches that main has changed since Bellwether's tests ran on it, and the
+    commit of main they were compared with."""
+    tip = branch_commit(base_ref)
     if not state.get("base"):
-        return ["(no record of the tested base)"]
-    cmp = api("GET", f"/repos/{REPO}/compare/{state['base']}...{base_ref}")
+        return ["(no record of the tested base)"], tip
+    cmp = api("GET", f"/repos/{REPO}/compare/{state['base']}...{tip}")
     files = ({f["filename"] for f in cmp.get("files") or []}
              | {f["previous_filename"] for f in cmp.get("files") or [] if f.get("previous_filename")})
     if len(files) >= 300:
-        return ["(main has changed too much to compare)"]
-    return sorted(set(state.get("files") or []) & files)
+        return ["(main has changed too much to compare)"], tip
+    return sorted(set(state.get("files") or []) & files), tip
 
 
 class StateChanged(Exception):
@@ -621,7 +629,7 @@ def merge_commit(number, waits=()):
     return None
 
 
-def still_stands(number, comment, state, pr, said):
+def still_stands(number, comment, state, pr, said, tip):
     """Whether the PR's head and base, the requesters' comments, the maintainers' commands and
     triage's state are still what the final check decided on: its slower reads (CI, main) leave
     time for them to change.
@@ -631,14 +639,16 @@ def still_stands(number, comment, state, pr, said):
     only if it arrives between that read and the merge request: the API can't make the merge
     conditional on them."""
     def target(p):
-        # The base's commit too: if main moved, its drift has to be checked again.
-        return p["state"], p["draft"], p["head"]["sha"], p["base"]["ref"], p["base"]["sha"]
+        return p["state"], p["draft"], p["head"]["sha"], p["base"]["ref"]
 
     if target(api("GET", f"/repos/{REPO}/pulls/{number}")) != target(pr):
         return False
     reviews = paged(f"/repos/{REPO}/pulls/{number}/reviews")
     # The final check passes only with the requesters' comments as triage judged them.
     if unread_requesters(number, state):
+        return False
+    # If main moved since its drift was checked, that has to be done again.
+    if branch_commit(pr["base"]["ref"]) != tip:
         return False
     comments = paged(f"/repos/{REPO}/issues/{number}/comments")
     now_said = commands(pr, state["head_seen_at"], state.get("fixes_done") or [],
@@ -648,8 +658,8 @@ def still_stands(number, comment, state, pr, said):
 
 def decide(number, final_check=False):
     """Evaluate one PR. `final_check` is the last look before merging, after the comment and label
-    say it's merging: if it may still merge, return (comment, state, pr, commands, reason) having
-    written nothing; if not, say why on the comment."""
+    say it's merging: if it may still merge, return (comment, state, pr, commands, main's commit,
+    reason) having written nothing; if not, say why on the comment."""
     global auto_merged, dry_merged
     pr = api("GET", f"/repos/{REPO}/pulls/{number}")
     print(f"#{number}:")
@@ -743,7 +753,7 @@ def decide(number, final_check=False):
                   state.get("required_workflows") or ["CI (fast)"])
     if ci != "passing":
         problems.append(f"CI is {ci}")
-    drift = main_drift(state, pr["base"]["ref"])
+    drift, tip = main_drift(state, pr["base"]["ref"])
     if drift:
         problems.append("main has changed files it touches since its tests ran ("
                         + ", ".join(drift[:4]) + (" …" if len(drift) > 4 else "")
@@ -761,7 +771,7 @@ def decide(number, final_check=False):
         label(state.get("label"))
         return set_next(comment, WAITING, unless=() if final_check else ("**Merging",))
     if final_check:
-        return comment, state, pr, said, reason
+        return comment, state, pr, said, tip, reason
 
     # Say it's merging first: posting that can take a while. Then check everything once more, and
     # take a last look at what can change during that, so a /hold, a triage update or a retarget
@@ -777,8 +787,8 @@ def decide(number, final_check=False):
             continue
         if not final:
             return
-        comment, state, pr, said, reason = final
-        if still_stands(number, comment, state, pr, said):
+        comment, state, pr, said, tip, reason = final
+        if still_stands(number, comment, state, pr, said, tip):
             break
         print("  changed during the final check; checking again")
     # Once a sweep has counted this hour's merges, each merge it asks for counts from the moment

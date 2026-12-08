@@ -141,7 +141,8 @@ class FakeGitHub:
         self.pr = {"number": 1, "state": "open", "merged": False, "draft": False, "mergeable": True,
                    "title": "Change", "labels": [], "head": {"sha": self.HEAD},
                    "base": {"ref": "main", "sha": "m1", "repo": {"default_branch": "main"}}}
-        self.drifted = []  # files main has changed since triage tested
+        # Main's branch moves on its own: the PR's `base.sha` above stays behind, as it can.
+        self.tip, self.drifted = "m1", []  # drifted: files main has changed since triage tested
         self.comments, self.reviews, self.events, self.writes, self.hooks = [], [], [], [], []
         self.clock = 0
         self.merged_into = None
@@ -247,6 +248,8 @@ class FakeGitHub:
             return {"check_runs": []}
         if path.endswith("/status"):
             return {"statuses": []}
+        if path.startswith("/git/ref/heads/"):
+            return {"object": {"sha": self.tip}}
         if path.startswith("/compare/"):
             return {"files": [{"filename": name} for name in self.drifted]}
         raise AssertionError(f"unexpected {method} {path}")
@@ -367,8 +370,7 @@ class StatusCommentTest(unittest.TestCase):
 
     def test_main_moving_during_the_final_check_has_its_drift_checked_again(self):
         def move():
-            self.gh.pr["base"]["sha"] = "m2"
-            self.gh.drifted = ["a.pm"]
+            self.gh.tip, self.gh.drifted = "m2", ["a.pm"]
         shown = self.during_final_check(move, after=True, files=["a.pm"])
         self.assertRegex(shown, "main has changed files")
 
