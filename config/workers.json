@@ -300,15 +300,6 @@
       "max_count": 1,
       "target_cpu": 50
     },
-    "importer-metrics": {
-      "cpu": 256,
-      "memory": 512,
-      "category": "importer",
-      "spot": true,
-      "min_count": 1,
-      "max_count": 1,
-      "target_cpu": 50
-    },
     "incoming-email": {
       "cpu": 256,
       "memory": 512,

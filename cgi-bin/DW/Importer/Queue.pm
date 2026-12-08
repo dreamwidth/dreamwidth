@@ -56,8 +56,7 @@ sub each_dbh {
 
 Like C<each_dbh>, and returns C<( $reached, $configured )>: how many databases were
 connected to and how many there are. Something that wants to know a job does not exist
-has to see every database, so it needs both. C<$code> is also given the database's table
-prefix.
+has to see every database, so it needs both.
 
 =cut
 
@@ -79,7 +78,7 @@ sub all_dbhs {
         }
 
         $reached++;
-        $code->( $dbh, $driver->prefix // '' );
+        $code->($dbh);
     }
     return ( $reached, scalar @databases );
 }

@@ -733,7 +733,6 @@ sub create {
     my $dataref     = delete $opts{data};
     my $maxbytesize = delete $opts{maxbytesize};
     my $nonotify    = delete $opts{nonotify};
-    my $created_ref = delete $opts{created_ref};    # set to 1 if new, 0 if we had it already
     $log->logcroak("dataref not a scalarref")
         unless ref $dataref eq 'SCALAR';
     $log->logcroak( "Unknown extra options: " . join( ", ", scalar keys %opts ) )
@@ -783,7 +782,6 @@ sub create {
     # see if it's a duplicate, return it if it is
     my $base64 = Digest::MD5::md5_base64($$dataref);
     if ( my $dup_up = LJ::Userpic->new_from_md5( $u, $base64 ) ) {
-        $$created_ref = 0 if $created_ref;
         return $dup_up;
     }
 
@@ -823,7 +821,6 @@ sub create {
         or $log->logcroak('Error insantiating userpic after creation');
     LJ::Event::NewUserpic->new($pic)->fire
         if LJ::is_enabled('esn') && !$nonotify;
-    $$created_ref = 1 if $created_ref;
     return $pic;
 }
 

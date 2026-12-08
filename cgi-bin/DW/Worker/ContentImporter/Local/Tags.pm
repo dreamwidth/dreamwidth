@@ -26,21 +26,18 @@ DW::Worker::ContentImporter::Local::Tags - Local data utilities for tags
 
 These functions are part of the Saving API for tags.
 
-=head2 C<< $class->merge_tags( $u, $tags, [ $on_new ] ) >>
+=head2 C<< $class->merge_tags( $u, $tags ) >>
 
-$tags is an arrayref of strings of the tag names. $on_new, if given, is called with how
-many tags were created, as they are.
+$tags is an arrayref of strings of the tag names.
 
 =cut
 
 sub merge_tags {
-    my ( $class, $u, $tags, $on_new ) = @_;
+    my ( $class, $u, $tags ) = @_;
 
     foreach my $tag ( @{ $tags || [] } ) {
-        my $created;
         LJ::Tags::create_usertag( $u, $tag->{name},
-            { ignore_max => 1, display => $tag->{display}, created_ref => \$created } );
-        $on_new->($created) if $on_new && $created;
+            { ignore_max => 1, display => $tag->{display} } );
     }
 }
 

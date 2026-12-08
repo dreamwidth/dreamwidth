@@ -49,9 +49,6 @@ A transport belongs to one job: it keeps the login session it makes for the comm
 export, and writes to the job's log what went wrong with each XML-RPC attempt that got no
 usable reply or a status other than 2xx.
 
-Every request it makes is counted and timed (see L<DW::Importer::Metrics>), except in a dry
-run.
-
 All three methods use a configured proxy for the source's domain; see
 L<DW::Importer::Proxy>.
 
@@ -63,12 +60,11 @@ use warnings;
 use Digest::MD5 qw( md5_hex );
 use LWP::Protocol::http;
 use LWP::UserAgent;
-use Time::HiRes ();
 use XMLRPC::Lite;
 
 use DW::BlobStore;
-use DW::Importer::Metrics;
 use DW::Importer::Proxy;
+use DW::Stats;
 
 # seconds for the TCP connect, and again for the TLS handshake, of each address; not for reads.
 # Through a proxy it covers the connect to the proxy; the tunnelled handshake does not get it.
@@ -107,66 +103,10 @@ sub _with_connect_timeout {
     return $code->();
 }
 
-# metrics ----------------------------------------------------------------------------
-
-# LWP hands back what it got of a reply that stopped part way. It sets X-Died if reading
-# failed, but not if the connection just closed short of Content-Length. Returns why, or
-# undef if the reply is all there.
-sub _cut_off {
-    my ($response) = @_;
-
-    my $cut_off = $response->header('X-Died');
-    my ( $got, $length ) = ( length $response->content, $response->content_length );
-    $cut_off ||= "connection closed after $got of $length bytes"
-        if defined $length && $got < $length;
-    return $cut_off;
-}
-
-my $TIMED_OUT = qr/timed[ -]?out|\btime[ -]?out\b/i;
-
-# what a request came to, from the response (or, if there is none, the exception).
-# $unusable says a successful reply could not be used.
-sub _outcome {
-    my ( $response, $error, $unusable ) = @_;
-
-    # no response, or one LWP made up to say why there isn't one
-    my $internal =
-        $response && ( $response->header('Client-Warning') // '' ) eq 'Internal response';
-    if ( !$response || $internal ) {
-        my $why = ( $response ? $response->status_line : $error ) // '';
-        return 'timeout' if $why =~ $TIMED_OUT;
-        return 'connect_fail' if $why =~ /can't connect|connection (?:refused|reset)/i;
-        return 'error';
-    }
-
-    return 'http_' . $response->code unless $response->is_success;
-    my $cut_off = _cut_off($response);
-    return 'timeout' if $cut_off && $cut_off =~ $TIMED_OUT;
-    return $unusable || $response->header('Client-Aborted') || $cut_off ? 'error' : 'ok';
-}
-
-# milliseconds since a request began; taken as soon as the fetch returns
-sub _ms_since {
-    my ($started) = @_;
-    return ( Time::HiRes::time() - $started ) * 1000;
-}
-
-# counts one request, which took $elapsed milliseconds. Never dies, and leaves $@ alone.
 sub _count_request {
-    my ( $self, $kind, $elapsed, $response, $error, $unusable ) = @_;
-    return if $self->{dry_run};
-
-    local $@;
-    eval {
-        my @labels = (
-            kind     => $kind,
-            outcome  => _outcome( $response, $error, $unusable ),
-            hostname => $self->{data}->{hostname}
-        );
-        DW::Importer::Metrics->increment( 'dw.importer.source_request', 1, @labels );
-        DW::Importer::Metrics->timing( 'dw.importer.source_request_seconds', $elapsed, @labels );
-    };
-    return;
+    my ( $self, $kind ) = @_;
+    DW::Stats::increment( 'dw.importer.source_request', 1,
+        [ "kind:$kind", 'hostname:' . ( $self->{data}->{hostname} || 'unknown' ) ] );
 }
 
 # XML-RPC ---------------------------------------------------------------------------
@@ -187,17 +127,11 @@ sub _call_helper {
     # call out
     my $res;
     $xmlrpc->transport->http_response(undef);    # a failure mustn't report the last call's
-    my $started = Time::HiRes::time();
+    $self->_count_request('xmlrpc');
     eval {
         $res = _with_connect_timeout( sub { $xmlrpc->call( $method, $req ) } );
     };
     my $error = $@;
-
-    $self->_count_request(
-        DW::Importer::Metrics->xmlrpc_kind($method),
-        _ms_since($started), scalar $xmlrpc->transport->http_response,
-        $error, scalar( !$res || $res->fault )
-    );
 
     # an error status is logged even when its body parses and we go on to use it
     $self->_log_failed_attempt( $xmlrpc, $method, $depth + 1, $error )
@@ -311,18 +245,8 @@ sub get {
 
     my $ua = LJ::get_useragent(%agent);
     DW::Importer::Proxy->install($ua);
-
-    my $started = Time::HiRes::time();
-    my $response;
-    my $returned = eval {
-        $response = _with_connect_timeout( sub { $ua->get($url) } );
-        1;
-    };
-    my $error = $@;
-    $self->_count_request( 'page', _ms_since($started), $response, $error );
-    die $error unless $returned;
-
-    return $response;
+    $self->_count_request('page');
+    return _with_connect_timeout( sub { $ua->get($url) } );
 }
 
 # comment export --------------------------------------------------------------------
@@ -381,42 +305,8 @@ sub comment_export {
     $request->push_header( Cookie => "ljsession=$session" );
 
     # try to get the response
-    my $started = Time::HiRes::time();
-    my $response;
-    my $returned = eval {
-        $response = _with_connect_timeout( sub { $ua->request($request) } );
-        1;
-    };
-    my $elapsed = _ms_since($started);
-    unless ($returned) {
-        my $error = $@;
-        $self->_count_request( $mode, $elapsed, undef, $error );
-        die $error;
-    }
-
-    my $xml = $self->_checked_export( $response, $mode, $startid, $log );
-    $self->_count_request( $mode, $elapsed, $response, undef, !defined $xml );
-    return undef unless defined $xml;
-
-    if ( $self->{dry_run} ) {
-        $log->( 'Not writing cache file %s.xml in a dry run', $md5 );
-    }
-    else {
-
-        # the export is still good if it can't be cached, so a failure only gets logged
-        $log->( 'Writing cache file %s.xml', $md5 );
-        my $copy = $xml;
-        unless ( eval { DW::BlobStore->store( importcache => $key, \$copy ) } ) {
-            $log->( 'Could not write cache file %s.xml: %s', $md5, $@ || 'the store refused it' );
-        }
-    }
-    return $xml;
-}
-
-# the XML of an export reply, or undef (having logged why) if it isn't a whole export
-sub _checked_export {
-    my ( $self, $response, $mode, $startid, $log ) = @_;
-    my $data = $self->{data};
+    $self->_count_request($mode);
+    my $response = _with_connect_timeout( sub { $ua->request($request) } );
 
     # a redirect almost always means the source didn't accept our session and is
     # bouncing us to login -- log where it sent us so this is diagnosable from the logs.
@@ -447,8 +337,14 @@ sub _checked_export {
         return undef;
     }
 
-    # a partial reply may not be cached: every retry of this import would reuse it
-    if ( my $cut_off = _cut_off($response) ) {
+    # LWP returns what it got of a reply that stopped part way. It sets X-Died if reading
+    # failed, but not if the connection just closed short of Content-Length. Neither may be
+    # cached: every retry of this import would reuse it.
+    my $cut_off = $response->header('X-Died');
+    my ( $got, $length ) = ( length $response->content, $response->content_length );
+    $cut_off ||= "connection closed after $got of $length bytes"
+        if defined $length && $got < $length;
+    if ($cut_off) {
         $log->(
             'comment fetch (%s, startid=%d) from %s cut off: HTTP %s, %s',
             $mode, $startid, $data->{hostname}, $response->code, $cut_off
@@ -473,6 +369,22 @@ sub _checked_export {
                 substr( $xml, -200 )
             );
             return undef;
+        }
+
+        if ( $self->{dry_run} ) {
+            $log->( 'Not writing cache file %s.xml in a dry run', $md5 );
+        }
+        else {
+
+            # the export is still good if it can't be cached, so a failure only gets logged
+            $log->( 'Writing cache file %s.xml', $md5 );
+            my $copy = $xml;
+            unless ( eval { DW::BlobStore->store( importcache => $key, \$copy ) } ) {
+                $log->(
+                    'Could not write cache file %s.xml: %s',
+                    $md5, $@ || 'the store refused it'
+                );
+            }
         }
         return $xml;
     }

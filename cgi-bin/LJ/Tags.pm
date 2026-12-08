@@ -1133,8 +1133,7 @@ sub reset_cache {
 #           not this tag should be a display tag and 'parenttagid' being the tagid of a
 #           parent tag for hierarchy.  'err_ref' optional key should be a ref to a scalar
 #           where we will store text about errors.  'ignore_max' if set will ignore the
-#           user's max tags limit when creating this tag.  'created_ref' optional key is a ref
-#           to a scalar that gets the number of tags that did not already exist.
+#           user's max tags limit when creating this tag.
 # returns: undef on error, else a hashref of { keyword => tagid } for each keyword defined
 # </LJFUNC>
 sub create_usertag {
@@ -1189,11 +1188,9 @@ sub create_usertag {
 
     my $ct   = scalar keys %res;
     my $bind = join( ',', map { "(?,?,?,?)" } 1 .. $ct );
-    my $rows =
-        $u->do( "INSERT IGNORE INTO usertags (journalid, kwid, parentkwid, display) VALUES $bind",
+    $u->do( "INSERT IGNORE INTO usertags (journalid, kwid, parentkwid, display) VALUES $bind",
         undef, map { $u->{userid}, $_, $parentkwid, $display } values %res );
     return undef if $u->err;
-    ${ $opts->{created_ref} } = $rows + 0 if $opts->{created_ref};    # '0E0' is none
 
     LJ::Tags::reset_cache($u);
     return \%res;

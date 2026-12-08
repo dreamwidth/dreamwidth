@@ -61,7 +61,7 @@ L<DW::Importer::Outcome>: an exception that is not an outcome is a temporary fai
 =item *
 
 records the outcome: the item's status in C<import_items>, the notification to the
-user (to every maintainer, for a community), metrics, the TheSchwartz job state, the
+user (to every maintainer, for a community), stats, the TheSchwartz job state, the
 escalation of a temporary failure to a permanent one after C<max_retries>, and the
 chaining that readies or aborts the items waiting for this one
 (L<DW::Importer::Items>).
@@ -89,13 +89,13 @@ use Time::HiRes qw/ time /;
 use DW::Importer::Context;
 use DW::Importer::Items;
 use DW::Importer::Logger;
-use DW::Importer::Metrics;
 use DW::Importer::NullJob;
 use DW::Importer::Outcome;
 use DW::Importer::Registry;
 use DW::Importer::Report;
 use DW::Importer::Sink::DryRun;
 use DW::Importer::Sink::Live;
+use DW::Stats;
 
 use base 'TheSchwartz::Worker';
 
@@ -157,13 +157,9 @@ scripts do that after every job.
 
 =cut
 
-# set while work() runs, so that what ends a job there can time it
-our $STARTED;
-
 sub work {
     my ( $class, $job ) = @_;
 
-    local $STARTED = time();
     LJ::start_request();
 
     my $opts = $job->arg;
@@ -176,9 +172,6 @@ sub work {
             ? "$class is not a registered importer item."
             : "Import $opts->{import_data_id} for user $opts->{userid} not found."
         );
-
-        # an empty message counts as reason "other"; a label we don't have as "unknown"
-        $class->_count_outcome( 'fail', $item && $item->{name}, $data && $data->{hostname}, '' );
         return;
     }
 
@@ -189,12 +182,10 @@ sub work {
         $log->info( "$item->{name} of import $data->{import_data_id} for user $data->{userid} "
                 . 'was cancelled before it ran' );
         $job->completed;
-        $class->_count_outcome( 'cancelled', $item->{name}, $data->{hostname} );
         return;
     }
 
-    return $class->decline( $job, item => $item->{name}, hostname => $data->{hostname} )
-        unless $class->enabled($data);
+    return $class->decline($job) unless $class->enabled($data);
 
     my $logger = $class->logger_for(
         job            => $job,
@@ -213,8 +204,7 @@ sub work {
         logger    => $logger,
     );
 
-    $ctx->{sink} =
-        DW::Importer::Sink::Live->new( u => $ctx->u, data => $data, item => $item->{name} );
+    $ctx->{sink} = DW::Importer::Sink::Live->new( u => $ctx->u, data => $data );
 
     my $outcome = $class->_execute($ctx);
     $class->_record( $ctx, $outcome );
@@ -284,7 +274,7 @@ sub _record {
 Runs one item of an import in this process, writing nothing. Everything a job would
 write is recorded in a L<DW::Importer::Report> instead (see L<DW::Importer::Sink::DryRun>),
 and the runner leaves out everything that isn't the job's own work: the item's status
-and what it unblocks, notifications to the user, metrics, TheSchwartz job state, per-import
+and what it unblocks, notifications to the user, stats, TheSchwartz job state, per-import
 log files, the process title and memcache writes.
 
 Options: C<report> (a report to add to), C<world> (state shared with other dry runs of the
@@ -314,7 +304,6 @@ sub _without_cache_writes {
 
 sub dry_run {
     my ( $self, %args ) = @_;
-    local $DW::Importer::Metrics::DRY_RUN = 1;
     return _without_cache_writes( sub { $self->_dry_run(%args) } );
 }
 
@@ -491,54 +480,6 @@ sub _is_connect_failure {
     return 0;
 }
 
-=head2 C<< $class->failure_reason( $message ) >>
-
-Sorts a failure message into the C<reason> a metric may carry: C<auth>, C<db>, C<timeout>,
-C<connect>, C<source_error> or C<other>. The first that fits wins, as a message often says
-several things (an XML-RPC failure that was a timeout is a C<timeout>).
-
-=cut
-
-my @FAILURE_REASONS = (
-    [ auth    => qr/rejected by|Invalid (?:password|username)|not an administrator/i ],
-    [ db      => qr/\bdatabase\b|\bDB[DI]\b/i ],
-    [ timeout => qr/timed[ -]?out|\btime[ -]?out\b/i ],
-    [
-        connect =>
-            qr/Failed to connect|Can't connect|Connection (?:refused|reset)|SSL connect attempt/i
-    ],
-    [
-        source_error =>
-            qr/XMLRPC failure|Error fetching|Unable to load FOAF|Failed (?:to fetch|retrieving)/i
-    ],
-);
-
-sub failure_reason {
-    my ( $class, $message ) = @_;
-
-    foreach my $reason (@FAILURE_REASONS) {
-        return $reason->[0] if ( $message // '' ) =~ $reason->[1];
-    }
-    return 'other';
-}
-
-# Counts how a job ended, once the end has been recorded, and times it if work() is running
-# it. A failure's message is only ever used to pick its reason.
-sub _count_outcome {
-    my ( $class, $result, $item, $hostname, $message ) = @_;
-    local $@;
-
-    my @labels = ( item => $item, result => $result, hostname => $hostname );
-    DW::Importer::Metrics->increment( 'dw.worker.importer.job_completed',
-        1, @labels,
-        defined $message
-        ? ( reason => scalar eval { $class->failure_reason($message) } )
-        : () );
-    DW::Importer::Metrics->timing( 'dw.worker.importer.job_duration_seconds',
-        ( time() - $STARTED ) * 1000, @labels )
-        if defined $STARTED;
-}
-
 =head2 C<< $class->_format_message( "text", [arguments, ...] ) >>
 
 Builds a failure message. With arguments the text is a C<sprintf> format; without, it is
@@ -583,18 +524,17 @@ sub _status_of {
     return $status // '';
 }
 
-=head2 C<< $class->_set_status( $import_data, $item, $status, [ \$written ] ) >>
+=head2 C<< $class->_set_status( $import_data, $item, $status ) >>
 
 Records the item's new status unless the import was cancelled in the meantime. The check
 is part of the UPDATE, so a cancel that lands while the job runs can't be overwritten.
 Returns false if the item is C<aborted>; what the caller was about to do for the user (or
-for the items waiting for this one) must not happen then. C<$written> is set if a row
-was updated, which the return value alone doesn't say.
+for the items waiting for this one) must not happen then.
 
 =cut
 
 sub _set_status {
-    my ( $class, $imp, $item, $status, $written ) = @_;
+    my ( $class, $imp, $item, $status ) = @_;
 
     my $dbh = LJ::get_db_writer()
         or return 1;
@@ -608,10 +548,7 @@ sub _set_status {
     warn "IMPORTER ERROR: " . $dbh->errstr . "\n" if $dbh->err;
 
     # nothing matched: the row is missing (importadm can run an item that has none), or aborted
-    if ( $changed && $changed > 0 ) {    # ('0E0' is a true string)
-        $$written = 1 if $written;
-        return 1;
-    }
+    return 1 if $changed && $changed > 0;    # ('0E0' is a true string)
     return $class->_status_of( $imp, $item ) ne 'aborted';
 }
 
@@ -627,9 +564,10 @@ sub _cancelled {
 
     $log->info( "$item of import $imp->{import_data_id} for user $imp->{userid} "
             . 'was cancelled while it ran, so its result was not recorded' );
+    DW::Stats::increment( 'dw.worker.importer.job_completed',
+        1, [ "item:$item", 'result:cancelled', "hostname:" . ( $imp->{hostname} || 'unknown' ) ] );
 
     $job->completed;
-    $class->_count_outcome( 'cancelled', $item, $imp->{hostname} );
     return;
 }
 
@@ -648,9 +586,8 @@ sub fail {
     # has been idle during a long import
     $LJ::DBIRole->clear_req_cache();
 
-    my $written;
     return $class->_cancelled( $imp, $item, $job )
-        unless $class->_set_status( $imp, $item, 'failed', \$written );
+        unless $class->_set_status( $imp, $item, 'failed' );
 
     # whatever was waiting for this item can never run now
     $class->_advance( $imp, $item, 'failure' );
@@ -659,13 +596,15 @@ sub fail {
     warn "Permanent failure: $msg\n"
         if $LJ::IS_DEV_SERVER;
 
+    DW::Stats::increment( 'dw.worker.importer.job_completed',
+        1, [ "item:$item", "result:fail", "hostname:" . ( $imp->{hostname} || 'unknown' ) ] );
+
     # fire an event for the user to know that it failed
     foreach my $uid ( $class->userids_to_message( $imp->{userid} ) ) {
         LJ::Event::ImportStatus->new( $uid, $item, { type => 'fail', msg => $msg } )->fire;
     }
 
     $job->permanent_failure($msg);
-    $class->_count_outcome( 'fail', $item, $imp->{hostname}, $msg ) if $written;
 
     $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
@@ -701,6 +640,9 @@ sub temp_fail {
     warn "Temporary failure: $msg\n"
         if $LJ::IS_DEV_SERVER;
 
+    DW::Stats::increment( 'dw.worker.importer.job_completed',
+        1, [ "item:$item", "result:temp_fail", "hostname:" . ( $imp->{hostname} || 'unknown' ) ] );
+
     # fire an event for the user to know that it failed (temporarily)
     foreach my $uid ( $class->userids_to_message( $imp->{userid} ) ) {
         LJ::Event::ImportStatus->new(
@@ -714,8 +656,7 @@ sub temp_fail {
         )->fire;
     }
 
-    my $recorded = $job->failed($msg);
-    $class->_count_outcome( 'temp_fail', $item, $imp->{hostname}, $msg ) if $recorded;
+    $job->failed($msg);
 
     $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
@@ -737,12 +678,14 @@ sub ok {
     # has been idle during a long import
     $LJ::DBIRole->clear_req_cache();
 
-    my $written;
     return $class->_cancelled( $imp, $item, $job )
-        unless $class->_set_status( $imp, $item, 'succeeded', \$written );
+        unless $class->_set_status( $imp, $item, 'succeeded' );
 
     # start whatever was waiting for this item
     $class->_advance( $imp, $item, 'success' );
+
+    DW::Stats::increment( 'dw.worker.importer.job_completed',
+        1, [ "item:$item", "result:ok", "hostname:" . ( $imp->{hostname} || 'unknown' ) ] );
 
     # advise the user this finished
     unless ( defined $show && $show == 0 ) {
@@ -752,7 +695,6 @@ sub ok {
     }
 
     $job->completed;
-    $class->_count_outcome( 'ok', $item, $imp->{hostname} ) if $written;
     return;
 }
 
@@ -760,21 +702,17 @@ sub ok {
 
 Decline to process the job for now. Will retry again later. (Does not count against the maximum number of retries)
 
-Options: C<delay> in seconds, and the C<item> and C<hostname> to count it under.
-
 =cut
 
 sub decline {
     my ( $class, $job, %opts ) = @_;
 
+    DW::Stats::increment( 'dw.worker.importer.job_completed', 1, ['result:decline'] );
+
     $opts{delay} ||= 3600 * 24;
     $job->run_after( time() + $opts{delay} );
     $job->declined(1);
-    my $saved = $job->save();
-
-    # importadm's stand-in job is in no queue, and has no was_declined
-    $class->_count_outcome( 'decline', $opts{item}, $opts{hostname} )
-        if $saved && $job->can('was_declined') && $job->was_declined;
+    $job->save();
 
     return;
 }

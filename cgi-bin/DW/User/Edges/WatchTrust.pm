@@ -32,9 +32,6 @@ use DW::User::Edges::WatchTrust::Loader;
 use DW::User::Edges::WatchTrust::UserHelper;
 use LJ::Global::Constants;
 
-# either edge may be added with created_ref => \$scalar, which gets 1 if the write created
-# the edge and 0 if it was already there, or is left alone if that can't be told
-
 # the watch edge simply adds one user's content to another user's watch page
 # and has no security implications whatsoever
 DW::User::Edges::define_edge(
@@ -137,20 +134,11 @@ sub _add_wt_edge {
     }
 
     # now add the row
-    my $write = sub {
-        $dbh->do(
+    $dbh->do(
 'REPLACE INTO wt_edges (from_userid, to_userid, fgcolor, bgcolor, groupmask) VALUES (?, ?, ?, ?, ?)',
-            undef, $from_u->id, $to_u->id, $fgcol, $bgcol, $mask
-        );
-        confess $dbh->errstr if $dbh->err;
-    };
-    my @report = grep { $_->[0]->{created_ref} } ( [ $watch_edge, 1 << 61 ], [ $trust_edge, 1 ] );
-    if (@report) {
-        _write_and_report( $dbh, [ $from_u->id, $to_u->id ], $write, @report );
-    }
-    else {
-        $write->();
-    }
+        undef, $from_u->id, $to_u->id, $fgcol, $bgcol, $mask
+    );
+    confess $dbh->errstr if $dbh->err;
 
     # delete friend-of memcache keys for anyone who was added
     my ( $from_userid, $to_userid ) = ( $from_u->id, $to_u->id );
@@ -192,41 +180,6 @@ sub _add_wt_edge {
     DW::TaskQueue->dispatch(@jobs) if @jobs;
 
     return 1;
-}
-
-# Runs $write, the change to one edge's row, in a transaction that first reads the row FOR
-# UPDATE, so that the created_ref of each [ edge options, bit ] says what this write created.
-# They are set only once it has committed; a failure rolls it back and is raised. If no
-# transaction can be started (one is already open) the write is made as usual and nothing is
-# reported. The transaction is READ COMMITTED: at the default level, locking a row that isn't
-# there locks the gap around it, and two new edges being added at once can deadlock. So only
-# an existing row is locked: writers adding the same new edge at once each report it.
-sub _write_and_report {
-    my ( $dbh, $key, $write, @report ) = @_;
-
-    # without SESSION or GLOBAL, SET TRANSACTION applies to the next transaction only
-    return $write->()
-        unless $dbh->{AutoCommit}
-        && $dbh->do('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
-        && $dbh->begin_work;
-
-    my $before;
-    my $committed = eval {
-        ($before) = $dbh->selectrow_array(
-            'SELECT groupmask FROM wt_edges WHERE from_userid = ? AND to_userid = ? FOR UPDATE',
-            undef, @$key );
-        confess $dbh->errstr if $dbh->err;
-        $write->();
-        $dbh->commit or confess $dbh->errstr;
-        1;
-    };
-    unless ($committed) {
-        my $error = $@;
-        $dbh->rollback;
-        die $error;
-    }
-
-    ${ $_->[0]->{created_ref} } = ( $before // 0 ) & $_->[1] ? 0 : 1 foreach @report;
 }
 
 # internal method to delete an edge
