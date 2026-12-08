@@ -445,6 +445,37 @@ sub comment {
     }
     is( $created{trust}, 1, 'and reported as created, which it was' );
 
+    # a second new edge is added, on another connection, while the first holds its lock; both
+    # users are new, so the two rows go into the same gap of the index
+    {
+        my ( $first, $second ) = ( temp_user(), temp_user() );
+        $other->do('SET SESSION innodb_lock_wait_timeout = 2');
+        my ( %new, $nested );
+        my $trust = sub {
+            my ( $u, $name ) = @_;
+            return eval {
+                $u->add_edge( $to, trust => { nonotify => 1, created_ref => \$new{$name} } );
+                1;
+            };
+        };
+
+        no warnings 'redefine';
+        local *DBI::db::selectrow_array = sub {
+            goto &$select unless $_[1] =~ /FOR UPDATE/ && !$nested++;
+            my @row = $select->(@_);
+            local *LJ::get_db_writer = sub { return $other };
+            ok( $trust->( $second, 'second' ), 'the second edge is not blocked by the first' );
+            return @row;
+        };
+        ok( $trust->( $first, 'first' ), 'and the first is written too' );
+        is_deeply( \%new, { first => 1, second => 1 }, 'both are reported as created' );
+
+        foreach my $dbh ( LJ::get_db_writer(), $other ) {
+            is( $dbh->selectrow_array('SELECT @@transaction_isolation'),
+                'REPEATABLE-READ', 'the connection keeps its isolation level' );
+        }
+    }
+
     # asking for no report leaves the write as it was: no transaction, one statement
     my ( @writes, $transactions );
     {

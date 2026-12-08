@@ -194,13 +194,21 @@ sub _add_wt_edge {
     return 1;
 }
 
-# Runs $write, the change to one edge's row, in a transaction that holds that row locked, so
-# that the created_ref of each [ edge options, bit ] says what this write created. They are
-# set only once it has committed; a failure rolls it back and is raised. If no transaction
-# can be started (one is already open) the write is made as usual and nothing is reported.
+# Runs $write, the change to one edge's row, in a transaction that first reads the row FOR
+# UPDATE, so that the created_ref of each [ edge options, bit ] says what this write created.
+# They are set only once it has committed; a failure rolls it back and is raised. If no
+# transaction can be started (one is already open) the write is made as usual and nothing is
+# reported. The transaction is READ COMMITTED: at the default level, locking a row that isn't
+# there locks the gap around it, and two new edges being added at once can deadlock. So only
+# an existing row is locked: writers adding the same new edge at once each report it.
 sub _write_and_report {
     my ( $dbh, $key, $write, @report ) = @_;
-    return $write->() unless $dbh->begin_work;
+
+    # without SESSION or GLOBAL, SET TRANSACTION applies to the next transaction only
+    return $write->()
+        unless $dbh->{AutoCommit}
+        && $dbh->do('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+        && $dbh->begin_work;
 
     my $before;
     my $committed = eval {
