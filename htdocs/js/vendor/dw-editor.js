@@ -17082,19 +17082,25 @@ var DWEditor = (() => {
   // src/commands.js
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
+  function canSplitLines(node, schema2) {
+    return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
+  }
   function endOfSelectedLines(state, forList) {
     var _a;
     const { doc: doc3, schema: schema2, selection } = state;
     const { $from, $to } = selection;
-    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.type == schema2.nodes.paragraph) {
-      const $boundary = doc3.resolve($to.before());
+    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && canSplitLines($to.parent, schema2)) {
+      let depth = $to.depth;
+      while (depth > 1 && $to.index(depth - 1) == 0)
+        depth--;
+      const $boundary = doc3.resolve($to.before(depth));
       if (forList && !((_a = $boundary.nodeBefore) == null ? void 0 : _a.isTextblock))
         return $boundary;
       const previous = Selection.findFrom($boundary, -1, true);
       if (previous && previous.to >= $from.pos)
         return previous.$to;
     }
-    if (forList && selection instanceof AllSelection && doc3.lastChild.type == schema2.nodes.paragraph) {
+    if (forList && selection instanceof AllSelection && canSplitLines(doc3.lastChild, schema2)) {
       const last = doc3.lastChild.lastChild;
       if (last && last.type == schema2.nodes.hard_break && !last.attrs.extra)
         return doc3.resolve($to.pos - 2);
@@ -17106,21 +17112,21 @@ var DWEditor = (() => {
     const { $from } = selection;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
       return null;
-    const paragraphs = [];
+    const blocks = [];
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
       if (!node.isTextblock)
         return !listRange || parent != listRange.parent;
-      if (node.type == schema2.nodes.paragraph)
-        paragraphs.push({ node, start: pos + 1 });
+      if (canSplitLines(node, schema2))
+        blocks.push({ node, start: pos + 1 });
       return false;
     });
     let tr = null;
-    for (const { node: paragraph, start } of paragraphs.reverse()) {
+    for (const { node: block, start } of blocks.reverse()) {
       const first = Math.max(0, $from.pos - start);
       const last = Math.max(first, $end.pos - start - 1);
       const breaks = [];
       let before, after;
-      paragraph.forEach((node, offset) => {
+      block.forEach((node, offset) => {
         if (node.type != schema2.nodes.hard_break)
           return;
         const lineBreak = { node, offset };
@@ -17138,13 +17144,13 @@ var DWEditor = (() => {
         breaks.push(after);
       if (!breaks.length)
         continue;
-      const extra = { ...paragraph.attrs.extra };
+      const extra = { ...block.attrs.extra };
       delete extra.id;
-      const attrs = { extra: Object.keys(extra).length ? extra : null };
+      const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
       tr = tr || closeHistory(state.tr);
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
-        tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+        tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
         if (!node.attrs.extra && !node.marks.length)
           tr.delete(pos, pos + 1);
       }
@@ -17164,7 +17170,7 @@ var DWEditor = (() => {
   function canSplitListStart(state, range) {
     const { schema: schema2, selection } = state;
     const { $from } = selection;
-    if (!(selection instanceof TextSelection) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || $from.parent.type != schema2.nodes.paragraph)
+    if (!(selection instanceof TextSelection) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || !canSplitLines($from.parent, schema2))
       return false;
     for (let i = 0; i < $from.index(); i++) {
       if ($from.parent.child(i).type == schema2.nodes.hard_break)

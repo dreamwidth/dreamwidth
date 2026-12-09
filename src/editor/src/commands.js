@@ -28,21 +28,29 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
 
+function canSplitLines(node, schema) {
+    return node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock;
+}
+
 function endOfSelectedLines(state, forList) {
     const { doc, schema, selection } = state;
     const { $from, $to } = selection;
     if (
         selection instanceof TextSelection && !selection.empty &&
-        $to.parentOffset == 0 && $to.parent.type == schema.nodes.paragraph
+        $to.parentOffset == 0 && canSplitLines($to.parent, schema)
     ) {
-        const $boundary = doc.resolve($to.before());
+        // An endpoint in the first character position of a container's first
+        // block leaves the entire container outside the selection.
+        let depth = $to.depth;
+        while (depth > 1 && $to.index(depth - 1) == 0) depth--;
+        const $boundary = doc.resolve($to.before(depth));
         // Keep selected block nodes such as rules that have no text position.
         if (forList && !$boundary.nodeBefore?.isTextblock) return $boundary;
         const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
     }
     // Match a text selection ending before the final break's empty line.
-    if (forList && selection instanceof AllSelection && doc.lastChild.type == schema.nodes.paragraph) {
+    if (forList && selection instanceof AllSelection && canSplitLines(doc.lastChild, schema)) {
         const last = doc.lastChild.lastChild;
         if (last && last.type == schema.nodes.hard_break && !last.attrs.extra)
             return doc.resolve($to.pos - 2);
@@ -50,30 +58,30 @@ function endOfSelectedLines(state, forList) {
     return $to;
 }
 
-// Isolate the affected lines in each selected paragraph. Leave the breaks within
+// Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
 function splitSelectedLines(state, $end, listRange) {
     const { selection, schema } = state;
     const { $from } = selection;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
 
-    const paragraphs = [];
+    const blocks = [];
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
         // A list wraps its range's blocks as a whole, including any containers.
         if (!node.isTextblock) return !listRange || parent != listRange.parent;
-        if (node.type == schema.nodes.paragraph) paragraphs.push({ node, start: pos + 1 });
+        if (canSplitLines(node, schema)) blocks.push({ node, start: pos + 1 });
         return false;
     });
 
     let tr = null;
-    // Work backwards so splits in later paragraphs don't move these offsets.
-    for (const { node: paragraph, start } of paragraphs.reverse()) {
+    // Work backwards so splits in later blocks don't move these offsets.
+    for (const { node: block, start } of blocks.reverse()) {
         const first = Math.max(0, $from.pos - start);
         // Ending at the start of a line doesn't include that line.
         const last = Math.max(first, $end.pos - start - 1);
         const breaks = [];
         let before, after;
-        paragraph.forEach((node, offset) => {
+        block.forEach((node, offset) => {
             if (node.type != schema.nodes.hard_break) return;
             const lineBreak = { node, offset };
             if (offset < first) before = lineBreak;
@@ -85,14 +93,14 @@ function splitSelectedLines(state, $end, listRange) {
         if (after) breaks.push(after);
         if (!breaks.length) continue;
 
-        // Keep the paragraph's anchor on its first piece.
-        const extra = { ...paragraph.attrs.extra };
+        // Keep the block's anchor on its first piece.
+        const extra = { ...block.attrs.extra };
         delete extra.id;
-        const attrs = { extra: Object.keys(extra).length ? extra : null };
+        const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
         tr = tr || closeHistory(state.tr);
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
-            tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+            tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
             // The block boundary replaces a plain break. Keep breaks with
             // markup of their own, including an anchor mark on a break.
             if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
@@ -124,7 +132,7 @@ function canSplitListStart(state, range) {
     if (
         !(selection instanceof TextSelection) || range.startIndex != 0 ||
         range.parent.type != schema.nodes.list_item || range.depth != $from.depth - 1 ||
-        $from.parent.type != schema.nodes.paragraph
+        !canSplitLines($from.parent, schema)
     ) return false;
     for (let i = 0; i < $from.index(); i++) {
         if ($from.parent.child(i).type == schema.nodes.hard_break) return true;

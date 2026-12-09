@@ -273,6 +273,53 @@ test("a selection ending at the start of the next paragraph leaves that paragrap
     }
 });
 
+test("formatting a line in a modeled HTML text block preserves its tag and attributes", () => {
+    const source = '<section id="prompt" class="legacy">Intro<br><em>Chosen</em><br>End</section>';
+    const state = select(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Chosen",
+    );
+    assert.equal(state.doc.firstChild.type, schema.nodes.html_textblock);
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), '<ol><li><section class="legacy"><em>Chosen</em></section></li></ol>'],
+        [setAlignment("center"), '<section class="legacy" style="text-align: center;"><em>Chosen</em></section>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized(
+            '<section id="prompt" class="legacy">Intro</section>' + selected +
+            '<section class="legacy">End</section>',
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("list buttons work when the selection ends just before a quote's first character", () => {
+    const quote = "<blockquote><p>Quoted<br>Other</p></blockquote>";
+    for (const rule of ["", "<hr>"]) {
+        const source = "<p>Intro<br>Chosen</p>" + rule + quote;
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            select(state, "Chosen").selection.from,
+            select(state, "Quoted").selection.from,
+        )));
+        for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+            const command = listSelectedLines(schema.nodes[type]);
+            assert.equal(command(state), true);
+            const result = run(state, command);
+            const ruleItem = rule ? "<li><hr></li>" : "";
+            assert.equal(html(result), normalized(
+                `<p>Intro</p><${tag}><li>Chosen</li>${ruleItem}</${tag}>` + quote,
+            ));
+            const restored = run(result, undo);
+            assert.ok(restored.doc.eq(state.doc));
+            assert.ok(restored.selection.eq(state.selection));
+        }
+    }
+});
+
 test("isolating a line preserves an anchor carried by the preceding hard break", () => {
     const source = '<p>First<a name="jump"><br></a>Second</p>';
     const state = select(
