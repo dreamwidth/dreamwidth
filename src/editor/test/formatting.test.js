@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { history, undo } from "prosemirror-history";
 import { wrapInList } from "prosemirror-schema-list";
-import { EditorState, TextSelection } from "prosemirror-state";
+import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
 import { DOMParser as PMDOMParser } from "prosemirror-model";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
@@ -220,6 +220,68 @@ test("list wrapping in ordinary paragraphs matches the standard command", () => 
     const standard = run(state, wrapInList(listType));
     assert.ok(localized.doc.eq(standard.doc));
     assert.ok(localized.selection.eq(standard.selection));
+});
+
+for (const [format, command, expected] of [
+    [
+        "numbering",
+        listSelectedLines(schema.nodes.ordered_list),
+        "<p>Preface</p><ol><li><strong>First</strong></li><li>Second</li>" +
+            "<li><em>Third</em></li><li>Fourth</li></ol><p>Closing</p>",
+    ],
+    [
+        "centering",
+        setAlignment("center"),
+        '<p>Preface</p><p style="text-align: center;"><strong>First</strong><br>Second</p>' +
+            '<p style="text-align: center;"><em>Third</em><br>Fourth</p><p>Closing</p>',
+    ],
+]) {
+    test(`${format} across two paragraphs affects only the selected lines`, () => {
+        const source = "<p>Preface<br><strong>First</strong><br>Second</p>" +
+            "<p><em>Third</em><br>Fourth<br>Closing</p>";
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            cursorAfter(state, "Fi").selection.from,
+            cursorAfter(state, "Fou").selection.from,
+        )));
+        const formatted = run(state, command);
+        assert.equal(html(formatted), normalized(expected));
+        const restored = run(formatted, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    });
+}
+
+test("numbering after Select All gives each hard-break line its own item", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<p><strong>First</strong><br>Second</p>"),
+        plugins: [history()],
+    });
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const formatted = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(formatted), "<ol><li><strong>First</strong></li><li>Second</li></ol>");
+    const restored = run(formatted, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("a nested list keeps unselected hard-break lines in their original item", () => {
+    const source = "<ol><li>First<br>Other</li><li>Second<br>Third<br>End</li></ol>";
+    let state = select(stateFor(source), "First");
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    assert.equal(command(state), false, "cannot nest the first list item");
+
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Second").selection.from,
+        select(state, "Third").selection.to,
+    )));
+    state = run(state, command);
+    assert.equal(
+        html(state),
+        "<ol><li>First<br>Other</li><li><ol><li>Second</li><li>Third</li></ol><p>End</p></li></ol>",
+    );
 });
 
 test("indent steps the left margin, and outdent takes it back off", () => {

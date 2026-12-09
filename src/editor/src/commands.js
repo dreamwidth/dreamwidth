@@ -16,8 +16,8 @@
 
 import { lift, wrapIn } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
-import { sinkListItem, liftListItem, wrapInList } from "prosemirror-schema-list";
-import { TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
+import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
+import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
 import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
 import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
@@ -28,47 +28,55 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
 
-// Isolate the affected lines in a single paragraph. Leave the breaks within
+// Isolate the affected lines in each selected paragraph. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, splitWithin) {
+function splitSelectedLines(state, listRange) {
     const { selection, schema } = state;
     const { $from, $to } = selection;
-    const paragraph = $from.parent;
-    if (
-        !(selection instanceof TextSelection) ||
-        !$from.sameParent($to) ||
-        paragraph.type != schema.nodes.paragraph
-    ) return null;
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
 
-    const first = $from.parentOffset;
-    // Ending at the start of a line doesn't include that line.
-    const last = Math.max(first, $to.parentOffset - 1);
-    const breaks = [];
-    let before, after;
-    paragraph.forEach((node, offset) => {
-        if (node.type != schema.nodes.hard_break) return;
-        const lineBreak = { node, offset };
-        if (offset < first) before = lineBreak;
-        else if (offset < last) {
-            if (splitWithin) breaks.push(lineBreak);
-        } else if (!after) after = lineBreak;
+    const paragraphs = [];
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+        // A list wraps its range's blocks as a whole, including any containers.
+        if (!node.isTextblock) return !listRange || parent != listRange.parent;
+        if (node.type == schema.nodes.paragraph) paragraphs.push({ node, start: pos + 1 });
+        return false;
     });
-    if (before) breaks.unshift(before);
-    if (after) breaks.push(after);
-    if (!breaks.length) return null;
 
-    // Keep the paragraph's anchor on its first piece.
-    const extra = { ...paragraph.attrs.extra };
-    delete extra.id;
-    const attrs = { extra: Object.keys(extra).length ? extra : null };
-    const tr = closeHistory(state.tr);
-    for (const { node, offset } of breaks.reverse()) {
-        const pos = $from.start() + offset;
-        tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
-        // A plain break has been replaced by the block boundary. Keep breaks
-        // with their own HTML attributes, such as <br clear="all">.
-        if (!node.attrs.extra) tr.delete(pos, pos + 1);
+    let tr = null;
+    // Work backwards so splits in later paragraphs don't move these offsets.
+    for (const { node: paragraph, start } of paragraphs.reverse()) {
+        const first = Math.max(0, $from.pos - start);
+        // Ending at the start of a line doesn't include that line.
+        const last = Math.max(first, $to.pos - start - 1);
+        const breaks = [];
+        let before, after;
+        paragraph.forEach((node, offset) => {
+            if (node.type != schema.nodes.hard_break) return;
+            const lineBreak = { node, offset };
+            if (offset < first) before = lineBreak;
+            else if (offset < last) {
+                if (listRange) breaks.push(lineBreak);
+            } else if (!after) after = lineBreak;
+        });
+        if (before) breaks.unshift(before);
+        if (after) breaks.push(after);
+        if (!breaks.length) continue;
+
+        // Keep the paragraph's anchor on its first piece.
+        const extra = { ...paragraph.attrs.extra };
+        delete extra.id;
+        const attrs = { extra: Object.keys(extra).length ? extra : null };
+        tr = tr || closeHistory(state.tr);
+        for (const { node, offset } of breaks.reverse()) {
+            const pos = start + offset;
+            tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+            // A plain break has been replaced by the block boundary. Keep breaks
+            // with their own HTML attributes, such as <br clear="all">.
+            if (!node.attrs.extra) tr.delete(pos, pos + 1);
+        }
     }
+    if (!tr || selection instanceof AllSelection) return tr;
     const from = tr.mapping.map($from.pos, 1);
     const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
     return tr.setSelection(TextSelection.create(
@@ -79,23 +87,30 @@ function splitSelectedLines(state, splitWithin) {
 }
 
 export function listSelectedLines(listType) {
-    const wrap = wrapInList(listType);
     return (state, dispatch) => {
-        const tr = splitSelectedLines(state, true);
-        if (!tr) return wrap(state, dispatch);
-
-        const { $from, $to } = tr.selection;
-        const range = $from.blockRange($to);
-        if (!range.parent.canReplaceWith(range.startIndex, range.endIndex, listType)) return false;
+        const { $from, $to } = state.selection;
+        const originalRange = $from.blockRange($to);
+        if (!originalRange || !wrapRangeInList(null, originalRange, listType)) return false;
         if (!dispatch) return true;
 
-        // Wrap just these paragraphs, even inside an existing list item.
-        tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
-        let pos = range.end + 2;
-        for (let i = range.endIndex - 1; i > range.startIndex; i--) {
-            pos -= range.parent.child(i).nodeSize;
-            tr.split(pos);
-        }
+        const split = splitSelectedLines(state, originalRange);
+        const tr = split || state.tr;
+        const range = split ? tr.selection.$from.blockRange(tr.selection.$to) : originalRange;
+        if (!range) return false;
+        const { depth, parent, startIndex, endIndex } = range;
+        // ProseMirror's join to the previous list item would also move the
+        // blocks after this range. Nest here when those blocks must stay put.
+        if (
+            split && startIndex == 0 && endIndex < parent.childCount && depth >= 2 &&
+            range.$from.node(depth - 1).type.compatibleContent(listType)
+        ) {
+            tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+            let pos = range.end + 2;
+            for (let i = endIndex - 1; i > startIndex; i--) {
+                pos -= parent.child(i).nodeSize;
+                tr.split(pos);
+            }
+        } else if (!wrapRangeInList(tr, range, listType)) return false;
         dispatch(tr.scrollIntoView());
         return true;
     };
@@ -183,7 +198,7 @@ export function setAlignment(value) {
     return (state, dispatch) => {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
-        const tr = splitSelectedLines(state, false) || state.tr;
+        const tr = splitSelectedLines(state) || state.tr;
         updateBlockStyle(
             tr,
             dispatch,

@@ -16927,20 +16927,6 @@ var DWEditor = (() => {
   var baseKeymap = mac4 ? macBaseKeymap : pcBaseKeymap;
 
   // node_modules/prosemirror-schema-list/dist/index.js
-  function wrapInList(listType, attrs = null) {
-    return function(state, dispatch) {
-      let { $from, $to } = state.selection;
-      let range = $from.blockRange($to);
-      if (!range)
-        return false;
-      let tr = dispatch ? state.tr : null;
-      if (!wrapRangeInList(tr, range, listType, attrs))
-        return false;
-      if (dispatch)
-        dispatch(tr.scrollIntoView());
-      return true;
-    };
-  }
   function wrapRangeInList(tr, range, listType, attrs = null) {
     let doJoin = false, outerRange = range, doc3 = range.$from.doc;
     if (range.depth >= 2 && range.$from.node(range.depth - 1).type.compatibleContent(listType) && range.startIndex == 0) {
@@ -17096,44 +17082,56 @@ var DWEditor = (() => {
   // src/commands.js
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
-  function splitSelectedLines(state, splitWithin) {
+  function splitSelectedLines(state, listRange) {
     const { selection, schema: schema2 } = state;
     const { $from, $to } = selection;
-    const paragraph = $from.parent;
-    if (!(selection instanceof TextSelection) || !$from.sameParent($to) || paragraph.type != schema2.nodes.paragraph)
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection))
       return null;
-    const first = $from.parentOffset;
-    const last = Math.max(first, $to.parentOffset - 1);
-    const breaks = [];
-    let before, after;
-    paragraph.forEach((node, offset) => {
-      if (node.type != schema2.nodes.hard_break)
-        return;
-      const lineBreak = { node, offset };
-      if (offset < first)
-        before = lineBreak;
-      else if (offset < last) {
-        if (splitWithin)
-          breaks.push(lineBreak);
-      } else if (!after)
-        after = lineBreak;
+    const paragraphs = [];
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+      if (!node.isTextblock)
+        return !listRange || parent != listRange.parent;
+      if (node.type == schema2.nodes.paragraph)
+        paragraphs.push({ node, start: pos + 1 });
+      return false;
     });
-    if (before)
-      breaks.unshift(before);
-    if (after)
-      breaks.push(after);
-    if (!breaks.length)
-      return null;
-    const extra = { ...paragraph.attrs.extra };
-    delete extra.id;
-    const attrs = { extra: Object.keys(extra).length ? extra : null };
-    const tr = closeHistory(state.tr);
-    for (const { node, offset } of breaks.reverse()) {
-      const pos = $from.start() + offset;
-      tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
-      if (!node.attrs.extra)
-        tr.delete(pos, pos + 1);
+    let tr = null;
+    for (const { node: paragraph, start } of paragraphs.reverse()) {
+      const first = Math.max(0, $from.pos - start);
+      const last = Math.max(first, $to.pos - start - 1);
+      const breaks = [];
+      let before, after;
+      paragraph.forEach((node, offset) => {
+        if (node.type != schema2.nodes.hard_break)
+          return;
+        const lineBreak = { node, offset };
+        if (offset < first)
+          before = lineBreak;
+        else if (offset < last) {
+          if (listRange)
+            breaks.push(lineBreak);
+        } else if (!after)
+          after = lineBreak;
+      });
+      if (before)
+        breaks.unshift(before);
+      if (after)
+        breaks.push(after);
+      if (!breaks.length)
+        continue;
+      const extra = { ...paragraph.attrs.extra };
+      delete extra.id;
+      const attrs = { extra: Object.keys(extra).length ? extra : null };
+      tr = tr || closeHistory(state.tr);
+      for (const { node, offset } of breaks.reverse()) {
+        const pos = start + offset;
+        tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+        if (!node.attrs.extra)
+          tr.delete(pos, pos + 1);
+      }
     }
+    if (!tr || selection instanceof AllSelection)
+      return tr;
     const from2 = tr.mapping.map($from.pos, 1);
     const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
     return tr.setSelection(TextSelection.create(
@@ -17143,23 +17141,28 @@ var DWEditor = (() => {
     ));
   }
   function listSelectedLines(listType) {
-    const wrap2 = wrapInList(listType);
     return (state, dispatch) => {
-      const tr = splitSelectedLines(state, true);
-      if (!tr)
-        return wrap2(state, dispatch);
-      const { $from, $to } = tr.selection;
-      const range = $from.blockRange($to);
-      if (!range.parent.canReplaceWith(range.startIndex, range.endIndex, listType))
+      const { $from, $to } = state.selection;
+      const originalRange = $from.blockRange($to);
+      if (!originalRange || !wrapRangeInList(null, originalRange, listType))
         return false;
       if (!dispatch)
         return true;
-      tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
-      let pos = range.end + 2;
-      for (let i = range.endIndex - 1; i > range.startIndex; i--) {
-        pos -= range.parent.child(i).nodeSize;
-        tr.split(pos);
-      }
+      const split2 = splitSelectedLines(state, originalRange);
+      const tr = split2 || state.tr;
+      const range = split2 ? tr.selection.$from.blockRange(tr.selection.$to) : originalRange;
+      if (!range)
+        return false;
+      const { depth, parent, startIndex, endIndex } = range;
+      if (split2 && startIndex == 0 && endIndex < parent.childCount && depth >= 2 && range.$from.node(depth - 1).type.compatibleContent(listType)) {
+        tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+        let pos = range.end + 2;
+        for (let i = endIndex - 1; i > startIndex; i--) {
+          pos -= parent.child(i).nodeSize;
+          tr.split(pos);
+        }
+      } else if (!wrapRangeInList(tr, range, listType))
+        return false;
       dispatch(tr.scrollIntoView());
       return true;
     };
@@ -17238,7 +17241,7 @@ var DWEditor = (() => {
         return false;
       if (!dispatch)
         return true;
-      const tr = splitSelectedLines(state, false) || state.tr;
+      const tr = splitSelectedLines(state) || state.tr;
       updateBlockStyle(
         tr,
         dispatch,
