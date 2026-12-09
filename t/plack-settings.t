@@ -46,6 +46,23 @@ sub settings_form {
         HTML::Form->parse( $content, 'http://localhost' . $url );
 }
 
+test_psgi $app, sub {
+    my $send = shift;
+    local $LJ::EMAIL_POST_DOMAIN = 'post.example.org';
+    local $LJ::CAP{1}->{emailpost} = 1;
+    my $u = temp_user();
+    $u->set_prop( emailpost_pin => 'test-email-posting-pin' );
+
+    my $res = $send->(
+        GET '/manage/emailpost?probe=settings',
+        Cookie            => settings_cookie($u),
+        'Accept-Encoding' => 'gzip',
+    );
+    is( $res->code, 200, 'Email posting settings render for a signed-in user' );
+    like( $res->decoded_content, qr/test-email-posting-pin/, 'The test page contains the PIN' );
+    ok( !defined $res->header('Content-Encoding'), 'The signed-in response is uncompressed' );
+};
+
 my $display_url = '/manage/settings/?cat=display';
 
 test_psgi $app, sub {

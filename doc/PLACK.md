@@ -36,6 +36,9 @@ Applied in order by `app.psgi` via `Plack::Builder`. Order matters.
 `Plack::Middleware::Deflater` wraps `DW::ConcatRes`, `Static`, and application
 responses. It compresses HTML, CSS, JavaScript, JSON, and XML (including feeds)
 when the client accepts compression, and adds `Vary: Accept-Encoding`.
+`DW::Auth` disables origin compression for signed-in application responses,
+which can contain secrets alongside request text. Static and concatenated
+assets are served before authentication and remain eligible for compression.
 `ContentLength` and `Head` wrap Deflater so any response length describes the
 encoded representation and HEAD responses omit the body.
 

@@ -79,6 +79,9 @@ sub call {
         }
     }
 
+    # Signed-in pages can mix secrets with text supplied in the request.
+    $env->{'psgix.no-compress'} = 1 if LJ::get_remote();
+
     return $self->app->($env);
 }
 
