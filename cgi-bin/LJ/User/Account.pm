@@ -86,39 +86,11 @@ sub create {
     my $userid = $dbh->{'mysql_insertid'};
     return $err->('Failed to get userid') unless $userid;
 
-    my $feedurl = $journaltype eq 'Y' && $opts{feedurl};
-    unless (
-        $dbh->do( 'INSERT INTO useridmap (userid, user) VALUES (?, ?)', undef, $userid, $username )
-        )
-    {
-        my $error = $dbh->errstr;
-        _release_feed_account( $dbh, $userid, $username ) if $feedurl;
-        return $err->( 'Database error: ', $error );
-    }
+    $dbh->do( 'INSERT INTO useridmap (userid, user) VALUES (?, ?)', undef, $userid, $username );
+    return $err->( 'Database error: ', $dbh->errstr ) if $dbh->err;
 
-    unless (
-        $dbh->do( 'INSERT INTO userusage (userid, timecreate) VALUES (?, NOW())', undef, $userid ) )
-    {
-        my $error = $dbh->errstr;
-        _release_feed_account( $dbh, $userid, $username, 'useridmap' ) if $feedurl;
-        return $err->( 'Database error: ', $error );
-    }
-
-    if ($feedurl) {
-
-        # Publish the URL once the account's required global rows exist, before
-        # running hooks or initializing any cluster data for a losing claim.
-        my $claimed =
-            $dbh->do( 'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
-            undef, $userid, $feedurl );
-        unless ($claimed) {
-            my $error  = $dbh->errstr;
-            my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $feedurl );
-            _release_feed_account( $dbh, $userid, $username, qw(userusage useridmap) );
-            die $error unless $winner && $winner->{userid} != $userid;
-            return wantarray ? ( undef, $winner ) : undef;
-        }
-    }
+    $dbh->do( 'INSERT INTO userusage (userid, timecreate) VALUES (?, NOW())', undef, $userid );
+    return $err->( 'Database error: ', $dbh->errstr ) if $dbh->err;
 
     my $u = LJ::load_userid( $userid, 'force' ) or return;
     DW::Stats::increment( 'dw.action.account.create', 1,
@@ -177,15 +149,6 @@ sub create {
     );
 
     return $u;
-}
-
-sub _release_feed_account {
-    my ( $dbh, $userid, $username, @initialized ) = @_;
-    for my $table ( @initialized, 'user' ) {
-        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbh->errstr;
-    }
-    LJ::MemCache::delete("uidof:$username");
-    LJ::MemCache::delete( [ $userid, "userid:$userid" ] );
 }
 
 sub create_community {
@@ -322,8 +285,23 @@ sub create_syndicated {
     $opts{cluster}     = LJ::DB::new_account_cluster();
     $opts{journaltype} = "Y";
 
-    my ( $u, $winner ) = LJ::User->create(%opts);
-    return wantarray ? ( undef, $winner ) : undef unless $u;
+    my $u = LJ::User->create(%opts) or return;
+
+    my $dbh = LJ::get_db_writer();
+    unless (
+        $dbh->do(
+            'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
+            undef, $u->id, $opts{feedurl}
+        )
+        )
+    {
+        my $error  = $dbh->errstr;
+        my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
+        die $error unless $winner && $winner->{userid} != $u->id;
+
+        $u->delete_and_purge_completely;
+        return wantarray ? ( undef, $winner ) : undef;
+    }
 
     my $remote = LJ::get_remote();
     LJ::statushistory_add( $u, $remote, "synd_create", "acct: " . $u->user );
@@ -338,9 +316,9 @@ sub delete_and_purge_completely {
     # FIXME: delete from global tables
     my $dbh = LJ::get_db_writer();
 
-    my @tables = qw(user useridmap reluser priv_map infohistory email password);
+    my @tables = qw(user useridmap userusage reluser priv_map infohistory email password);
     foreach my $table (@tables) {
-        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $u->id );
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $u->id ) or die $dbh->errstr;
     }
 
     $dbh->do( "DELETE FROM wt_edges WHERE from_userid = ? OR to_userid = ?", undef, $u->id,
@@ -352,6 +330,14 @@ sub delete_and_purge_completely {
         if $u->is_community;
     $dbh->do( "DELETE FROM syndicated WHERE userid=?", undef, $u->id )
         if $u->is_syndicated;
+
+    my ( $userid, $username ) = ( $u->id, $u->user );
+    LJ::MemCache::delete("uidof:$username");
+    LJ::memcache_kill( $userid, 'userid' );
+    DW::Cache->request->remove( 'user_name', $username );
+    DW::Cache->request->remove( 'user_id',   $userid );
+    delete $LJ::CACHE_USERID{$username};
+    delete $LJ::CACHE_USERNAME{$userid};
 
     return 1;
 }

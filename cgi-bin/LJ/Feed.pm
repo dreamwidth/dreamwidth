@@ -16,6 +16,7 @@ package LJ::Feed;
 use strict;
 
 use LJ::Entry;
+use URI;
 use XML::Atom::Person;
 use XML::Atom::Feed;
 
@@ -770,12 +771,28 @@ sub create_view_comments {
     return $ret;
 }
 
-# refactored from feeds/index
-
 sub syndicated_text_fits {
 
     # syndicated.synurl and syndicated.fuzzy_token are VARCHAR(255).
     return !defined $_[0] || length( $_[0] ) <= 255;
+}
+
+sub https_feed_url {
+    my ($url) = @_;
+    my $uri = URI->new($url);
+    return unless ( $uri->scheme // '' ) eq 'http' && $uri->host;
+    my $https = $uri->canonical->clone;
+    $https->scheme('https');
+    return $https->canonical;
+}
+
+sub synrow_for_url {
+    my ( $url, $dbh ) = @_;
+    my $row = synrow_select( url => $url, dbh => $dbh );
+    return $row if $row;
+
+    my $https = https_feed_url($url);
+    return $https ? synrow_select( url => $https, dbh => $dbh ) : undef;
 }
 
 sub synurl_owner {
@@ -787,7 +804,7 @@ sub synurl_owner {
 }
 
 sub synrow_select {
-    my %opts = @_;    # a single key => val pair
+    my %opts = @_;
     my ( $q, $x );    # what we're looking for
 
     my %optcols = (
@@ -806,7 +823,7 @@ sub synrow_select {
 
     die 'LJ::Feed::synrow_select called with invalid arguments' unless $q;
 
-    my $dbr = LJ::get_db_reader() or die "No DB";
+    my $dbr = $opts{dbh} || LJ::get_db_reader() or die "No DB";
     return $dbr->selectrow_hashref(
         "SELECT u.user, s.* FROM syndicated s, useridmap u " . "WHERE u.userid=s.userid AND $q=?",
         undef, $x );

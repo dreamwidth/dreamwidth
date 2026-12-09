@@ -370,42 +370,38 @@ subtest 'URL upgrades require a valid HTTPS feed and a free URL' => sub {
     is( $after_edit->{etag},   '"http"',     'a stale probe did not overwrite polling metadata' );
 };
 
-subtest 'failed creation releases the name without publishing a feed' => sub {
-    my $fixture = temp_user();
-    my $dbh     = LJ::get_db_writer();
-    for my $table (qw(useridmap userusage)) {
-        my $name = $fixture->user . substr( $table, -3 );
-        my $url  = "https://127.0.0.3/$name";
-        my ( $created, $userid );
-        {
-            my $db_do = \&DBI::db::do;
-            local *DBI::db::do = sub {
-                my ( $handle, $sql, undef, $id ) = @_;
-                if ( $sql =~ /^INSERT INTO $table / ) {
-                    $userid = $id;
-                    $handle->set_err( 1, 'injected account initialization failure' );
-                    return undef;
-                }
-                goto &$db_do;
-            };
-            $created = LJ::User->create_syndicated( user => $name, feedurl => $url );
-        }
-        ok( !$created, "$table failure aborted creation" );
-        ok( !LJ::Feed::synurl_owner( $dbh, $url ), "$table failure left the URL free" );
-        ok( !LJ::load_user($name), "$table failure left the username free" );
-        ok(
-            !$dbh->selectrow_array( 'SELECT userid FROM useridmap WHERE userid=?', undef, $userid ),
-            "$table failure left no username mapping"
-        );
-
-        # Clean up a stranded account when checking this fixture against the old code.
-        if ( my $stranded = LJ::load_user( $name, 1 ) ) {
-            $stranded->delete_and_purge_completely;
-        }
-        my $retried = LJ::User->create_syndicated( user => $name, feedurl => $url );
-        ok( $retried, 'the same name and URL can be used for a new attempt' );
-        $retried->delete_and_purge_completely if $retried;
+subtest 'late account initialization failure leaves the feed URL available' => sub {
+    my $name = temp_user()->user . 'late';
+    my $url  = "https://127.0.0.3/$name";
+    my $dbh  = LJ::get_db_writer();
+    my ( $created, $userid );
+    {
+        my $load = \&LJ::load_userid;
+        local *LJ::load_userid = sub {
+            if ( ( $_[1] // '' ) eq 'force' ) {
+                ($userid) = @_;
+                return;
+            }
+            goto &$load;
+        };
+        $created = LJ::User->create_syndicated( user => $name, feedurl => $url );
     }
+    ok( !$created, 'failed account lookup aborted creation' );
+    is(
+        $dbh->selectrow_array(
+            'SELECT m.user FROM useridmap m JOIN userusage u USING (userid) WHERE m.userid=?',
+            undef, $userid
+        ),
+        $name,
+        'failure happened after the global inserts'
+    );
+    ok( !LJ::Feed::synurl_owner( $dbh, $url ), 'failure did not publish the feed URL' );
+
+    my $retried = LJ::User->create_syndicated( user => $name . 'x', feedurl => $url );
+    ok( $retried, 'the URL can be used for another creation attempt' );
+    $retried->delete_and_purge_completely if $retried;
+    my $unfinished = LJ::load_userid( $userid, 'force' );
+    $unfinished->delete_and_purge_completely if $unfinished;
 };
 
 subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub {
@@ -416,12 +412,13 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
     local $LJ::ADMIN_EMAIL                = 'admin@test.dw';
     my $user = temp_user();
     my ( $http_feed, $http ) = seed_feed( '127.0.0.3', 'http' );
-    seed_feed( '127.0.0.3', 'https', '/' . $http_feed->user );
+    my ($https_twin) = seed_feed( '127.0.0.3', 'https', '/' . $http_feed->user );
     my ( $https_feed, $https ) = seed_feed( '127.0.0.3', 'https', '/' . $user->user . '#posts' );
     ( my $discovered = $https ) =~ s/^https:/http:/;
-    my $page_path = '/page-' . $user->user;
-    my $page_url  = "http://127.0.0.3$page_path";
-    my $base      = 'http://localhost/feeds/?as=' . $user->user;
+    my $old_https_url = $discovered;
+    my $page_path     = '/page-' . $user->user;
+    my $page_url      = "http://127.0.0.3$page_path";
+    my $base          = 'http://localhost/feeds/?as=' . $user->user;
 
     $serve = sub {
         return response( 200, $rss ) if $_[0]->uri->path ne $page_path;
@@ -536,6 +533,29 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
         else {
             fail('the released name can create a feed for another URL');
         }
+
+        subtest 'feed pings follow the same URL matching order' => sub {
+            my $dbh = LJ::get_db_writer();
+            $dbh->do(
+'UPDATE syndicated SET checknext=DATE_ADD(NOW(), INTERVAL 1 DAY), failcount=4 WHERE userid=?',
+                undef, $_->id
+            ) for ( $http_feed, $https_twin, $https_feed );
+            my $ping = 'http://localhost/misc/feedping';
+            @attempts = ();
+            ok( $send->( POST $ping, Content => [ feed => $http ] )->is_success,
+                'exact URL accepted' );
+            ok( $send->( POST $ping, Content => [ feed => $old_https_url ] )->is_success,
+                'original HTTP URL accepted after the scheme upgrade' );
+            for my $feed ( $http_feed, $https_feed ) {
+                my ( $due, $failcount ) = $dbh->selectrow_array(
+                    'SELECT checknext <= NOW(), failcount FROM syndicated WHERE userid=?',
+                    undef, $feed->id );
+                ok( $due && !$failcount, $feed->user . ' was scheduled and its failures cleared' );
+            }
+            is( LJ::Feed::synrow_select( userid => $https_twin->id )->{failcount},
+                4, 'HTTPS account was skipped when the exact HTTP account existed' );
+            is_deeply( \@attempts, [], 'ping scheduled the work without fetching a feed' );
+        };
     };
 };
 

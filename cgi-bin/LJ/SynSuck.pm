@@ -203,15 +203,6 @@ sub feed_useragent {
     return $ua;
 }
 
-sub https_feed_url {
-    my ($url) = @_;
-    my $uri = URI->new($url);
-    return unless ( $uri->scheme // '' ) eq 'http' && $uri->host;
-    my $https = $uri->canonical->clone;
-    $https->scheme('https');
-    return $https->canonical;
-}
-
 sub fetch_feed {
     my ( $ua, $req ) = @_;
     $req->header( 'Accept-Encoding', scalar HTTP::Message::decodable );
@@ -231,7 +222,7 @@ sub fetch_feed {
         return $res;
     };
 
-    my $https = https_feed_url( $req->uri );
+    my $https = LJ::Feed::https_feed_url( $req->uri );
     return ( $ua->request($req) ) unless $https;
 
     my $probe = $req->clone;

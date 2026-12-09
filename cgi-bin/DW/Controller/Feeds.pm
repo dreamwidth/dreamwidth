@@ -31,15 +31,6 @@ use DW::Controller;
 DW::Routing->register_string( '/feeds/index', \&index_handler, app => 1 );
 DW::Routing->register_string( '/feeds/list',  \&list_handler,  app => 1 );
 
-sub _existing_feed {
-    my ($url) = @_;
-    my $row = LJ::Feed::synrow_select( url => $url );
-    return $row if $row;
-
-    my $https = LJ::SynSuck::https_feed_url($url);
-    return $https ? LJ::Feed::synrow_select( url => $https ) : undef;
-}
-
 sub index_handler {
     my ( $ok, $rv ) = controller( form_auth => 1 );
     return $rv unless $ok;
@@ -107,7 +98,7 @@ sub index_handler {
 
         if ($url) {
 
-            $su = _existing_feed($url);
+            $su = LJ::Feed::synrow_for_url($url);
 
             unless ($su) {
 
@@ -175,7 +166,7 @@ sub index_handler {
                 # Did we find a link to the real feed? If so, grab it.
 
                 if ( $syn_url ne $url ) {
-                    my $adu = _existing_feed($syn_url);
+                    my $adu = LJ::Feed::synrow_for_url($syn_url);
 
                     return $r->redirect(
                         LJ::create_url(
