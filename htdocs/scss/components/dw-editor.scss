@@ -131,7 +131,7 @@ img.ProseMirror-separator {
     contain: paint;
 }
 
-/* Disregard a width left by desktop resizing when the form is narrow. */
+/* Keep a width left by desktop resizing inside the available space. */
 @media #{$small-only} {
     #js-post-entry .dw-editor .ProseMirror {
         min-width: 100%;
@@ -146,7 +146,7 @@ img.ProseMirror-separator {
     @media #{$medium-up} {
         #js-post-entry .dw-editor {
             width: fit-content;
-            min-width: 100%;
+            min-width: min(100%, var(--entry-editor-available-width, 100%));
         }
 
         #js-post-entry .dw-editor-toolbar {
@@ -156,6 +156,8 @@ img.ProseMirror-separator {
         #js-post-entry .dw-editor .ProseMirror {
             resize: both;
             contain: paint inline-size;
+            // Leave room for the frame's two side borders.
+            max-width: calc(var(--entry-editor-available-width) - 2px);
         }
     }
 }

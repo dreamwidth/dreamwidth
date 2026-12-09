@@ -26,6 +26,24 @@
     var strings = conf.strings || {};
 
     window.addEventListener('DOMContentLoaded', function () {
+        var textarea = document.getElementById(BODY_ID);
+        if (!textarea) return;
+        var host = textarea.parentElement;
+
+        // The form can be centered or beside a sidebar. Measure from the
+        // editor's host so it can use the actual right-hand margin.
+        function updateAvailableWidth() {
+            var left = host.getBoundingClientRect().left + window.scrollX;
+            var style = window.getComputedStyle(host);
+            var edges = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) +
+                parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+            var width = Math.floor(document.documentElement.clientWidth - left - edges);
+            host.style.setProperty('--entry-editor-available-width', width + 'px');
+        }
+
+        updateAvailableWidth();
+        window.addEventListener('resize', updateAvailableWidth);
+
         var select = document.getElementById('editor');
         if (!select || !window.DWEditor) return;
 
