@@ -192,13 +192,12 @@
         font-size: medium;
         font-family: monospace;
 
-        /* Can be dragged wider than the form, past Foundation's cap on
-         * textareas; a small screen keeps it to the form. */
+        /* The entry box can be dragged wider into the available margin. */
         margin-right: 0;
-        max-width: none;
-
-        @media #{$small-only} {
-            max-width: 100%;
+        max-width: 100%;
+        @media #{$medium-up} {
+            max-width: none;
+            max-width: var(--entry-editor-available-width, none);
         }
     }
 
