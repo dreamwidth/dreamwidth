@@ -103,6 +103,28 @@ with_fake_memcache {
             );
         };
 
+        subtest 'reply redirects to the saved comment if its thread root is deleted' => sub {
+            my $root  = $public->t_enter_comment( u => $author );
+            my $child = $public->t_enter_comment( u => $author, parent => $root );
+            my $thread = $root->dtalkid;
+
+            my %options = ( viewing_thread => $thread, prop_editor => $author->comment_editor );
+            my $live    = $talkpost->( $author, $public, $child, %options );
+            is( $live->code, 303, 'reply to a visible thread redirects' );
+            like(
+                $live->header('Location'),
+                qr/[?&]thread=\Q$thread\E(?:&|#)/,
+                'keeps the live thread'
+            );
+
+            $root->delete;
+            my $res = $talkpost->( $author, $public, $child, %options );
+            is( $res->code, 303, 'reply to a surviving comment redirects' );
+            my ($target) = ( $res->header('Location') // '' ) =~ /[?&]view=(\d+)(?:&|#)/;
+            ok( $target && $public->visible_comment( $target, $author ),
+                'redirect targets the saved reply' );
+        };
+
         # 1. A preview reflects the entry and parent only when the commenter can
         #    read them.
         for my $viewer ( undef, $stranger ) {
