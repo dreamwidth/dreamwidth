@@ -235,8 +235,25 @@
         .autocomplete-list { margin: 0; }
     }
 
-    #js-current-mood { width: 30%; }
-    #js-current-mood-other { width: 14%; }
+    span.inputgroup-left.mood-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+
+        #js-current-mood { width: 30%; }
+        #js-current-mood-other { width: 14%; }
+
+        .moodpreview {
+            display: flex;
+            align-items: center;
+            gap: .3em;
+            max-width: 100%;
+            line-height: normal;
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
+    }
+
     #current-location,
     #current-music { width: 63%; }
     #age_restriction { width: 48%; }
