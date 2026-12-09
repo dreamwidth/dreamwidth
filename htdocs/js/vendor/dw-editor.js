@@ -17219,7 +17219,7 @@ var DWEditor = (() => {
       delete extra.id;
       const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
       const display = cssKeyword(preferredStyle(extra, "display"));
-      const inline = /^inline\b/.test(display) || display == "contents";
+      const inline = isInlineDisplay(display) || display == "contents";
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
@@ -17469,6 +17469,9 @@ var DWEditor = (() => {
       return null;
     return effectiveAlignment(state.doc, $from.parent, $from.before());
   }
+  function isInlineDisplay(display) {
+    return /\binline\b/.test(display);
+  }
   function supportsAlignment(node) {
     const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
     return !["inline", "inline flow", "flow inline", "contents"].includes(display);
@@ -17485,7 +17488,7 @@ var DWEditor = (() => {
         view,
         needsSplit: (node, pos) => {
           var _a;
-          return needsAlignment(state.doc, node, pos) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
+          return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
         }
       });
       const tr = split2 ? split2.tr : state.tr;

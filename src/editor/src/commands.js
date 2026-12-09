@@ -141,7 +141,7 @@ function splitSelectedLines(state, $end, { listRange, tr = null, view, needsSpli
         delete extra.id;
         const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
         const display = cssKeyword(preferredStyle(extra, "display"));
-        const inline = /^inline\b/.test(display) || display == "contents";
+        const inline = isInlineDisplay(display) || display == "contents";
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
             tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
@@ -416,6 +416,10 @@ export function blockAlignment(state) {
     return effectiveAlignment(state.doc, $from.parent, $from.before());
 }
 
+function isInlineDisplay(display) {
+    return /\binline\b/.test(display);
+}
+
 function supportsAlignment(node) {
     const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
     return !["inline", "inline flow", "flow inline", "contents"].includes(display);
@@ -434,7 +438,9 @@ export function setAlignment(value) {
         const split = splitSelectedLines(state, $end, {
             view,
             needsSplit: (node, pos) =>
-                needsAlignment(state.doc, node, pos) && parseStyle(node.attrs.extra?.style) !== null,
+                needsAlignment(state.doc, node, pos) &&
+                !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) &&
+                parseStyle(node.attrs.extra?.style) !== null,
         });
         const tr = split ? split.tr : state.tr;
         if (!split && $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
