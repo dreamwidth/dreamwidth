@@ -42,7 +42,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { DOMSerializer, Schema } from "prosemirror-model";
+import { DOMSerializer, Mark, Schema } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
 import { parseStyle, formatStyle, TEXT_STYLE_PROPS, textStyleFromCSS } from "./style.js";
 
@@ -200,13 +200,49 @@ function blockExtra(dom) {
 
 const EXTRA = { extra: { default: null } };
 
-// A link mark's identity says which saved <a> it is, so that two links alike in
-// every attribute stay two. It is the editor's alone and is never written out:
-// each <a> read from HTML gets a new one.
-let linkIdentities = 0;
+// Mark identities distinguish wrappers with identical HTML attributes.
+// They are only used by the editor and are never written out.
+let markIdentities = 0;
 
-export function newLinkIdentity() {
-    return ++linkIdentities;
+export function newMarkIdentity() {
+    return ++markIdentities;
+}
+
+// An <a> without an href, kept as a generic mark.
+export function isAnchor(mark) {
+    return (
+        (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
+        mark.attrs.tag == "a"
+    );
+}
+
+// Whether neighbouring content a and b is saved inside one element for mark.
+// The element stays open only while the marks down to and including it are the
+// same: formatting inside it may change, but not what is wrapped around it.
+export function shareElement(a, b, mark) {
+    const through = (node) => {
+        const at = node.marks.findIndex((m) => m.eq(mark));
+        return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+}
+
+// A piece split off an inline element keeps its formatting but leaves its
+// identifier on the first piece. Its identity keeps nested wrappers distinct.
+export function splitOffMark(mark) {
+    const extra = { ...mark.attrs.extra };
+    const link = mark.type.name == "link";
+    const anchor = link || isAnchor(mark);
+    if (!link && extra.id == null && !(anchor && extra.name != null)) return mark;
+    delete extra.id;
+    if (anchor) delete extra.name;
+    return mark.type.create({
+        ...mark.attrs,
+        extra: Object.keys(extra).length ? extra : null,
+        identity: newMarkIdentity(),
+    });
 }
 
 // The identity behind each <a> drawn for the editor. To paste plain text into a
@@ -230,6 +266,17 @@ function genericAttrs(allowed, fallback) {
         const tag = dom.getAttribute("data-dw-tag");
         return { tag: allowed.has(tag) ? tag : fallback, extra: readExtra(dom) };
     };
+}
+
+const distinctInlineMarks = new WeakMap();
+
+export function distinguishInlineMark(placeholder) {
+    distinctInlineMarks.set(placeholder, newMarkIdentity());
+}
+
+const readInlineAttrs = genericAttrs(INLINE_SET, "span");
+function genericInlineAttrs(dom) {
+    return { ...readInlineAttrs(dom), identity: distinctInlineMarks.get(dom) || null };
 }
 
 function genericTag(node, allowed, fallback) {
@@ -581,12 +628,12 @@ const marks = {
     // listed last, so the stored nesting comes back the same -- otherwise a
     // normal-weight span inside <strong> would come out wrapping it, and bold.
     html_mark: {
-        attrs: { tag: { default: "span" }, extra: { default: null } },
+        attrs: { tag: { default: "span" }, extra: { default: null }, identity: { default: null } },
         excludes: "",
         parseDOM: [
             {
                 tag: "dw-inline:not([data-dw-inner])",
-                getAttrs: genericAttrs(INLINE_SET, "span"),
+                getAttrs: genericInlineAttrs,
             },
         ],
         toDOM(mark) {
@@ -610,7 +657,7 @@ const marks = {
                         href: dom.getAttribute("href"),
                         title: dom.getAttribute("title"),
                         extra: readExtra(dom),
-                        identity: drawnLinks.get(dom) || newLinkIdentity(),
+                        identity: drawnLinks.get(dom) || newMarkIdentity(),
                     };
                 },
             },
@@ -712,10 +759,10 @@ const marks = {
 
     // See html_mark: the same thing, but nested inside the modeled marks.
     html_mark_inner: {
-        attrs: { tag: { default: "span" }, extra: { default: null } },
+        attrs: { tag: { default: "span" }, extra: { default: null }, identity: { default: null } },
         excludes: "",
         parseDOM: [
-            { tag: "dw-inline[data-dw-inner]", getAttrs: genericAttrs(INLINE_SET, "span") },
+            { tag: "dw-inline[data-dw-inner]", getAttrs: genericInlineAttrs },
         ],
         toDOM(mark) {
             return [genericTag(mark, INLINE_SET, "span"), withExtra({}, mark.attrs.extra), 0];

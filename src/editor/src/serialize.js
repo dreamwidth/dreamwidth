@@ -41,7 +41,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
-import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
+import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS, distinguishInlineMark } from "./schema.js";
 import { textStyleFromCSS } from "./style.js";
 
 // Block-level markup we preserve as literal HTML rather than parse lossily.
@@ -580,10 +580,11 @@ function hasModeledDescendant(el) {
     return Array.from(el.querySelectorAll("*")).some(isModeledMark);
 }
 
-function toPlaceholder(el, placeholderTag, inner) {
+function toPlaceholder(el, placeholderTag, inner, distinct = false) {
     const placeholder = el.ownerDocument.createElement(placeholderTag);
     placeholder.setAttribute("data-dw-tag", el.localName);
     if (inner) placeholder.setAttribute("data-dw-inner", "1");
+    if (distinct) distinguishInlineMark(placeholder);
     const extra = allAttrs(el);
     if (Object.keys(extra).length) placeholder.setAttribute("data-dw-x", JSON.stringify(extra));
     while (el.firstChild) placeholder.appendChild(el.firstChild);
@@ -810,8 +811,7 @@ function visit(el) {
             walk(placeholder);
             return;
         }
-        if (nestsInEqual(el, inside)) return replaceRaw(el);
-        toPlaceholder(el, "dw-inline", inside);
+        toPlaceholder(el, "dw-inline", inside, nestsInEqual(el, inside));
         return;
     }
 

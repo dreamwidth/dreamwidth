@@ -18,8 +18,9 @@ import { lift, wrapIn } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
 import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
-import { Mark } from "prosemirror-model";
+import { Fragment, Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
+import { shareElement, splitOffMark } from "./schema.js";
 import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
 
 // Blocks alignment and indent apply to: anything holding a line of text.
@@ -44,13 +45,16 @@ function endOfSelectedLines(state, forList) {
         let depth = $to.depth;
         while (depth > 1 && $to.index(depth - 1) == 0) depth--;
         const $boundary = doc.resolve($to.before(depth));
-        const preceding = $boundary.nodeBefore;
-        if (forList && !preceding?.isTextblock) {
-            // Keep the range inside a container when the selection starts there.
-            if (preceding && $from.pos > $boundary.pos - preceding.nodeSize)
-                return doc.resolve($boundary.pos - 1);
-            // Include selected blocks that have no text position, such as rules.
-            return $boundary;
+        if (forList && !$boundary.nodeBefore?.isTextblock) {
+            // Descend only into containers that also hold the start. This keeps
+            // a quote-local range intact and still includes selected rules.
+            let $end = $boundary;
+            let preceding = $end.nodeBefore;
+            while (preceding && !preceding.isTextblock && $from.pos > $end.pos - preceding.nodeSize) {
+                $end = doc.resolve($end.pos - 1);
+                preceding = $end.nodeBefore;
+            }
+            return $end;
         }
         const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
@@ -58,9 +62,33 @@ function endOfSelectedLines(state, forList) {
     return $to;
 }
 
+function splitInlineIdentifiers(tr, lineBreak, start) {
+    let marks = lineBreak.marks
+        .filter(({ attrs: { extra } }) => extra && (extra.id != null || extra.name != null))
+        .map((before) => ({ before, after: splitOffMark(before) }))
+        .filter(({ before, after }) => !after.eq(before));
+    if (!marks.length) return;
+
+    const parent = tr.doc.resolve(start).parent;
+    const continuation = [];
+    for (let i = 0; i < parent.childCount; i++) {
+        const node = parent.child(i);
+        marks = marks.filter(({ before }) => shareElement(lineBreak, node, before));
+        if (!marks.length) break;
+        continuation.push(node.mark(node.marks.map((mark) => {
+            const change = marks.find(({ before }) => before.eq(mark));
+            return change ? change.after : mark;
+        })));
+    }
+    // Replace the prefix with its ordered marks intact, even if two of the
+    // wrappers now have identical attributes.
+    const content = Fragment.fromArray(continuation);
+    if (content.size) tr.replaceWith(start, start + content.size, content);
+}
+
 // Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, $end, listRange) {
+function splitSelectedLines(state, $end, listRange, tr = null) {
     const { selection, schema } = state;
     const $from = listRange?.$from || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
@@ -73,7 +101,7 @@ function splitSelectedLines(state, $end, listRange) {
         return false;
     });
 
-    let tr = null;
+    const continuations = [];
     // Work backwards so splits in later blocks don't move these offsets.
     for (const { node: block, start } of blocks.reverse()) {
         const first = Math.max(0, $from.pos - start);
@@ -104,12 +132,25 @@ function splitSelectedLines(state, $end, listRange) {
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
             tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+            if (node.marks.length) continuations.push({ node, start: pos + 3, step: tr.steps.length });
             // The block boundary replaces a plain break. Keep breaks with
             // markup of their own, including an anchor mark on a break.
             if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
         }
     }
-    return tr;
+    if (!tr) return null;
+    const mapped = mapSelectedLines(tr, selection, $end, $from);
+    if (!continuations.length) return { tr, ...mapped };
+
+    // Map the selection through the splits first. Replacing the marked text
+    // keeps its length, but a replacement map loses offsets inside it.
+    const bookmark = tr.selection.getBookmark();
+    for (const { node, start, step } of continuations) {
+        splitInlineIdentifiers(tr, node, tr.mapping.slice(step).map(start));
+    }
+    if (tr.doc == mapped.$from.doc) return { tr, ...mapped };
+    tr.setSelection(bookmark.resolve(tr.doc));
+    return { tr, $from: tr.doc.resolve(mapped.$from.pos), $to: tr.doc.resolve(mapped.$to.pos) };
 }
 
 function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
@@ -157,35 +198,55 @@ function cutsThroughContainer($pos, depth, atStart) {
 
 // In a quote-only entry, Select All targets the quoted lines. The empty
 // paragraph the editor adds after the quote is only a place to type.
-function selectAllQuoteRange(state) {
+function selectAllQuoteRanges(state) {
     const { doc, schema, selection } = state;
-    let quote = doc.firstChild;
+    const quote = doc.firstChild;
     if (!(selection instanceof AllSelection) || quote.type != schema.nodes.blockquote) return null;
     const last = doc.lastChild;
     if (doc.childCount != 1 && (
         doc.childCount != 2 || last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra
     )) return null;
 
-    let start = 1;
-    while (quote.childCount == 1 && quote.firstChild.type == schema.nodes.blockquote) {
-        quote = quote.firstChild;
-        start++;
-    }
+    const ranges = [];
+    const addRange = (from, to) => {
+        if (from < to) ranges.push(doc.resolve(from).blockRange(doc.resolve(to)));
+    };
+    const collect = (parent, start) => {
+        let from = start;
+        parent.forEach((node, offset) => {
+            const pos = start + offset;
+            if (node.type == schema.nodes.blockquote) {
+                addRange(from, pos);
+                collect(node, pos + 1);
+                from = pos + node.nodeSize;
+            }
+        });
+        addRange(from, start + parent.content.size);
+    };
+    collect(quote, 1);
+    return ranges;
+}
 
-    let hasBreak = false;
-    quote.descendants((node) => {
-        if (node.type == schema.nodes.hard_break) hasBreak = true;
-        return !hasBreak && canSplitLines(node, schema);
-    });
-    if (!hasBreak) return null;
-    return doc.resolve(start).blockRange(doc.resolve(start + quote.content.size));
+function listQuotedLines(state, dispatch, listType, ranges) {
+    if (!ranges.every((range) => wrapRangeInList(null, range, listType))) return false;
+    if (!dispatch) return true;
+
+    const tr = closeHistory(state.tr);
+    // Starting at the end keeps the source offsets valid as we split each range.
+    for (const range of ranges.reverse()) {
+        const { $from, $to } = splitSelectedLines(state, range.$to, range, tr);
+        if (!wrapRangeInList(tr, $from.blockRange($to), listType)) return false;
+    }
+    dispatch(tr.scrollIntoView());
+    return true;
 }
 
 export function listSelectedLines(listType) {
     return (state, dispatch) => {
         const { selection } = state;
-        const originalRange = selectAllQuoteRange(state) ||
-            selection.$from.blockRange(endOfSelectedLines(state, true));
+        const quotes = selectAllQuoteRanges(state);
+        if (quotes) return listQuotedLines(state, dispatch, listType, quotes);
+        const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
         if (!originalRange) return false;
         const { $from, $to, depth: originalDepth } = originalRange;
         if (cutsThroughContainer($from, originalDepth, true) ||
@@ -196,9 +257,8 @@ export function listSelectedLines(listType) {
 
         const split = splitSelectedLines(state, $to, originalRange);
         if (!split && !canWrap) return false;
-        const tr = split || state.tr;
-        const mapped = split && mapSelectedLines(tr, selection, $to, $from);
-        const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
+        const tr = split ? split.tr : state.tr;
+        const range = split ? split.$from.blockRange(split.$to) : originalRange;
         if (!range) return false;
         if (!dispatch) return wrapRangeInList(null, range, listType);
         const { depth, parent, startIndex, endIndex } = range;
@@ -304,8 +364,8 @@ export function setAlignment(value) {
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
         const split = splitSelectedLines(state, $end);
-        const tr = split || state.tr;
-        if (split || $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
+        const tr = split ? split.tr : state.tr;
+        if (!split && $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
         updateBlockStyle(
             tr,
             dispatch,

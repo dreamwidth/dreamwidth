@@ -14540,9 +14540,36 @@ var DWEditor = (() => {
     return decls.length ? { style: formatStyle(decls) } : null;
   }
   var EXTRA = { extra: { default: null } };
-  var linkIdentities = 0;
-  function newLinkIdentity() {
-    return ++linkIdentities;
+  var markIdentities = 0;
+  function newMarkIdentity() {
+    return ++markIdentities;
+  }
+  function isAnchor(mark) {
+    return (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a";
+  }
+  function shareElement(a, b, mark) {
+    const through = (node) => {
+      const at = node.marks.findIndex((m) => m.eq(mark));
+      return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+  }
+  function splitOffMark(mark) {
+    const extra = { ...mark.attrs.extra };
+    const link = mark.type.name == "link";
+    const anchor = link || isAnchor(mark);
+    if (!link && extra.id == null && !(anchor && extra.name != null))
+      return mark;
+    delete extra.id;
+    if (anchor)
+      delete extra.name;
+    return mark.type.create({
+      ...mark.attrs,
+      extra: Object.keys(extra).length ? extra : null,
+      identity: newMarkIdentity()
+    });
   }
   var drawnLinks = /* @__PURE__ */ new WeakMap();
   function userAttrs(dom) {
@@ -14557,6 +14584,14 @@ var DWEditor = (() => {
       const tag = dom.getAttribute("data-dw-tag");
       return { tag: allowed.has(tag) ? tag : fallback, extra: readExtra(dom) };
     };
+  }
+  var distinctInlineMarks = /* @__PURE__ */ new WeakMap();
+  function distinguishInlineMark(placeholder) {
+    distinctInlineMarks.set(placeholder, newMarkIdentity());
+  }
+  var readInlineAttrs = genericAttrs(INLINE_SET, "span");
+  function genericInlineAttrs(dom) {
+    return { ...readInlineAttrs(dom), identity: distinctInlineMarks.get(dom) || null };
   }
   function genericTag(node, allowed, fallback) {
     return allowed.has(node.attrs.tag) ? node.attrs.tag : fallback;
@@ -14887,12 +14922,12 @@ var DWEditor = (() => {
     // listed last, so the stored nesting comes back the same -- otherwise a
     // normal-weight span inside <strong> would come out wrapping it, and bold.
     html_mark: {
-      attrs: { tag: { default: "span" }, extra: { default: null } },
+      attrs: { tag: { default: "span" }, extra: { default: null }, identity: { default: null } },
       excludes: "",
       parseDOM: [
         {
           tag: "dw-inline:not([data-dw-inner])",
-          getAttrs: genericAttrs(INLINE_SET, "span")
+          getAttrs: genericInlineAttrs
         }
       ],
       toDOM(mark) {
@@ -14915,7 +14950,7 @@ var DWEditor = (() => {
               href: dom.getAttribute("href"),
               title: dom.getAttribute("title"),
               extra: readExtra(dom),
-              identity: drawnLinks.get(dom) || newLinkIdentity()
+              identity: drawnLinks.get(dom) || newMarkIdentity()
             };
           }
         }
@@ -15010,10 +15045,10 @@ var DWEditor = (() => {
     },
     // See html_mark: the same thing, but nested inside the modeled marks.
     html_mark_inner: {
-      attrs: { tag: { default: "span" }, extra: { default: null } },
+      attrs: { tag: { default: "span" }, extra: { default: null }, identity: { default: null } },
       excludes: "",
       parseDOM: [
-        { tag: "dw-inline[data-dw-inner]", getAttrs: genericAttrs(INLINE_SET, "span") }
+        { tag: "dw-inline[data-dw-inner]", getAttrs: genericInlineAttrs }
       ],
       toDOM(mark) {
         return [genericTag(mark, INLINE_SET, "span"), withExtra({}, mark.attrs.extra), 0];
@@ -15446,11 +15481,13 @@ var DWEditor = (() => {
   function hasModeledDescendant(el) {
     return Array.from(el.querySelectorAll("*")).some(isModeledMark);
   }
-  function toPlaceholder(el, placeholderTag, inner) {
+  function toPlaceholder(el, placeholderTag, inner, distinct = false) {
     const placeholder = el.ownerDocument.createElement(placeholderTag);
     placeholder.setAttribute("data-dw-tag", el.localName);
     if (inner)
       placeholder.setAttribute("data-dw-inner", "1");
+    if (distinct)
+      distinguishInlineMark(placeholder);
     const extra = allAttrs(el);
     if (Object.keys(extra).length)
       placeholder.setAttribute("data-dw-x", JSON.stringify(extra));
@@ -15660,9 +15697,7 @@ var DWEditor = (() => {
         walk(placeholder);
         return;
       }
-      if (nestsInEqual(el, inside))
-        return replaceRaw(el);
-      toPlaceholder(el, "dw-inline", inside);
+      toPlaceholder(el, "dw-inline", inside, nestsInEqual(el, inside));
       return;
     }
     if (GENERIC_BLOCK.has(tag)) {
@@ -17086,6 +17121,7 @@ var DWEditor = (() => {
     return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
   }
   function endOfSelectedLines(state, forList) {
+    var _a;
     const { doc: doc3, selection } = state;
     const { $from, $to } = selection;
     if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.isTextblock) {
@@ -17093,11 +17129,14 @@ var DWEditor = (() => {
       while (depth > 1 && $to.index(depth - 1) == 0)
         depth--;
       const $boundary = doc3.resolve($to.before(depth));
-      const preceding = $boundary.nodeBefore;
-      if (forList && !(preceding == null ? void 0 : preceding.isTextblock)) {
-        if (preceding && $from.pos > $boundary.pos - preceding.nodeSize)
-          return doc3.resolve($boundary.pos - 1);
-        return $boundary;
+      if (forList && !((_a = $boundary.nodeBefore) == null ? void 0 : _a.isTextblock)) {
+        let $end = $boundary;
+        let preceding = $end.nodeBefore;
+        while (preceding && !preceding.isTextblock && $from.pos > $end.pos - preceding.nodeSize) {
+          $end = doc3.resolve($end.pos - 1);
+          preceding = $end.nodeBefore;
+        }
+        return $end;
       }
       const previous = Selection.findFrom($boundary, -1, true);
       if (previous && previous.to >= $from.pos)
@@ -17105,7 +17144,27 @@ var DWEditor = (() => {
     }
     return $to;
   }
-  function splitSelectedLines(state, $end, listRange) {
+  function splitInlineIdentifiers(tr, lineBreak, start) {
+    let marks2 = lineBreak.marks.filter(({ attrs: { extra } }) => extra && (extra.id != null || extra.name != null)).map((before) => ({ before, after: splitOffMark(before) })).filter(({ before, after }) => !after.eq(before));
+    if (!marks2.length)
+      return;
+    const parent = tr.doc.resolve(start).parent;
+    const continuation = [];
+    for (let i = 0; i < parent.childCount; i++) {
+      const node = parent.child(i);
+      marks2 = marks2.filter(({ before }) => shareElement(lineBreak, node, before));
+      if (!marks2.length)
+        break;
+      continuation.push(node.mark(node.marks.map((mark) => {
+        const change = marks2.find(({ before }) => before.eq(mark));
+        return change ? change.after : mark;
+      })));
+    }
+    const content = Fragment.fromArray(continuation);
+    if (content.size)
+      tr.replaceWith(start, start + content.size, content);
+  }
+  function splitSelectedLines(state, $end, listRange, tr = null) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
@@ -17118,7 +17177,7 @@ var DWEditor = (() => {
         blocks.push({ node, start: pos + 1 });
       return false;
     });
-    let tr = null;
+    const continuations = [];
     for (const { node: block, start } of blocks.reverse()) {
       const first = Math.max(0, $from.pos - start);
       const last = Math.max(first, $end.pos - start - 1);
@@ -17151,11 +17210,25 @@ var DWEditor = (() => {
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+        if (node.marks.length)
+          continuations.push({ node, start: pos + 3, step: tr.steps.length });
         if (!node.attrs.extra && !node.marks.length)
           tr.delete(pos, pos + 1);
       }
     }
-    return tr;
+    if (!tr)
+      return null;
+    const mapped = mapSelectedLines(tr, selection, $end, $from);
+    if (!continuations.length)
+      return { tr, ...mapped };
+    const bookmark = tr.selection.getBookmark();
+    for (const { node, start, step } of continuations) {
+      splitInlineIdentifiers(tr, node, tr.mapping.slice(step).map(start));
+    }
+    if (tr.doc == mapped.$from.doc)
+      return { tr, ...mapped };
+    tr.setSelection(bookmark.resolve(tr.doc));
+    return { tr, $from: tr.doc.resolve(mapped.$from.pos), $to: tr.doc.resolve(mapped.$to.pos) };
   }
   function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
     const $from = tr.doc.resolve(tr.mapping.map($start.pos, 1));
@@ -17189,33 +17262,55 @@ var DWEditor = (() => {
     const edge = atStart ? 0 : $pos.parent.content.size;
     return $pos.parentOffset != edge;
   }
-  function selectAllQuoteRange(state) {
+  function selectAllQuoteRanges(state) {
     const { doc: doc3, schema: schema2, selection } = state;
-    let quote = doc3.firstChild;
+    const quote = doc3.firstChild;
     if (!(selection instanceof AllSelection) || quote.type != schema2.nodes.blockquote)
       return null;
     const last = doc3.lastChild;
     if (doc3.childCount != 1 && (doc3.childCount != 2 || last.type != schema2.nodes.paragraph || last.content.size || last.attrs.extra))
       return null;
-    let start = 1;
-    while (quote.childCount == 1 && quote.firstChild.type == schema2.nodes.blockquote) {
-      quote = quote.firstChild;
-      start++;
+    const ranges = [];
+    const addRange2 = (from2, to) => {
+      if (from2 < to)
+        ranges.push(doc3.resolve(from2).blockRange(doc3.resolve(to)));
+    };
+    const collect = (parent, start) => {
+      let from2 = start;
+      parent.forEach((node, offset) => {
+        const pos = start + offset;
+        if (node.type == schema2.nodes.blockquote) {
+          addRange2(from2, pos);
+          collect(node, pos + 1);
+          from2 = pos + node.nodeSize;
+        }
+      });
+      addRange2(from2, start + parent.content.size);
+    };
+    collect(quote, 1);
+    return ranges;
+  }
+  function listQuotedLines(state, dispatch, listType, ranges) {
+    if (!ranges.every((range) => wrapRangeInList(null, range, listType)))
+      return false;
+    if (!dispatch)
+      return true;
+    const tr = closeHistory(state.tr);
+    for (const range of ranges.reverse()) {
+      const { $from, $to } = splitSelectedLines(state, range.$to, range, tr);
+      if (!wrapRangeInList(tr, $from.blockRange($to), listType))
+        return false;
     }
-    let hasBreak = false;
-    quote.descendants((node) => {
-      if (node.type == schema2.nodes.hard_break)
-        hasBreak = true;
-      return !hasBreak && canSplitLines(node, schema2);
-    });
-    if (!hasBreak)
-      return null;
-    return doc3.resolve(start).blockRange(doc3.resolve(start + quote.content.size));
+    dispatch(tr.scrollIntoView());
+    return true;
   }
   function listSelectedLines(listType) {
     return (state, dispatch) => {
       const { selection } = state;
-      const originalRange = selectAllQuoteRange(state) || selection.$from.blockRange(endOfSelectedLines(state, true));
+      const quotes = selectAllQuoteRanges(state);
+      if (quotes)
+        return listQuotedLines(state, dispatch, listType, quotes);
+      const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
       if (!originalRange)
         return false;
       const { $from, $to, depth: originalDepth } = originalRange;
@@ -17229,9 +17324,8 @@ var DWEditor = (() => {
       const split2 = splitSelectedLines(state, $to, originalRange);
       if (!split2 && !canWrap)
         return false;
-      const tr = split2 || state.tr;
-      const mapped = split2 && mapSelectedLines(tr, selection, $to, $from);
-      const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
+      const tr = split2 ? split2.tr : state.tr;
+      const range = split2 ? split2.$from.blockRange(split2.$to) : originalRange;
       if (!range)
         return false;
       if (!dispatch)
@@ -17326,8 +17420,8 @@ var DWEditor = (() => {
         return true;
       const $end = endOfSelectedLines(state);
       const split2 = splitSelectedLines(state, $end);
-      const tr = split2 || state.tr;
-      if (split2 || $end != state.selection.$to)
+      const tr = split2 ? split2.tr : state.tr;
+      if (!split2 && $end != state.selection.$to)
         mapSelectedLines(tr, state.selection, $end);
       updateBlockStyle(
         tr,
@@ -19029,9 +19123,6 @@ var DWEditor = (() => {
   }
 
   // src/linkstep.js
-  function isAnchor(mark) {
-    return (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a";
-  }
   function hasAnchor(node) {
     if (node.marks.some(isAnchor))
       return true;
@@ -19178,15 +19269,6 @@ var DWEditor = (() => {
   Step.jsonID("dwLinkMarks", LinkMarksStep);
 
   // src/link.js
-  function shareElement(a, b, mark) {
-    const through = (node) => {
-      const at = node.marks.findIndex((m) => m.eq(mark));
-      return at < 0 ? null : node.marks.slice(0, at + 1);
-    };
-    const first = through(a);
-    const second = through(b);
-    return !!first && !!second && Mark.sameSet(first, second);
-  }
   function elementBounds(doc3, pos, mark) {
     const $pos = doc3.resolve(pos);
     const parent = $pos.parent;
@@ -19303,7 +19385,7 @@ var DWEditor = (() => {
     return { href: "", spans };
   }
   function insertLink(state, href) {
-    const mark = state.schema.marks.link.create({ href, identity: newLinkIdentity() });
+    const mark = state.schema.marks.link.create({ href, identity: newMarkIdentity() });
     const node = state.schema.text(href, [mark]);
     const { from: from2, $from } = state.selection;
     const { nodeBefore, nodeAfter } = $from;
@@ -19319,17 +19401,6 @@ var DWEditor = (() => {
     const tr = state.tr.insert(after, node);
     tr.setSelection(TextSelection.create(tr.doc, after + node.nodeSize));
     return tr.scrollIntoView();
-  }
-  function splitOff(mark) {
-    const extra = Object.assign({}, mark.attrs.extra);
-    delete extra.id;
-    delete extra.name;
-    return mark.type.create(
-      Object.assign({}, mark.attrs, {
-        extra: Object.keys(extra).length ? extra : null,
-        identity: newLinkIdentity()
-      })
-    );
   }
   function changeOne(pieces, mark, href, edit) {
     if (href === false) {
@@ -19349,7 +19420,7 @@ var DWEditor = (() => {
         parts.push({ from: from2, to, mark: next });
     });
     parts.forEach((part, i) => {
-      const after = i ? splitOff(part.mark) : part.mark;
+      const after = i ? splitOffMark(part.mark) : part.mark;
       if (after !== mark)
         edit(part.from, part.to, mark, after);
     });
@@ -19381,7 +19452,7 @@ var DWEditor = (() => {
         const marks2 = probe.addToSet(node.marks);
         const outer = marks2.slice(0, marks2.indexOf(probe));
         if (!added || added.to !== from2 || !Mark.sameSet(added.outer, outer))
-          added = { outer, mark: type.create({ href, identity: newLinkIdentity() }) };
+          added = { outer, mark: type.create({ href, identity: newMarkIdentity() }) };
         added.to = to;
         edit(from2, to, null, added.mark);
       });

@@ -358,6 +358,56 @@ test("isolating a line preserves an anchor carried by the preceding hard break",
     }
 });
 
+test("splitting a marked line keeps its identifiers on the first piece only", () => {
+    const source = '<p><a name="jump" class="anchor">First<br><em>Second</em></a><br>' +
+        '<a href="/destination" id="link" title="Destination">Third<br>Fourth</a></p>';
+    const initial = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    for (const [line, before, after] of [
+        ["Second", '<p><a name="jump" class="anchor">First<br></a></p>',
+            '<a class="anchor"><em>Second</em></a>'],
+        ["Fourth", '<p><a name="jump" class="anchor">First<br><em>Second</em></a><br>' +
+            '<a href="/destination" title="Destination" id="link">Third<br></a></p>',
+            '<a href="/destination" title="Destination">Fourth</a>'],
+    ]) {
+        const state = select(initial, line);
+        const result = run(state, setAlignment("center"));
+        const rest = line == "Second" ? '<p><a href="/destination" title="Destination" id="link">Third<br>Fourth</a></p>' : "";
+        assert.equal(html(result), normalized(before + '<p style="text-align: center;">' + after + "</p>" + rest));
+        assert.equal(result.doc.textBetween(result.selection.from, result.selection.to), line);
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+for (const [kind, left, remaining, closing] of [
+    ["ordered spans", '<span class="outer"><span id="jump">', '<span class="outer"><span>', "</span></span>"],
+    ["identical small tags", '<small id="outer"><small id="inner">', "<small><small>", "</small></small>"],
+]) {
+    test(`alignment and undo preserve nested wrappers for ${kind}`, () => {
+        const source = `<p>${left}First<br>Second${closing}</p>`;
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            cursorAfter(state, "Se").selection.from,
+            cursorAfter(state, "Seco").selection.from,
+        )));
+        const result = run(state, setAlignment("center"));
+        assert.equal(html(result), normalized(
+            `<p>${left}First<br>${closing}</p><p style="text-align: center;">${remaining}Second${closing}</p>`,
+        ));
+        result.doc.check();
+        const reopened = importHTML(schema, html(result));
+        assert.equal(reopened.child(1).textContent, "Second", "the saved line is still editable");
+        assert.equal(normalized(exportHTML(schema, reopened)), normalized(html(result)));
+        assert.equal(result.doc.textBetween(result.selection.from, result.selection.to), "co");
+        const restored = run(result, undo);
+        assert.equal(html(restored), normalized(source));
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    });
+}
+
 test("numbering includes a selected horizontal rule before the next paragraph", () => {
     const source = '<p>Intro<br>Chosen</p><hr class="rule"><p>Next<br>Also next</p>';
     let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
@@ -413,6 +463,25 @@ test("list buttons keep a quote-local selection inside the quote", () => {
         assert.ok(restored.doc.eq(state.doc));
         assert.ok(restored.selection.eq(state.selection));
     }
+});
+
+test("numbering a selection ending at the following paragraph stays inside the nested quote", () => {
+    const source = "<blockquote><p>Intro</p><blockquote><p>First<br>Second<br>Third</p>" +
+        "</blockquote></blockquote><p>Outside</p>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Second").selection.from,
+        select(state, "Outside").selection.from,
+    )));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized(
+        "<blockquote><p>Intro</p><blockquote><p>First</p><ol><li>Second</li><li>Third</li></ol>" +
+        "</blockquote></blockquote><p>Outside</p>",
+    ));
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
 });
 
 test("numbering after Select All gives each hard-break line its own item", () => {
@@ -517,6 +586,26 @@ test("numbering after Select All skips the empty line after a trailing hard brea
     assert.ok(restored.doc.eq(state.doc));
     assert.ok(restored.selection.eq(state.selection));
 });
+
+for (const [kind, content] of [
+    ["hard breaks", "<p>First<br>Second</p>"],
+    ["paragraphs", "<p>First</p><p>Second</p>"],
+]) {
+    test(`numbering after Select All keeps introductory and nested ${kind} at their quote levels`, () => {
+        const source = `<blockquote><p>Intro</p><blockquote>${content}</blockquote></blockquote>`;
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history(), trailingNode()] });
+        state = state.apply(appendTrailingParagraph(state).setMeta("addToHistory", false));
+        state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+        const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+        assert.equal(html(result), normalized(
+            "<blockquote><ol><li>Intro</li></ol><blockquote><ol><li>First</li><li>Second</li></ol>" +
+            "</blockquote></blockquote>",
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    });
+}
 
 test("numbering after Select All includes a blank line between consecutive breaks", () => {
     const initial = stateFor("<p>First<br><br></p>");

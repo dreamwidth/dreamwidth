@@ -20,14 +20,7 @@
 
 import { Fragment } from "prosemirror-model";
 import { Step, StepResult } from "prosemirror-transform";
-
-// An <a> without an href, kept as a generic mark.
-export function isAnchor(mark) {
-    return (
-        (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") &&
-        mark.attrs.tag == "a"
-    );
-}
+import { isAnchor } from "./schema.js";
 
 // Whether content is or holds an <a> of its own: a generic mark, or one inside
 // HTML kept verbatim.
