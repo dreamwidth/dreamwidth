@@ -202,7 +202,11 @@
         }
         textarea = area;
 
-        checkbox.addEventListener('change', update);
+        checkbox.addEventListener('change', function () {
+            // A logged-out form starts without an explicit preference.
+            offer.querySelector('input[type="hidden"]').disabled = false;
+            update();
+        });
         // editor.js vetoes or converts in the capture phase, so only committed
         // format changes get here.
         select.addEventListener('change', update);

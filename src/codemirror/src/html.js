@@ -12,14 +12,18 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { htmlLanguage } from "@codemirror/lang-html";
+import { LRLanguage } from "@codemirror/language";
+import { parser } from "@lezer/html";
 
 import { createEditor } from "./common.js";
 
 // Close tags aren't matched against open ones. Tags like <lj user="..."> and
 // <user name="..."> never close, and matching would leave the close tags after
 // them uncolored.
-export const language = htmlLanguage.configure({ dialect: "noMatch" });
+export const language = LRLanguage.define({
+    name: "html",
+    parser: parser.configure({ dialect: "noMatch" }),
+});
 
 export function html(parent, options) {
     return createEditor(parent, { ...options, extensions: language });

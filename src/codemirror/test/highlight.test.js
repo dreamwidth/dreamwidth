@@ -54,3 +54,8 @@ test("attributes and comments that span lines", () => {
         ["comment", "<!-- one\n<b>two</b>\n-->"],
     ]);
 });
+
+test("inline CSS and JavaScript are colored as HTML attribute values", () => {
+    const source = '<p style="color: red" onclick="return false">ordinary text</p>';
+    assert.deepEqual(of(source, "value"), ['"color: red"', '"return false"']);
+});

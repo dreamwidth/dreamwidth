@@ -931,30 +931,42 @@ async function step(name, fn) {
             await page.close();
         });
 
-        await step("logged out: this page only, and the login dialog posts what was typed", async () => {
-            await remember(null, false);
-            const anonymous = await browser.createBrowserContext();
-            const page = await open(anonymous, NEW);
-            assert.equal(await checked(page), false);
-            await toggle(page);
-            await waitMounted(page);
-            assert.equal(choice(), 0, "nothing stored for a page nobody is logged in to");
-            await page.select("#editor", "html_raw0");
-            await write(page, "<p>posted through the login dialog</p>");
-            await page.click('input[name="action:post"]');
-            await page.waitForSelector("#js-post-entry-login input[name=username]", { visible: true });
-            await sleep(500);
-            await page.type("#js-post-entry-login input[name=username]", fixture.user);
-            await page.type("#js-post-entry-login input[name=password]", fixture.password);
-            const sent = await submit(page, "#js-post-entry-login input[type=submit]");
-            assert.deepEqual([field(sent, "event"), field(sent, "editor")],
-                ["<p>posted through the login dialog</p>", "html_raw0"]);
-            const stored = JSON.parse(fixtureRun("--latest", fixture.user));
-            assert.deepEqual([stored.event, stored.editor],
-                ["<p>posted through the login dialog</p>", "html_raw0"]);
-            assert.equal(choice(), 1, "the poster gets the choice made on the form they posted");
-            await anonymous.close();
-        });
+        const loginChoices = [
+            { label: "leave the checkbox alone", stored: true, clicks: 0, expected: 1 },
+            { label: "turn highlighting on", stored: false, clicks: 1, expected: 1 },
+            { label: "turn highlighting on and back off", stored: true, clicks: 2, expected: 0 },
+        ];
+        for (const { label, stored, clicks, expected } of loginChoices) {
+            await step("login dialog: " + label, async () => {
+                await remember(null, stored);
+                const anonymous = await browser.createBrowserContext();
+                try {
+                    const page = await open(anonymous, NEW);
+                    assert.equal(await checked(page), false);
+                    await page.select("#editor", "html_raw0");
+                    for (let i = 0; i < clicks; i++) {
+                        await toggle(page);
+                        if (i === 0) await waitMounted(page);
+                    }
+                    assert.equal(choice(), Number(stored), "the form is still logged out");
+
+                    const body = "<p>posted through the login dialog</p>";
+                    await write(page, body);
+                    await page.click('input[name="action:post"]');
+                    await page.waitForSelector("#js-post-entry-login input[name=username]", { visible: true });
+                    await sleep(500);
+                    await page.type("#js-post-entry-login input[name=username]", fixture.user);
+                    await page.type("#js-post-entry-login input[name=password]", fixture.password);
+                    const sent = await submit(page, "#js-post-entry-login input[type=submit]");
+                    assert.deepEqual([field(sent, "event"), field(sent, "editor")], [body, "html_raw0"]);
+                    const saved = JSON.parse(fixtureRun("--latest", fixture.user));
+                    assert.deepEqual([saved.event, saved.editor], [body, "html_raw0"]);
+                    assert.equal(choice(), expected, "only an explicit choice changes the preference");
+                } finally {
+                    await anonymous.close();
+                }
+            });
+        }
     } finally {
         if (browser) await browser.close();
         deleteFixture("entry-syntax", fixture.user);
