@@ -14540,6 +14540,11 @@ var DWEditor = (() => {
     return decls.length ? { style: formatStyle(decls) } : null;
   }
   var EXTRA = { extra: { default: null } };
+  var linkIdentities = 0;
+  function newLinkIdentity() {
+    return ++linkIdentities;
+  }
+  var drawnLinks = /* @__PURE__ */ new WeakMap();
   function userAttrs(dom) {
     const name = dom.getAttribute("name") || dom.getAttribute("user") || dom.getAttribute("comm");
     if (!name)
@@ -14895,7 +14900,12 @@ var DWEditor = (() => {
       }
     },
     link: {
-      attrs: { href: {}, title: { default: null }, extra: { default: null } },
+      attrs: {
+        href: {},
+        title: { default: null },
+        extra: { default: null },
+        identity: { default: null }
+      },
       inclusive: false,
       parseDOM: [
         {
@@ -14904,7 +14914,8 @@ var DWEditor = (() => {
             return {
               href: dom.getAttribute("href"),
               title: dom.getAttribute("title"),
-              extra: readExtra(dom)
+              extra: readExtra(dom),
+              identity: drawnLinks.get(dom) || newLinkIdentity()
             };
           }
         }
@@ -14913,7 +14924,12 @@ var DWEditor = (() => {
         const attrs = viewAttr({}, "href", mark.attrs.href);
         if (mark.attrs.title)
           attrs.title = mark.attrs.title;
-        return ["a", withExtra(attrs, mark.attrs.extra), 0];
+        const spec = ["a", withExtra(attrs, mark.attrs.extra), 0];
+        if (render.raw)
+          return spec;
+        const drawn = DOMSerializer.renderSpec(document, spec);
+        drawnLinks.set(drawn.dom, mark.attrs.identity);
+        return drawn;
       }
     },
     // Sits inside links, so a colour applied to linked text shows (a link's
@@ -18103,7 +18119,7 @@ var DWEditor = (() => {
 
   // src/dialogs.js
   var dialogCount = 0;
-  function buildDialog(title, fields, strings, setup) {
+  function buildDialog(title, fields, strings, setup, removeLabel) {
     const dialog = document.createElement("dialog");
     dialog.className = "dw-editor-dialog";
     const form = document.createElement("form");
@@ -18163,6 +18179,17 @@ var DWEditor = (() => {
     ok.value = "ok";
     ok.className = "dw-editor-dialog-ok";
     ok.textContent = strings.ok;
+    if (removeLabel) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "dw-editor-dialog-remove";
+      remove.textContent = removeLabel;
+      remove.addEventListener("click", () => {
+        dialog.returnValue = "remove";
+        dialog.close();
+      });
+      buttons.appendChild(remove);
+    }
     buttons.appendChild(cancel);
     buttons.appendChild(ok);
     form.appendChild(buttons);
@@ -18224,7 +18251,10 @@ var DWEditor = (() => {
           values[name] = inputs[name].value.trim();
         });
         dialog.remove();
-        resolve(dialog.returnValue == "ok" ? values : null);
+        if (dialog.returnValue == "remove")
+          resolve({ remove: true });
+        else
+          resolve(dialog.returnValue == "ok" ? values : null);
       });
       dialog.showModal();
       const first = fields.find((f) => !f.value) || fields[0];
@@ -18234,12 +18264,24 @@ var DWEditor = (() => {
         setTimeout(focus2, 0);
     });
   }
-  function linkDialog(strings, href) {
+  function linkDialog(strings, current) {
+    let input, shown;
     return buildDialog(
-      strings.linkTitle,
-      [{ name: "href", label: strings.linkUrl, value: href, required: true }],
-      strings
-    ).then((values) => values && values.href);
+      current ? strings.linkEditTitle : strings.linkTitle,
+      [{ name: "href", label: strings.linkUrl, value: current && current.href, required: true }],
+      strings,
+      (inputs) => {
+        input = inputs.href;
+        shown = input.value;
+      },
+      current && strings.linkRemove
+    ).then((values) => {
+      if (!values)
+        return null;
+      if (values.remove)
+        return false;
+      return input.value === shown ? null : values.href;
+    });
   }
   function imageDialog(strings, current) {
     const values = current || {};
@@ -18896,6 +18938,392 @@ var DWEditor = (() => {
     });
   }
 
+  // src/linkstep.js
+  function isAnchor(mark) {
+    return (mark.type.name == "html_mark" || mark.type.name == "html_mark_inner") && mark.attrs.tag == "a";
+  }
+  function hasAnchor(node) {
+    if (node.marks.some(isAnchor))
+      return true;
+    if (node.type.name != "html_inline")
+      return false;
+    const template = document.createElement("template");
+    template.innerHTML = node.attrs.html;
+    return !!template.content.querySelector("a");
+  }
+  function addEdit(edits, from2, to, before, after) {
+    const same = (a, b) => a === b || !!a && !!b && a.eq(b);
+    const last = edits[edits.length - 1];
+    if (last && last.to === from2 && same(last.before, before) && same(last.after, after))
+      last.to = to;
+    else
+      edits.push({ from: from2, to, before, after });
+  }
+  function changesTo(node, pos, edits, first) {
+    const type = (edits[first].before || edits[first].after).type;
+    const mark = type.isInSet(node.marks) || null;
+    const end = pos + node.nodeSize;
+    if (!mark && hasAnchor(node))
+      return [];
+    const changes = [];
+    for (let i = first; i < edits.length && edits[i].from < end; i++) {
+      const { from: from2, to, before, after } = edits[i];
+      if (before ? mark && before.eq(mark) : !mark) {
+        changes.push({ from: Math.max(from2, pos), to: Math.min(to, end), before, after });
+      }
+    }
+    return changes;
+  }
+  function remark(node, pos, changes) {
+    if (!changes.length)
+      return [node];
+    const end = pos + node.nodeSize;
+    const parts = [];
+    let done = pos;
+    changes.forEach(({ from: from2, to, before, after }) => {
+      if (done < from2)
+        parts.push(node.cut(done - pos, from2 - pos));
+      const part = from2 == pos && to == end ? node : node.cut(from2 - pos, to - pos);
+      const marks2 = after ? after.addToSet(node.marks) : before.removeFromSet(node.marks);
+      parts.push(part.mark(marks2));
+      done = to;
+    });
+    if (done < end)
+      parts.push(node.cut(done - pos, end - pos));
+    return parts;
+  }
+  function walkChanges(doc3, edits, visit2) {
+    if (!edits.length)
+      return doc3;
+    const type = (edits[0].before || edits[0].after).type;
+    let next = 0;
+    const rebuild = (parent, start) => {
+      const marks2 = parent.inlineContent && parent.type.allowsMarkType(type);
+      const children = [];
+      let changed = false;
+      let pos = start;
+      for (let i = 0; i < parent.childCount; i++) {
+        const child = parent.child(i);
+        const end = pos + child.nodeSize;
+        while (next < edits.length && edits[next].to <= pos)
+          next++;
+        let parts = [child];
+        if (next < edits.length && edits[next].from < end) {
+          if (!child.isInline)
+            parts = [rebuild(child, pos + 1)];
+          else if (marks2) {
+            const changes = changesTo(child, pos, edits, next);
+            parts = visit2(child, pos, changes);
+          }
+        }
+        if (parts.length > 1 || parts[0] !== child)
+          changed = true;
+        for (const part of parts)
+          children.push(part);
+        pos = end;
+      }
+      return changed ? parent.copy(Fragment.fromArray(children)) : parent;
+    };
+    return rebuild(doc3, 0);
+  }
+  var LinkMarksStep = class _LinkMarksStep extends Step {
+    // edits: { from, to, before, after } in document order and not overlapping,
+    // where before and after are link marks, or null for no link. Content in
+    // the range whose link is before gets after instead.
+    constructor(edits) {
+      super();
+      this.edits = edits;
+    }
+    apply(doc3) {
+      const { edits } = this;
+      if (edits.length && edits[edits.length - 1].to > doc3.content.size)
+        return StepResult.fail("Link change beyond the end of the document");
+      return StepResult.ok(walkChanges(doc3, edits, remark));
+    }
+    // doc is the document before this step. The inverse takes in only what the
+    // step changes there, so that content it passed over is passed over again.
+    invert(doc3) {
+      const inverse = [];
+      walkChanges(doc3, this.edits, (node, pos, changes) => {
+        changes.forEach(({ from: from2, to, before, after }) => {
+          addEdit(inverse, from2, to, after, before);
+        });
+        return [node];
+      });
+      return new _LinkMarksStep(inverse);
+    }
+    // Like the stock mark steps, include insertions inside the range and
+    // exclude insertions just outside it.
+    map(mapping) {
+      const edits = [];
+      for (const edit of this.edits) {
+        const from2 = mapping.map(edit.from, 1);
+        const to = mapping.map(edit.to, -1);
+        if (from2 < to)
+          edits.push({ ...edit, from: from2, to });
+      }
+      return edits.length ? new _LinkMarksStep(edits) : null;
+    }
+    toJSON() {
+      return {
+        stepType: "dwLinkMarks",
+        edits: this.edits.map(
+          (edit) => Object.assign({}, edit, {
+            before: edit.before && edit.before.toJSON(),
+            after: edit.after && edit.after.toJSON()
+          })
+        )
+      };
+    }
+    static fromJSON(schema2, json) {
+      const mark = (value) => value ? schema2.markFromJSON(value) : null;
+      const isRange = (r) => typeof r.from == "number" && typeof r.to == "number";
+      if (!Array.isArray(json.edits) || !json.edits.every((e) => isRange(e) && (e.before || e.after)))
+        throw new RangeError("Invalid input for LinkMarksStep.fromJSON");
+      return new _LinkMarksStep(
+        json.edits.map((e) => ({ ...e, before: mark(e.before), after: mark(e.after) }))
+      );
+    }
+  };
+  Step.jsonID("dwLinkMarks", LinkMarksStep);
+
+  // src/link.js
+  function shareElement(a, b, mark) {
+    const through = (node) => {
+      const at = node.marks.findIndex((m) => m.eq(mark));
+      return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+  }
+  function elementBounds(doc3, pos, mark) {
+    const $pos = doc3.resolve(pos);
+    const parent = $pos.parent;
+    let first = $pos.index();
+    let last = first;
+    while (first > 0 && shareElement(parent.child(first - 1), parent.child(first), mark))
+      first--;
+    while (last + 1 < parent.childCount && shareElement(parent.child(last), parent.child(last + 1), mark))
+      last++;
+    let from2 = $pos.start();
+    for (let i = 0; i < first; i++)
+      from2 += parent.child(i).nodeSize;
+    let to = from2;
+    for (let i = first; i <= last; i++)
+      to += parent.child(i).nodeSize;
+    return { from: from2, to };
+  }
+  function wholeLink(doc3, pos, mark) {
+    const { from: from2, to } = elementBounds(doc3, pos, mark);
+    return { href: mark.attrs.href, spans: [{ from: from2, to, mark }] };
+  }
+  function orderedRanges(selection) {
+    return selection.ranges.slice().sort((a, b) => a.$from.pos - b.$from.pos);
+  }
+  function cutAtRanges(block, start, ranges, next) {
+    const pieces = [];
+    let pos = start;
+    for (let i = 0; i < block.childCount; i++) {
+      const node = block.child(i);
+      const end = pos + node.nodeSize;
+      let done = pos;
+      while (next < ranges.length && ranges[next].from < end) {
+        const from2 = Math.max(ranges[next].from, done);
+        const to = Math.min(ranges[next].to, end);
+        if (from2 < to) {
+          if (done < from2)
+            pieces.push({ from: done, to: from2, node, selected: false });
+          pieces.push({ from: from2, to, node, selected: true });
+          done = to;
+        }
+        if (ranges[next].to > end)
+          break;
+        next++;
+      }
+      if (done < end)
+        pieces.push({ from: done, to: end, node, selected: false });
+      pos = end;
+    }
+    return pieces;
+  }
+  function eachTextblock(doc3, type, ranges, visit2) {
+    let next = 0;
+    const walk2 = (parent, start) => {
+      let pos = start;
+      for (let i = 0; i < parent.childCount && next < ranges.length; i++) {
+        const child = parent.child(i);
+        const end = pos + child.nodeSize;
+        while (next < ranges.length && ranges[next].to <= pos)
+          next++;
+        if (next < ranges.length && ranges[next].from < end) {
+          if (!child.inlineContent)
+            walk2(child, pos + 1);
+          else if (child.type.allowsMarkType(type))
+            visit2(cutAtRanges(child, pos + 1, ranges, next));
+        }
+        pos = end;
+      }
+    };
+    walk2(doc3, 0);
+  }
+  function linkSpans(doc3, type, ranges) {
+    const spans = [];
+    eachTextblock(
+      doc3,
+      type,
+      ranges,
+      (pieces) => pieces.forEach(({ from: from2, to, node, selected }) => {
+        if (!selected)
+          return;
+        const mark = type.isInSet(node.marks) || null;
+        const last = spans[spans.length - 1];
+        if (last && last.to === from2 && (mark ? shareElement(last.node, node, mark) : !last.mark)) {
+          last.to = to;
+          last.node = node;
+        } else {
+          spans.push({ from: from2, to, mark, node });
+        }
+      })
+    );
+    return spans;
+  }
+  function selectedLinks(state) {
+    const type = state.schema.marks.link;
+    const { doc: doc3, selection } = state;
+    if (selection.empty) {
+      const { nodeBefore, nodeAfter } = selection.$from;
+      const mark2 = nodeAfter && type.isInSet(nodeAfter.marks);
+      return mark2 && nodeBefore && shareElement(nodeBefore, nodeAfter, mark2) ? wholeLink(doc3, selection.from, mark2) : null;
+    }
+    const ranges = orderedRanges(selection).map(({ $from, $to }) => ({
+      from: $from.pos,
+      to: $to.pos
+    }));
+    const spans = linkSpans(doc3, type, ranges);
+    if (!spans.some((span) => span.mark))
+      return null;
+    const { from: from2, mark } = spans[0];
+    if (mark && selection.ranges.length == 1) {
+      const whole = wholeLink(doc3, from2, mark);
+      const [bounds] = whole.spans;
+      if (selection.from >= bounds.from && selection.to <= bounds.to)
+        return whole;
+    }
+    return { href: "", spans };
+  }
+  function insertLink(state, href) {
+    const mark = state.schema.marks.link.create({ href, identity: newLinkIdentity() });
+    const node = state.schema.text(href, [mark]);
+    const { from: from2, $from } = state.selection;
+    const { nodeBefore, nodeAfter } = $from;
+    let after = 0;
+    if (nodeBefore && nodeAfter) {
+      nodeAfter.marks.forEach((mark2) => {
+        if (isAnchor(mark2) && shareElement(nodeBefore, nodeAfter, mark2))
+          after = Math.max(after, elementBounds(state.doc, from2, mark2).to);
+      });
+    }
+    if (!after)
+      return state.tr.replaceSelectionWith(node, false);
+    const tr = state.tr.insert(after, node);
+    tr.setSelection(TextSelection.create(tr.doc, after + node.nodeSize));
+    return tr.scrollIntoView();
+  }
+  function splitOff(mark) {
+    const extra = Object.assign({}, mark.attrs.extra);
+    delete extra.id;
+    delete extra.name;
+    return mark.type.create(
+      Object.assign({}, mark.attrs, {
+        extra: Object.keys(extra).length ? extra : null,
+        identity: newLinkIdentity()
+      })
+    );
+  }
+  function changeOne(pieces, mark, href, edit) {
+    if (href === false) {
+      pieces.forEach(({ from: from2, to, selected }) => selected && edit(from2, to, mark, null));
+      return;
+    }
+    if (href === mark.attrs.href || !pieces.some((piece) => piece.selected))
+      return;
+    const target = mark.type.create(Object.assign({}, mark.attrs, { href }));
+    const parts = [];
+    pieces.forEach(({ from: from2, to, node, selected }) => {
+      const next = selected && !hasAnchor(node) ? target : mark;
+      const last = parts[parts.length - 1];
+      if (last && last.mark === next)
+        last.to = to;
+      else
+        parts.push({ from: from2, to, mark: next });
+    });
+    parts.forEach((part, i) => {
+      const after = i ? splitOff(part.mark) : part.mark;
+      if (after !== mark)
+        edit(part.from, part.to, mark, after);
+    });
+  }
+  function planLinks(doc3, type, ranges, href) {
+    const edits = [];
+    const edit = (from2, to, before, after) => addEdit(edits, from2, to, before, after);
+    const probe = type.create({ href: "" });
+    eachTextblock(doc3, type, ranges, (pieces) => {
+      let link = [];
+      let added = null;
+      const endLink = () => {
+        if (link.length)
+          changeOne(link, type.isInSet(link[0].node.marks), href, edit);
+        link = [];
+      };
+      pieces.forEach((piece) => {
+        const { from: from2, to, node, selected } = piece;
+        const mark = type.isInSet(node.marks);
+        if (mark) {
+          if (link.length && !shareElement(link[link.length - 1].node, node, mark))
+            endLink();
+          link.push(piece);
+          return;
+        }
+        endLink();
+        if (href === false || !selected || hasAnchor(node))
+          return;
+        const marks2 = probe.addToSet(node.marks);
+        const outer = marks2.slice(0, marks2.indexOf(probe));
+        if (!added || added.to !== from2 || !Mark.sameSet(added.outer, outer))
+          added = { outer, mark: type.create({ href, identity: newLinkIdentity() }) };
+        added.to = to;
+        edit(from2, to, null, added.mark);
+      });
+      endLink();
+    });
+    return edits;
+  }
+  function applyLinks(state, ranges, href) {
+    const edits = planLinks(state.doc, state.schema.marks.link, ranges, href);
+    return edits.length ? state.tr.step(new LinkMarksStep(edits)) : state.tr;
+  }
+  function changeLinks(state, links, href) {
+    return applyLinks(state, links.spans, href);
+  }
+  function linkSelection(state, href) {
+    const unlink = !!selectedLinks(state);
+    const ranges = orderedRanges(state.selection).map(({ $from, $to }) => {
+      let from2 = $from.pos;
+      let to = $to.pos;
+      const start = $from.nodeAfter;
+      const end = $to.nodeBefore;
+      const before = start && start.isText ? /^\s*/.exec(start.text)[0].length : 0;
+      const after = end && end.isText ? /\s*$/.exec(end.text)[0].length : 0;
+      if (!unlink && from2 + before < to) {
+        from2 += before;
+        to -= after;
+      }
+      return { from: from2, to };
+    });
+    return applyLinks(state, ranges, unlink ? false : href).scrollIntoView();
+  }
+
   // src/menu.js
   function icon(paths) {
     return '<svg class="dw-editor-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>";
@@ -18924,25 +19352,21 @@ var DWEditor = (() => {
       return !!type.isInSet(state.storedMarks || $from.marks());
     return state.doc.rangeHasMark(from2, to, type);
   }
-  function makeEditLink(schema2, strings) {
+  function makeEditLink(strings) {
     return function(state, dispatch, view) {
-      const type = schema2.marks.link;
-      if (markActive(state, type)) {
-        if (dispatch)
-          toggleMark(type)(state, dispatch);
-        return true;
-      }
+      const links = selectedLinks(state);
       if (!dispatch)
-        return !state.selection.$from.parent.type.spec.code;
-      linkDialog(strings).then((href) => {
-        if (!href)
+        return !!links || !state.selection.$from.parent.type.spec.code;
+      linkDialog(strings, links).then((href) => {
+        if (view.isDestroyed)
           return;
         const current = view.state;
-        if (current.selection.empty) {
-          const node = schema2.text(href, [type.create({ href })]);
-          view.dispatch(current.tr.replaceSelectionWith(node, false));
-        } else {
-          toggleMark(type, { href })(current, view.dispatch);
+        if (links) {
+          if ((href || href === false) && current.doc === state.doc)
+            view.dispatch(changeLinks(current, links, href));
+        } else if (href) {
+          const empty2 = current.selection.empty;
+          view.dispatch(empty2 ? insertLink(current, href) : linkSelection(current, href));
         }
         view.focus();
       });
@@ -19061,7 +19485,7 @@ var DWEditor = (() => {
     const comment = isCommentProfile(options.profile);
     const anon = options.profile == "anon";
     const noMargins = () => comment;
-    const editLink = makeEditLink(schema2, strings);
+    const editLink = makeEditLink(strings);
     const insertImage2 = makeInsertImage(schema2, strings, options.onImage);
     const editImage = (state, dispatch, view) => imageSelected(state) && insertImage2(state, dispatch, view);
     const dom = document.createElement("div");
@@ -19098,6 +19522,12 @@ var DWEditor = (() => {
         btn.disabled = !spec.command(view.state, null, view);
         if (spec.active)
           btn.setAttribute("aria-pressed", spec.active(view.state) ? "true" : "false");
+        if (spec.editing) {
+          const editing = spec.editing(view.state);
+          btn.classList.toggle("dw-editor-button-editing", editing);
+          btn.title = editing ? spec.editTitle : spec.title;
+          btn.setAttribute("aria-label", btn.title);
+        }
       });
     }
     function addColorPicker(group2, spec) {
@@ -19408,7 +19838,8 @@ var DWEditor = (() => {
       title: strings.link,
       html: ICONS.link,
       command: editLink,
-      active: (state) => markActive(state, schema2.marks.link),
+      editing: (state) => !!selectedLinks(state),
+      editTitle: strings.linkEditTitle,
       opensDialog: true
     });
     addButton(group, {
@@ -19967,6 +20398,8 @@ var DWEditor = (() => {
     ok: "OK",
     linkTitle: "Add link",
     linkUrl: "URL",
+    linkEditTitle: "Edit link",
+    linkRemove: "Remove link",
     imageTitle: "Add image",
     imageUrl: "Image URL",
     imageAlt: "Alt text",

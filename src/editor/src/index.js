@@ -130,6 +130,8 @@ const DEFAULT_STRINGS = {
     ok: "OK",
     linkTitle: "Add link",
     linkUrl: "URL",
+    linkEditTitle: "Edit link",
+    linkRemove: "Remove link",
     imageTitle: "Add image",
     imageUrl: "Image URL",
     imageAlt: "Alt text",
