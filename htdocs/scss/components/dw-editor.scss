@@ -297,18 +297,20 @@ img.ProseMirror-separator {
 
 .dw-editor-toolbar {
     position: relative;
-    display: flex;
-    flex-wrap: nowrap; // one row; what doesn't fit goes in the More panel...
-    align-items: center;
-    gap: 2px;
     padding: 4px;
     border-bottom: 1px solid var(--dw-editor-line, GrayText);
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border-radius: 3px 3px 0 0;
 }
 
-// ...except on a wide screen, where it wraps onto more rows.
-.dw-editor-toolbar.dw-editor-toolbar-wrap {
+.dw-editor-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+// On a wide screen the main row can wrap instead of using the More panel.
+.dw-editor-toolbar-wrap {
     flex-wrap: wrap;
     row-gap: 4px;
 }
@@ -397,8 +399,7 @@ img.ProseMirror-separator {
     outline-offset: -1px;
 }
 
-/* The More button and the panel holding the groups that didn't fit. The
- * panel hangs from the whole toolbar, so it's never wider than the editor. */
+/* The More button and the panel holding the groups that didn't fit. */
 .dw-editor-more {
     margin-left: auto;
     flex: none;
@@ -410,11 +411,6 @@ img.ProseMirror-separator {
 }
 
 .dw-editor-more-panel {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    z-index: 20;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 0;
@@ -423,7 +419,6 @@ img.ProseMirror-separator {
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border: 1px solid var(--dw-editor-border, GrayText);
     border-radius: 4px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
 }
 
 .dw-editor-toolbar-group {

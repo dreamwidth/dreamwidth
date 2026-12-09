@@ -20,12 +20,12 @@ import { normalized } from "./helpers.js";
 
 const { mount, unmount, getHTML } = await import("../src/index.js");
 
-test("a button used from the More panel closes it; a menu button leaves it open", () => {
+test("More stays open in the editor and closes on toggle, outside interaction or command", () => {
     const textarea = document.createElement("textarea");
     textarea.id = "more-test";
     textarea.value = "<p>text</p>";
     document.body.appendChild(textarea);
-    mount("more-test");
+    const { view } = mount("more-test");
 
     // jsdom has no layout, so put groups in the panel the way a narrow
     // toolbar would.
@@ -40,6 +40,16 @@ test("a button used from the More panel closes it; a menu button leaves it open"
 
     moreBtn.click();
     assert.equal(panel.hidden, false);
+    // Exercise document capture without invoking ProseMirror's hit-testing in jsdom.
+    view.dom.querySelector("p").dispatchEvent(new window.MouseEvent("mousedown"));
+    assert.equal(panel.hidden, false, "clicking in the text keeps the panel open");
+    moreBtn.click();
+    assert.equal(panel.hidden, true, "the toggle closes the panel");
+    moreBtn.click();
+    textarea.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+    assert.equal(panel.hidden, true, "clicking outside the editor closes the panel");
+
+    moreBtn.click();
     panel.querySelector(".dw-editor-dropdown-button[title='Alignment']").click();
     assert.equal(panel.hidden, false, "opening a menu in the panel keeps it open");
 
