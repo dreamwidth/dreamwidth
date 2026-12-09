@@ -228,12 +228,16 @@ var string header_background_height;
     }
 
 var string headerimage_area_height;
-    if ($*image_foreground_header_height > 0) {
-        $headerimage_area_height = """
-            min-height: """ + $*image_foreground_header_height + """px;""";
+    var string headerimage_ratio;
+    if ($*image_foreground_header_width > 0 and $*image_foreground_header_height > 0) {
+        $headerimage_ratio = """
+            height: auto;
+            aspect-ratio: $*image_foreground_header_width / $*image_foreground_header_height;""";
     }
     var string header_margintop;
-    if ($*image_foreground_header_height > 0 and $*image_foreground_header_position == "inline" ) {
+    if ($*image_foreground_header_height > 0 and $*image_foreground_header_position == "inline") {
+        $headerimage_area_height = """
+            min-height: """ + $*image_foreground_header_height + """px;""";
         $header_margintop = """
             margin-top: -""" + $*image_foreground_header_height + """px;""";
     }
@@ -345,6 +349,7 @@ body {
 #canvas {
     position: relative;
     width: $*content_size;
+    max-width: 100%;
     margin-left:auto;
     margin-right:auto;
     }
@@ -391,6 +396,11 @@ $header_margintop }
     padding-top: -0.5em;
     $headerimage_area_height
     text-align: $*image_foreground_header_alignment;
+    }
+
+.header-image img {
+    max-width: 100%;
+    $headerimage_ratio
     }
 
 h1#title a {

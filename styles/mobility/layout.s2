@@ -202,6 +202,7 @@ function print_stylesheet () {
     /* Page element positioning */
     #canvas {
         margin: 0 auto; 
+        width: calc(100% - 16px);
         max-width: $*content_width;
         text-align: left; 
     }
@@ -623,7 +624,6 @@ function print_stylesheet () {
 
         body #canvas {
             max-width: none;
-            padding: 0 8px;
         }
 
         .entry { padding: .5em; }

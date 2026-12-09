@@ -51,6 +51,14 @@ sub check_mobile_breakpoint {
     local $S2::pout_s = $S2::pout;
     S2::run_code( $ctx, 'print_stylesheet()' );
 
+    if ( $label eq 'mobility' ) {
+        like(
+            $css,
+            qr/^\s*#canvas\s*\{[^}]*width:\s*calc\(100% - 16px\);/m,
+            'mobility: compact page gutters outside the column breakpoint'
+        );
+    }
+
     my ($medium_width) =
         S2::run_function( $ctx, 'generate_medium_media_query()' ) =~ /\(min-width: ([^)]+)\)/;
     my ( $small_width, $mobile );
@@ -84,11 +92,13 @@ for my $layout (qw(mobility modular)) {
 
     my $ctx   = S2::make_context( 1, 2 );
     my $rules = check_mobile_breakpoint( $ctx, $layout eq 'mobility' ? '30em' : '45em', $layout );
-    like(
-        $rules->{'body #canvas'} // '',
-        qr/padding:\s*0 8px;/,
-        "$layout: compact fixed page gutters on mobile"
-    );
+    if ( $layout eq 'modular' ) {
+        like(
+            $rules->{'body #canvas'} // '',
+            qr/padding:\s*0 8px;/,
+            "$layout: compact fixed page gutters on mobile"
+        );
+    }
     like( $rules->{'.comment-wrapper'} // '',
         qr/min-width:\s*0;/, "$layout: nested comment wrappers can shrink on mobile" );
 
