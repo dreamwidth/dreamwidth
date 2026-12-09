@@ -21,7 +21,7 @@ use warnings;
 
 use LJ::Feed;
 use LJ::SynSuck;
-use HTTP::Message;
+use HTTP::Request;
 use URI;
 
 use DW::Routing;
@@ -30,6 +30,15 @@ use DW::Controller;
 
 DW::Routing->register_string( '/feeds/index', \&index_handler, app => 1 );
 DW::Routing->register_string( '/feeds/list',  \&list_handler,  app => 1 );
+
+sub _existing_feed {
+    my ($url) = @_;
+    my $row = LJ::Feed::synrow_select( url => $url );
+    return $row if $row;
+
+    my $https = LJ::SynSuck::https_feed_url($url);
+    return $https ? LJ::Feed::synrow_select( url => $https ) : undef;
+}
 
 sub index_handler {
     my ( $ok, $rv ) = controller( form_auth => 1 );
@@ -98,7 +107,7 @@ sub index_handler {
 
         if ($url) {
 
-            $su = LJ::Feed::synrow_select( url => $url );
+            $su = _existing_feed($url);
 
             unless ($su) {
 
@@ -116,14 +125,14 @@ sub index_handler {
 
                 # create a safeagent to fetch the feed for validation purposes
                 my $max_size = LJ::SynSuck::max_size();
-                my $ua       = LJ::get_useragent(
+                my $ua       = LJ::SynSuck::feed_useragent(
                     role     => 'syn_new',
                     max_size => $max_size
                 );
                 $ua->agent("$LJ::SITENAME ($LJ::ADMIN_EMAIL; Initial check)");
 
-                my $can_accept = HTTP::Message::decodable;
-                my $res        = $ua->get( $url, 'Accept-Encoding' => $can_accept );
+                my ( $res, $https ) =
+                    LJ::SynSuck::fetch_feed( $ua, HTTP::Request->new( GET => $url ) );
                 my $content =
                       $res && $res->is_success
                     ? $res->decoded_content( charset => 'none' )
@@ -166,7 +175,7 @@ sub index_handler {
                 # Did we find a link to the real feed? If so, grab it.
 
                 if ( $syn_url ne $url ) {
-                    my $adu = LJ::Feed::synrow_select( url => $syn_url );
+                    my $adu = _existing_feed($syn_url);
 
                     return $r->redirect(
                         LJ::create_url(
@@ -174,14 +183,20 @@ sub index_handler {
                         )
                     ) if $adu;
 
-                    $res     = $ua->get($syn_url);
-                    $content = $res && $res->is_success ? $res->content : "";
+                    ( $res, $https ) =
+                        LJ::SynSuck::fetch_feed( $ua, HTTP::Request->new( GET => $syn_url ) );
+                    $content = $res->is_success ? $res->decoded_content( charset => 'none' ) : "";
                 }
 
                 # check whatever we did get for validity (or pseudo-validity)
                 # Must have a <[?:]rss <[?:]feed (for Atom support) <[?:]RDF
                 return error_ml('/feeds/index.tt.invalid.notrss.text')
                     unless $content =~ m/<(\w+:)?(?:rss|feed|RDF)/;
+
+                if ($https) {
+                    my ( undef, $parsed ) = LJ::SynSuck::parse_items_from_feed( $content, 1 );
+                    $syn_url = $https if $parsed->{feed};
+                }
 
                 # before we try to create the account, make
                 # sure that the name is not already in use
