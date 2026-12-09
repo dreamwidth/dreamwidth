@@ -32,7 +32,7 @@ code that keeps working in them.
 | Tier | Browsers | What we promise |
 |---|---|---|
 | **Full** | Chrome and Edge 109+, Firefox 115+, Safari 15.6+ (including iOS) | Everything works and looks as designed |
-| **Works** | Older engines back to about 2017: Waterfox Classic, Pale Moon, Basilisk and SeaMonkey (Firefox 52–56 Gecko); Safari 12–14 on older iPhones, iPads and Macs; Chromium-based browsers from Chrome 60 | Every feature works. Pages may look different: spacing, focus rings and similar details can be lost |
+| **Works** | Older engines back to about 2017: Waterfox Classic, Pale Moon, Basilisk and SeaMonkey (Firefox 52–56 Gecko); Safari 12–15.5 on older iPhones, iPads and Macs; Chromium-based browsers from Chrome 60 | Every feature works. Pages may look different: spacing, focus rings and similar details can be lost |
 | **Readable** | Anything older, including Internet Explorer 11 | Content can be read; nothing else is guaranteed |
 
 The **Full** cutoffs are the newest versions that groups who can't upgrade are stuck on:
@@ -45,49 +45,25 @@ New front-end code must meet the **Works** promise: a newer feature is fine when
 something looks, never when it stops something from working. Check changes in an old engine with
 [OLD-BROWSERS.md](OLD-BROWSERS.md).
 
-## CSS
+## Writing front-end code
+
+Check each CSS or JavaScript feature you use against the tiers above, using [caniuse.com](https://caniuse.com) or
+MDN. Anything the **Full** tier lacks can't be relied on. Anything the **Works** tier lacks may only affect how a
+page looks: a missing feature can cost spacing or polish there, never a working feature.
+
+Some unsupported features don't fail gracefully, and those are the ones to watch:
+
+- **JavaScript syntax.** One piece of syntax an old browser can't parse, such as `?.`, stops the whole file, not just
+  that line. This applies to the files browsers load: our own scripts are served as written, while bundled code like
+  the editor is checked as built.
+- **CSS that hides whole blocks.** Old browsers drop everything inside `@layer` or a native nested rule, not just the
+  new syntax.
 
 New styles go in plain CSS. The site's SCSS is being phased out, so don't add new SCSS files or grow existing ones
 beyond what a fix needs.
-
-- **Use freely:**
-  - custom properties (CSS variables), flexbox, grid with `grid-gap`
-  - `calc()`, `position: sticky`, `object-fit`
-  - `:focus-within`
-  - `min-width` and `max-width` media queries
-- **Use only where losing it is cosmetic:**
-  - `gap` on flex layouts, and the unprefixed `gap` on grids
-  - `:is()` and `:where()`
-  - `clamp()`, `min()` and `max()`
-  - `inset` and `aspect-ratio`
-  - `:focus-visible`
-  - shorthand logical properties such as `margin-inline`
-  - `prefers-color-scheme`
-- **Don't use:**
-  - native CSS nesting: write flat rules
-  - `@layer`: old browsers drop everything inside it
-  - `:has()`, container queries, `color-mix()` and relative colour syntax, none of which the **Full** tier
-    fully supports
-  - range media queries such as `(width >= 40em)`
 
 Layout changes at these widths. Don't add new ones without a reason:
 
 - **Small:** up to 40em (640px)
 - **Medium:** 40.0625em to 64em (641–1024px)
 - **Large:** 64.0625em (1025px) and up
-
-## JavaScript
-
-Development builds aren't minified or transpiled, so the scripts we write are the scripts browsers run.
-
-- **Don't use syntax Firefox 56 can't parse.** A syntax error stops the whole file, not one feature:
-  - optional chaining (`?.`) and nullish coalescing (`??`)
-  - class fields and private members (`#name`)
-  - regular-expression lookbehind and named groups
-  - `import` and `export`: don't rely on ES modules to load a script
-- **Use these freely:** `fetch`, Promises, `async`/`await`, `IntersectionObserver`, `Element.closest()` and
-  `NodeList.forEach()`.
-- **Feature-detect newer APIs and keep a working fallback:**
-  - `<dialog>` and `showModal()`
-  - `ResizeObserver`
-  - `Array.prototype.flat()`, `Object.fromEntries()`, `String.prototype.replaceAll()` and anything newer
