@@ -162,6 +162,11 @@ subtest 'Static and concatenated responses negotiate gzip' => sub {
                 qr/\bAccept-Encoding\b/i, 'Identity fallback still varies by encoding' );
         }
 
+        my $deflate =
+            $cb->( GET '/stc/lj_base.css', 'Accept-Encoding' => 'gzip;q=0, deflate, identity;q=0' );
+        is( $deflate->header('Content-Encoding'),
+            'deflate', 'Deflate is used when gzip is refused' );
+
         my $image = '/img/CloseButton.gif';
         my $plain = $cb->( GET $image );
         my $gzip  = $cb->( GET $image, 'Accept-Encoding' => 'gzip' );

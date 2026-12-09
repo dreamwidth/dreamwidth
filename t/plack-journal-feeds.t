@@ -30,10 +30,11 @@ my $entry = $u->t_post_fake_entry(
     subject => 'Adapter feed subject',
     event   => 'Adapter feed body',
 );
-local $LJ::USER_DOMAIN         = 'example.org';
-local $LJ::DOMAIN_WEB          = 'www.example.org';
-local $LJ::DOMAIN              = 'example.org';
-local $LJ::CAP_DEF{userdomain} = 1;
+local $LJ::USER_DOMAIN                  = 'example.org';
+local $LJ::DOMAIN_WEB                   = 'www.example.org';
+local $LJ::DOMAIN                       = 'example.org';
+local $LJ::CAP_DEF{userdomain}          = 1;
+local $LJ::CAP{1}->{friendsfriendsview} = 1;
 my $journal = 'http://' . $u->user . '.example.org';
 my $base    = "$journal/data";
 
@@ -67,6 +68,28 @@ test_psgi $app, sub {
         is( $conditional->content, '',  "$feed not-modified response has no body" );
         like( $conditional->header('Vary') // '',
             qr/\bAccept-Encoding\b/i, "$feed not-modified response still varies by encoding" );
+    }
+
+    # Warm the shared S2 style before reading its modification time.
+    $cb->( GET "$journal/res/0/stylesheet" );
+    for my $path ( '/res/0/stylesheet', '/read', '/network' ) {
+        my $res = $cb->( GET "$journal$path", 'Accept-Encoding' => 'gzip' );
+        is( $res->code,                       200,    "$path responds successfully" );
+        is( $res->header('Content-Encoding'), 'gzip', "$path negotiates gzip" );
+        my $modified = $res->header('Last-Modified');
+        ok( $modified, "$path has a last-modified time" ) or next;
+
+        # Reading and network pages revalidate against the current time bucket.
+        $modified = LJ::time_to_http( time() + 60 ) unless $path =~ m{/stylesheet$};
+        my $conditional = $cb->(
+            GET "$journal$path",
+            'Accept-Encoding'   => 'gzip',
+            'If-Modified-Since' => $modified,
+        );
+        is( $conditional->code, 304, "$path conditional request returns not-modified status" );
+        is( length( $conditional->content ), 0, "$path not-modified response has no body" );
+        like( $conditional->header('Vary') // '',
+            qr/\bAccept-Encoding\b/i, "$path not-modified response still varies by encoding" );
     }
 
     my $gzip = $cb->( GET "$journal/", 'Accept-Encoding' => 'gzip' );

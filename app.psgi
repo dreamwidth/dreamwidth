@@ -268,15 +268,16 @@ builder {
     enable 'ContentLength';
 
     # Deflater 0.14 picks gzip before deflate without checking quality values.
-    # Use its no-compress flag for an explicitly refused coding to keep Vary.
+    # Leave refused codings out of the list it negotiates.
     enable sub {
         my $app = shift;
         return sub {
             my ($env) = @_;
-            my $accept = $env->{HTTP_ACCEPT_ENCODING} // '';
-            my $coding = $accept =~ /\bgzip\b/ ? 'gzip' : 'deflate';
-            $env->{'psgix.no-compress'} = 1
-                if $accept =~ /(?:\A|,)\s*$coding\s*;\s*q\s*=\s*0(?:\.0*)?\s*(?:,|\z)/i;
+            if ( defined $env->{HTTP_ACCEPT_ENCODING} ) {
+                $env->{HTTP_ACCEPT_ENCODING} = join ',', grep {
+                    !/\A\s*(?:gzip|deflate)\s*;\s*q\s*=\s*0(?:\.0*)?\s*\z/i
+                } split /,/, $env->{HTTP_ACCEPT_ENCODING};
+            }
             return $app->($env);
         };
     };
