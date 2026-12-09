@@ -13,6 +13,14 @@ code that keeps working in them.
   reasonably can.
 - **Speed.** Ship less: no large libraries for small jobs, no web fonts a skin doesn't need, and give images their
   dimensions.
+- **Accessibility.** We aim for [WCAG 2.2](https://www.w3.org/TR/WCAG22/) level AA. If a change can't meet it within
+  the other constraints on this page, say in the pull request exactly which success criteria fail and why, and get a
+  maintainer's sign-off before it merges.
+- **Bad connections.** The site has to stay usable on slow, flaky connections:
+  - The page's own HTML should be readable as soon as it arrives, without waiting for scripts, fonts or other files.
+  - A script or request that times out or fails mustn't leave the page stuck. The plain links and forms should
+    still work.
+  - A failed request shouldn't cost people their work. They should be able to try again without starting over.
 - **Stillness.**
   - No decorative animation, and nothing that moves or appears on a timer.
   - Content shouldn't shift after the page loads. Reserve space for images and anything inserted later.
