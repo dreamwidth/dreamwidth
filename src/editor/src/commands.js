@@ -382,7 +382,8 @@ function inheritedAlignment(doc, pos) {
 function directionAlignment(doc, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
         const direction = preferredStyle(extra, "direction") || extra?.dir;
-        return cssKeyword(direction);
+        const value = cssKeyword(direction);
+        return value == "initial" ? "ltr" : value;
     };
     let direction = directionOf(node);
     const $pos = doc.resolve(pos);
@@ -415,16 +416,21 @@ export function blockAlignment(state) {
     return effectiveAlignment(state.doc, $from.parent, $from.before());
 }
 
+function supportsAlignment(node) {
+    const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
+    return !["inline", "inline flow", "flow inline", "contents"].includes(display);
+}
+
 // value: left, center, right or justify. Left is the default, so it removes
 // the setting unless the block would still align differently. An old
 // align="..." attribute is dropped when the alignment changes.
 export function setAlignment(value) {
     return (state, dispatch, view) => {
-        if (!styledBlocks(state).length) return false;
+        if (!styledBlocks(state).some(({ node }) => supportsAlignment(node))) return false;
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
         const needsAlignment = (doc, node, pos) =>
-            effectiveAlignment(doc, node, pos) != value;
+            supportsAlignment(node) && effectiveAlignment(doc, node, pos) != value;
         const split = splitSelectedLines(state, $end, {
             view,
             needsSplit: (node, pos) =>

@@ -812,14 +812,13 @@ function visit(el) {
             return;
         }
         const distinct = nestsInEqual(el, inside);
-        const text = el.textContent;
-        // A split line can retain a trailing break. Other child markup
-        // and collapsible whitespace stay in the original HTML.
+        // Keep nested wrappers editable when each line can round-trip without
+        // losing markup or whitespace at a break.
         if (distinct && (
-            !text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) ||
-            Array.from(el.childNodes).some((node) =>
-                node.nodeType != 3 && !(node == el.lastChild && node.localName == "br")
-            )
+            !el.textContent || keepsWhitespace(el) ||
+            Array.from(el.childNodes).some((node) => node.nodeType == 3
+                ? /^ | $| {2}|[\t\n\f\r]/.test(node.data)
+                : node.localName != "br")
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;

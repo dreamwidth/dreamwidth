@@ -15698,10 +15698,7 @@ var DWEditor = (() => {
         return;
       }
       const distinct = nestsInEqual(el, inside);
-      const text = el.textContent;
-      if (distinct && (!text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) || Array.from(el.childNodes).some(
-        (node) => node.nodeType != 3 && !(node == el.lastChild && node.localName == "br")
-      )))
+      if (distinct && (!el.textContent || keepsWhitespace(el) || Array.from(el.childNodes).some((node) => node.nodeType == 3 ? /^ | $| {2}|[\t\n\f\r]/.test(node.data) : node.localName != "br")))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17440,7 +17437,8 @@ var DWEditor = (() => {
   function directionAlignment(doc3, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
       const direction2 = preferredStyle(extra, "direction") || (extra == null ? void 0 : extra.dir);
-      return cssKeyword(direction2);
+      const value = cssKeyword(direction2);
+      return value == "initial" ? "ltr" : value;
     };
     let direction = directionOf(node);
     const $pos = doc3.resolve(pos);
@@ -17471,14 +17469,18 @@ var DWEditor = (() => {
       return null;
     return effectiveAlignment(state.doc, $from.parent, $from.before());
   }
+  function supportsAlignment(node) {
+    const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
+    return !["inline", "inline flow", "flow inline", "contents"].includes(display);
+  }
   function setAlignment(value) {
     return (state, dispatch, view) => {
-      if (!styledBlocks(state).length)
+      if (!styledBlocks(state).some(({ node }) => supportsAlignment(node)))
         return false;
       if (!dispatch)
         return true;
       const $end = endOfSelectedLines(state);
-      const needsAlignment = (doc3, node, pos) => effectiveAlignment(doc3, node, pos) != value;
+      const needsAlignment = (doc3, node, pos) => supportsAlignment(node) && effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
         view,
         needsSplit: (node, pos) => {

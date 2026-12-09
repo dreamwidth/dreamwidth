@@ -416,6 +416,15 @@ test("a middle line split inside identical wrappers stays editable after reopeni
     assert.equal(reopened.doc.child(1).textContent, "Two");
     assert.equal(reopened.doc.child(1).lastChild.type.name, "hard_break");
     assert.equal(html(reopened), saved);
+
+    const bothLines = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc, state.selection.from, select(state, "Three").selection.to,
+    )));
+    const centered = html(run(bothLines, setAlignment("center")));
+    const reopenedBoth = stateFor(centered);
+    assert.equal(reopenedBoth.doc.child(1).textContent, "TwoThree");
+    assert.equal(reopenedBoth.doc.child(1).child(1).type.name, "hard_break");
+    assert.equal(html(reopenedBoth), centered);
 });
 
 test("numbering includes a selected horizontal rule before the next paragraph", () => {
@@ -922,13 +931,15 @@ test("splitting an auto-direction block keeps the browser-resolved direction", a
     }
 });
 
-test("centering a line in an inline HTML block preserves the authored breaks", () => {
+test("alignment leaves inline HTML boxes intact", () => {
     const state = select(stateFor('<div style="display: inline;">First<br>Second<br>Third</div>'), "Second");
-    assert.equal(html(run(state, setAlignment("center"))), normalized(
-        '<div style="display: inline;">First<br></div>' +
-        '<div style="display: inline; text-align: center;">Second<br></div>' +
-        '<div style="display: inline;">Third</div>',
-    ));
+    assert.equal(setAlignment("center")(state, () => assert.fail("no change expected")), false);
+});
+
+test("direction initial resets the alignment default inside an RTL container", () => {
+    const state = select(stateFor('<blockquote dir="rtl"><p style="direction: initial;">Text</p></blockquote>'), "Text");
+    assert.equal(blockAlignment(state), "left");
+    assert.equal(blockAlignment(run(state, setAlignment("right"))), "right");
 });
 
 test("align left inside a centered block sets left explicitly", () => {
