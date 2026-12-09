@@ -486,7 +486,7 @@ function withoutOldSettings(marks, schema, changes) {
         if (extra === undefined || JSON.stringify(extra) == JSON.stringify(mark.attrs.extra))
             return out.push(mark);
         const tag = mark.attrs.tag;
-        if (extra || (tag != "span" && tag != "font")) out.push(mark.type.create({ tag, extra }));
+        if (extra || (tag != "span" && tag != "font")) out.push(mark.type.create({ ...mark.attrs, extra }));
     });
     return out;
 }

@@ -852,6 +852,16 @@ test("recoloring keeps the order of the old spans around the text", () => {
     );
 });
 
+test("recoloring text preserves identical nested small wrappers", () => {
+    const source = '<p><small style="color: red;"><small style="color: red;">X</small></small></p>';
+    const state = select(stateFor(source), "X");
+    const result = run(state, setTextStyle(schema, "color", "#0000ff"));
+    assert.match(html(result), /<small><small><span style="color: (?:#0000ff|rgb\(0, 0, 255\));">X<\/span><\/small><\/small>/);
+    const wrappers = result.doc.firstChild.firstChild.marks.filter(mark => mark.attrs.tag == "small");
+    assert.equal(wrappers.length, 2);
+    assert.ok(!wrappers[0].eq(wrappers[1]), "the editor can still distinguish the two wrappers");
+});
+
 test("a color chosen at the caret isn't overridden by an old font for the next text", () => {
     let state = stateFor('<p><strong><font color="red" face="serif">ABC</font></strong></p>');
     let posB = null;

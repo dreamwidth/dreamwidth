@@ -15548,11 +15548,11 @@ var DWEditor = (() => {
       return "";
     }
   }
-  function keepsWhitespace(table) {
+  function keepsWhitespace(element) {
     const around = [];
-    for (let node = table.parentNode; node && node.nodeType == 1; node = node.parentNode)
+    for (let node = element.parentNode; node && node.nodeType == 1; node = node.parentNode)
       around.push(node);
-    return [table, ...table.querySelectorAll("*"), ...around].some(
+    return [element, ...element.querySelectorAll("*"), ...around].some(
       (el) => KEEPS_WHITESPACE.test(styleText(el))
     );
   }
@@ -15697,7 +15697,10 @@ var DWEditor = (() => {
         walk(placeholder);
         return;
       }
-      toPlaceholder(el, "dw-inline", inside, nestsInEqual(el, inside));
+      const distinct = nestsInEqual(el, inside);
+      if (distinct && keepsWhitespace(el))
+        return replaceRaw(el);
+      toPlaceholder(el, "dw-inline", inside, distinct);
       return;
     }
     if (GENERIC_BLOCK.has(tag)) {
@@ -17526,7 +17529,7 @@ var DWEditor = (() => {
         return out.push(mark);
       const tag = mark.attrs.tag;
       if (extra || tag != "span" && tag != "font")
-        out.push(mark.type.create({ tag, extra }));
+        out.push(mark.type.create({ ...mark.attrs, extra }));
     });
     return out;
   }

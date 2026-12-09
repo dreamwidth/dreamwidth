@@ -20,6 +20,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DOMSerializer } from "prosemirror-model";
+import { EditorState } from "prosemirror-state";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
 
 function assertSurvives(html, message) {
@@ -212,6 +213,16 @@ test("nested identical generic elements are not merged into one", () => {
     // Different attributes aren't equal, so they stay editable.
     const out = roundTrip('<p><span class="x">a <span class="y">b</span></span></p>');
     assert.equal(normalized(out), normalized('<p><span class="x">a <span class="y">b</span></span></p>'));
+});
+
+test("an edit elsewhere preserves whitespace in identical nested wrappers", () => {
+    const source = '<p><span style="white-space: pre-wrap;"><span style="white-space: pre-wrap;">' +
+        'a  b\nc</span></span></p><p>Elsewhere</p>';
+    let state = EditorState.create({ doc: importHTML(schema, source) });
+    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
+    const saved = exportHTML(schema, state.doc);
+    assert.ok(saved.includes("a  b\nc"), "the repeated spaces and line break survive");
+    assert.match(saved, /<p>Elsewhere!<\/p>/);
 });
 
 test("nested equal generic elements are detected whatever the attribute order", () => {
