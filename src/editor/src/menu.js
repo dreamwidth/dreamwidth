@@ -17,7 +17,6 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { toggleMark, setBlockType, wrapIn } from "prosemirror-commands";
-import { wrapInList } from "prosemirror-schema-list";
 import { undo, redo } from "prosemirror-history";
 import {
     addRowBefore,
@@ -45,6 +44,7 @@ import { newImage, imageSelected, imageEdit } from "./image.js";
 import {
     blockAlignment,
     setAlignment,
+    listSelectedLines,
     indent,
     outdent,
     currentTextStyle,
@@ -681,13 +681,13 @@ export function buildToolbar(schema, strings, pageOptions) {
         name: "bullet-list",
         title: strings.bulletList,
         html: "&#8226;&#8210;",
-        command: wrapInList(schema.nodes.bullet_list),
+        command: listSelectedLines(schema.nodes.bullet_list),
     });
     addButton(group, {
         name: "ordered-list",
         title: strings.orderedList,
         html: "1.&#8210;",
-        command: wrapInList(schema.nodes.ordered_list),
+        command: listSelectedLines(schema.nodes.ordered_list),
     });
     addButton(group, {
         name: "blockquote",

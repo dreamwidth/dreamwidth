@@ -17080,6 +17080,74 @@ var DWEditor = (() => {
   // src/commands.js
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
+  function splitSelectedLines(state, splitWithin) {
+    const { selection, schema: schema2 } = state;
+    const { $from, $to } = selection;
+    const paragraph = $from.parent;
+    if (!(selection instanceof TextSelection) || !$from.sameParent($to) || paragraph.type != schema2.nodes.paragraph)
+      return null;
+    const first = $from.parentOffset;
+    const last = Math.max(first, $to.parentOffset - 1);
+    const breaks = [];
+    let before, after;
+    paragraph.forEach((node, offset) => {
+      if (node.type != schema2.nodes.hard_break)
+        return;
+      const lineBreak = { node, offset };
+      if (offset < first)
+        before = lineBreak;
+      else if (offset < last) {
+        if (splitWithin)
+          breaks.push(lineBreak);
+      } else if (!after)
+        after = lineBreak;
+    });
+    if (before)
+      breaks.unshift(before);
+    if (after)
+      breaks.push(after);
+    if (!breaks.length)
+      return null;
+    const extra = { ...paragraph.attrs.extra };
+    delete extra.id;
+    const attrs = { extra: Object.keys(extra).length ? extra : null };
+    const tr = closeHistory(state.tr);
+    for (const { node, offset } of breaks.reverse()) {
+      const pos = $from.start() + offset;
+      tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+      if (!node.attrs.extra)
+        tr.delete(pos, pos + 1);
+    }
+    const from2 = tr.mapping.map($from.pos, 1);
+    const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
+    return tr.setSelection(TextSelection.create(
+      tr.doc,
+      selection.anchor <= selection.head ? from2 : to,
+      selection.anchor <= selection.head ? to : from2
+    ));
+  }
+  function listSelectedLines(listType) {
+    const wrap2 = wrapInList(listType);
+    return (state, dispatch) => {
+      const tr = splitSelectedLines(state, true);
+      if (!tr)
+        return wrap2(state, dispatch);
+      const { $from, $to } = tr.selection;
+      const range = $from.blockRange($to);
+      if (!range.parent.canReplaceWith(range.startIndex, range.endIndex, listType))
+        return false;
+      if (!dispatch)
+        return true;
+      tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+      let pos = range.end + 2;
+      for (let i = range.endIndex - 1; i > range.startIndex; i--) {
+        pos -= range.parent.child(i).nodeSize;
+        tr.split(pos);
+      }
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
   function styledBlocks(state) {
     const found2 = [];
     const seen = /* @__PURE__ */ new Set();
@@ -17096,9 +17164,8 @@ var DWEditor = (() => {
     });
     return found2;
   }
-  function updateBlockStyle(state, dispatch, prop, update, alsoRemove) {
-    const blocks = styledBlocks(state);
-    const tr = state.tr;
+  function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
+    const blocks = styledBlocks(tr);
     let changed = false;
     blocks.forEach(({ node, pos }) => {
       const current = getStyleProp(styleOfExtra(node.attrs.extra), prop);
@@ -17155,8 +17222,9 @@ var DWEditor = (() => {
         return false;
       if (!dispatch)
         return true;
+      const tr = splitSelectedLines(state, false) || state.tr;
       updateBlockStyle(
-        state,
+        tr,
         dispatch,
         "text-align",
         (current, node, pos) => {
@@ -17164,7 +17232,7 @@ var DWEditor = (() => {
             return value;
           const extra = node.attrs.extra;
           const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
-          return rtl || inheritedAlignment(state.doc, pos) != "left" ? "left" : null;
+          return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
         },
         ["align"]
       );
@@ -17195,7 +17263,7 @@ var DWEditor = (() => {
         return sink(state, dispatch);
       if (noMargins && noMargins())
         return false;
-      return updateBlockStyle(state, dispatch, "margin-left", (current) => {
+      return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
         const px = marginPx(current);
         return px == null ? void 0 : px + INDENT_STEP + "px";
       });
@@ -17203,7 +17271,7 @@ var DWEditor = (() => {
   }
   function outdent(schema2, noMargins) {
     const liftItem = liftListItem(schema2.nodes.list_item);
-    const unmargin = (state, dispatch) => updateBlockStyle(state, dispatch, "margin-left", (current) => {
+    const unmargin = (state, dispatch) => updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
       const px = marginPx(current);
       if (!px)
         return void 0;
@@ -19402,13 +19470,13 @@ var DWEditor = (() => {
       name: "bullet-list",
       title: strings.bulletList,
       html: "&#8226;&#8210;",
-      command: wrapInList(schema2.nodes.bullet_list)
+      command: listSelectedLines(schema2.nodes.bullet_list)
     });
     addButton(group, {
       name: "ordered-list",
       title: strings.orderedList,
       html: "1.&#8210;",
-      command: wrapInList(schema2.nodes.ordered_list)
+      command: listSelectedLines(schema2.nodes.ordered_list)
     });
     addButton(group, {
       name: "blockquote",

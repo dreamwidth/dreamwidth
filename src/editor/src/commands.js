@@ -15,7 +15,8 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { lift, wrapIn } from "prosemirror-commands";
-import { sinkListItem, liftListItem } from "prosemirror-schema-list";
+import { closeHistory } from "prosemirror-history";
+import { sinkListItem, liftListItem, wrapInList } from "prosemirror-schema-list";
 import { TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
 import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
@@ -26,6 +27,79 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
+
+// Isolate the affected lines in a single paragraph. Leave the breaks within
+// either unselected run alone. Alignment can keep its selected run together.
+function splitSelectedLines(state, splitWithin) {
+    const { selection, schema } = state;
+    const { $from, $to } = selection;
+    const paragraph = $from.parent;
+    if (
+        !(selection instanceof TextSelection) ||
+        !$from.sameParent($to) ||
+        paragraph.type != schema.nodes.paragraph
+    ) return null;
+
+    const first = $from.parentOffset;
+    // Ending at the start of a line doesn't include that line.
+    const last = Math.max(first, $to.parentOffset - 1);
+    const breaks = [];
+    let before, after;
+    paragraph.forEach((node, offset) => {
+        if (node.type != schema.nodes.hard_break) return;
+        const lineBreak = { node, offset };
+        if (offset < first) before = lineBreak;
+        else if (offset < last) {
+            if (splitWithin) breaks.push(lineBreak);
+        } else if (!after) after = lineBreak;
+    });
+    if (before) breaks.unshift(before);
+    if (after) breaks.push(after);
+    if (!breaks.length) return null;
+
+    // Keep the paragraph's anchor on its first piece.
+    const extra = { ...paragraph.attrs.extra };
+    delete extra.id;
+    const attrs = { extra: Object.keys(extra).length ? extra : null };
+    const tr = closeHistory(state.tr);
+    for (const { node, offset } of breaks.reverse()) {
+        const pos = $from.start() + offset;
+        tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
+        // A plain break has been replaced by the block boundary. Keep breaks
+        // with their own HTML attributes, such as <br clear="all">.
+        if (!node.attrs.extra) tr.delete(pos, pos + 1);
+    }
+    const from = tr.mapping.map($from.pos, 1);
+    const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
+    return tr.setSelection(TextSelection.create(
+        tr.doc,
+        selection.anchor <= selection.head ? from : to,
+        selection.anchor <= selection.head ? to : from,
+    ));
+}
+
+export function listSelectedLines(listType) {
+    const wrap = wrapInList(listType);
+    return (state, dispatch) => {
+        const tr = splitSelectedLines(state, true);
+        if (!tr) return wrap(state, dispatch);
+
+        const { $from, $to } = tr.selection;
+        const range = $from.blockRange($to);
+        if (!range.parent.canReplaceWith(range.startIndex, range.endIndex, listType)) return false;
+        if (!dispatch) return true;
+
+        // Wrap just these paragraphs, even inside an existing list item.
+        tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+        let pos = range.end + 2;
+        for (let i = range.endIndex - 1; i > range.startIndex; i--) {
+            pos -= range.parent.child(i).nodeSize;
+            tr.split(pos);
+        }
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
 
 // The text blocks in the selection. A selection of table cells has a range
 // per cell.
@@ -48,9 +122,8 @@ function styledBlocks(state) {
 // Rewrite a style property on every text block in the selection. update gets
 // the block's current value and returns the new one (null to remove it, or
 // undefined to leave that block alone).
-function updateBlockStyle(state, dispatch, prop, update, alsoRemove) {
-    const blocks = styledBlocks(state);
-    const tr = state.tr;
+function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
+    const blocks = styledBlocks(tr);
     let changed = false;
     blocks.forEach(({ node, pos }) => {
         const current = getStyleProp(styleOfExtra(node.attrs.extra), prop);
@@ -110,8 +183,9 @@ export function setAlignment(value) {
     return (state, dispatch) => {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
+        const tr = splitSelectedLines(state, false) || state.tr;
         updateBlockStyle(
-            state,
+            tr,
             dispatch,
             "text-align",
             (current, node, pos) => {
@@ -119,7 +193,7 @@ export function setAlignment(value) {
                 // Left is the default unless something says otherwise.
                 const extra = node.attrs.extra;
                 const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
-                return rtl || inheritedAlignment(state.doc, pos) != "left" ? "left" : null;
+                return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
             },
             ["align"],
         );
@@ -153,7 +227,7 @@ export function indent(schema, noMargins) {
     return (state, dispatch) => {
         if (inList(state, schema)) return sink(state, dispatch);
         if (noMargins && noMargins()) return false;
-        return updateBlockStyle(state, dispatch, "margin-left", (current) => {
+        return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             return px == null ? undefined : px + INDENT_STEP + "px";
         });
@@ -166,7 +240,7 @@ export function indent(schema, noMargins) {
 export function outdent(schema, noMargins) {
     const liftItem = liftListItem(schema.nodes.list_item);
     const unmargin = (state, dispatch) =>
-        updateBlockStyle(state, dispatch, "margin-left", (current) => {
+        updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             if (!px) return undefined;
             return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;

@@ -15,12 +15,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { history, undo } from "prosemirror-history";
+import { wrapInList } from "prosemirror-schema-list";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
 import { DOMParser as PMDOMParser } from "prosemirror-model";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
 import {
     setAlignment,
+    listSelectedLines,
     indent,
     outdent,
     setTextStyle,
@@ -153,6 +156,70 @@ test("alignment sets text-align and keeps the block's other styles", () => {
     );
     state = run(state, setAlignment("left"));
     assert.equal(html(state), normalized('<p style="border: 1px solid red;">text</p>'));
+});
+
+test("aligning a line at the cursor keeps the surrounding hard breaks and markup", () => {
+    const source = '<p id="prompt" lang="en">Intro<br>Preface<br><em>Prompt</em><br>Reply<br>End</p>';
+    let state = cursorAfter(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Prom",
+    );
+    const before = state;
+    state = run(state, setAlignment("center"));
+    assert.equal(
+        html(state),
+        normalized(
+            '<p id="prompt" lang="en">Intro<br>Preface</p>' +
+            '<p lang="en" style="text-align: center;"><em>Prompt</em></p>' +
+            '<p lang="en">Reply<br>End</p>',
+        ),
+    );
+    assert.equal(state.selection.$from.parent.textContent, "Prompt");
+    assert.equal(state.selection.$from.parentOffset, 4);
+    state = run(state, undo);
+    assert.ok(state.doc.eq(before.doc));
+    assert.ok(state.selection.eq(before.selection));
+});
+
+for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+    test(`a ${tag} list uses the selected hard-break lines and restores them with one undo`, () => {
+        const source = '<p>Intro<br><strong>First</strong><br>Second<br>End<br>Postscript</p>';
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        const insideFirst = cursorAfter(state, "Fi").selection.from;
+        const startOfEnd = select(state, "End").selection.from;
+        // A backwards selection ending at the start of End excludes that line.
+        state = state.apply(state.tr.setSelection(
+            TextSelection.create(state.doc, startOfEnd, insideFirst),
+        ));
+        const before = state;
+        state = run(state, listSelectedLines(schema.nodes[type]));
+        assert.equal(
+            html(state),
+            normalized(
+                `<p>Intro</p><${tag}><li><strong>First</strong></li><li>Second</li></${tag}>` +
+                "<p>End<br>Postscript</p>",
+            ),
+        );
+        assert.equal(state.selection.$anchor.parent.textContent, "Second");
+        assert.equal(state.selection.$head.parentOffset, 2);
+        state = run(state, undo);
+        assert.ok(state.doc.eq(before.doc));
+        assert.ok(state.selection.eq(before.selection));
+    });
+}
+
+test("list wrapping in ordinary paragraphs matches the standard command", () => {
+    let state = stateFor("<p>Intro</p><p>First</p><p>Second</p><p>End</p>");
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    const listType = schema.nodes.ordered_list;
+    const localized = run(state, listSelectedLines(listType));
+    const standard = run(state, wrapInList(listType));
+    assert.ok(localized.doc.eq(standard.doc));
+    assert.ok(localized.selection.eq(standard.selection));
 });
 
 test("indent steps the left margin, and outdent takes it back off", () => {
