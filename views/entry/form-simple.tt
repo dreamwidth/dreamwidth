@@ -235,7 +235,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
     [%- INCLUDE "components/tag-browser.tt" -%]
 
     <p class='pkg'>
-        <span class='inputgroup-left'>
+        <span class='inputgroup-left mood-controls'>
             <label for='js-current-mood' class='left options'>[% 'entryform.mood' | ml %]</label>
             [%- moodselect = [];
                 FOREACH mood IN moods; moodselect.push( mood.id, mood.name ); END -%]
@@ -243,6 +243,10 @@ the same terms as Perl itself.  For a copy of the license, please reference
                     items = moodselect ) -%]
             [%- form.textbox( name = "current_mood_other", id = "js-current-mood-other",
                     class = "text draft-autosave", size = "15", maxlength = "30" ) -%]
+            <span id='js-moodpreview' class='moodpreview'>
+                <span class='moodpreview-image' aria-hidden='true'></span>
+                <span class='moodpreview-text'></span>
+            </span>
         </span>
         <span class='inputgroup-right'>
             <label for='comment_settings' class='left options'>[% 'entryform.comment.settings2' | ml %]</label>
