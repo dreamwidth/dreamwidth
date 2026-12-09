@@ -781,7 +781,6 @@ sub syndicated_text_fits {
 sub synurl_owner {
     my ( $dbh, $url ) = @_;
 
-    # A new account claims its feed URL before publishing its useridmap row.
     return $dbh->selectrow_hashref(
         'SELECT userid, user FROM syndicated JOIN user USING (userid) WHERE synurl=?',
         undef, "$url" );

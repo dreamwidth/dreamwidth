@@ -13,9 +13,13 @@
 use strict;
 use warnings;
 
+use File::Temp qw(tempfile);
 use HTTP::Request::Common qw(GET POST);
 use HTTP::Response;
+use IO::Compress::Gzip qw(gzip);
 use IO::Socket::INET;
+use IO::Socket::SSL;
+use IO::Socket::SSL::Utils qw(CERT_create PEM_cert2file);
 use POSIX ();
 use Plack::Test;
 use Test::More;
@@ -25,6 +29,7 @@ BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Feed;
 use LJ::SynSuck;
 use LJ::Test qw(temp_feed temp_user);
+use DW::Task::SynSuck;
 
 my $rss = q{<?xml version="1.0"?><rss version="2.0"><channel>
     <title>Fixture</title><link>https://example.test/</link><description>Feed</description>
@@ -34,13 +39,15 @@ my $rss = q{<?xml version="1.0"?><rss version="2.0"><channel>
 my $proxy = 'http://127.0.0.1:3128';
 local %LJ::IMPORTER_PROXY = ( '127.0.0.3' => $proxy );
 
-my ( @attempts, @sent );
+my ( @attempts, @sent, @tls_modes );
 my $alpn;
+my $ca_file;
 my $serve         = sub { response( 200, $rss, ETag => '"https"' ) };
 my $get_useragent = \&LJ::get_useragent;
 no warnings 'redefine';
 local *LJ::get_useragent = sub {
     my $ua = $get_useragent->(@_);
+    $ua->ssl_opts( SSL_ca_file => $ca_file ) if $ca_file;
     $ua->whitelisted_hosts( '127.0.0.3', '127.0.0.2' );
     $ua->add_handler(
         request_prepare => sub {
@@ -54,6 +61,7 @@ local *LJ::get_useragent = sub {
         request_send => sub {
             my ( $req, $ua ) = @_;
             push @sent, $req;
+            push @tls_modes, [ map { $ua->ssl_opts($_) } qw(verify_hostname SSL_verify_mode) ];
             $alpn = $ua->ssl_opts('SSL_alpn_protocols');
             return $serve->($req);
         }
@@ -80,7 +88,7 @@ sub seed_feed {
 
 sub check_feed {
     my ($feed) = @_;
-    @attempts = @sent = ();
+    @attempts = @sent = @tls_modes = ();
     LJ::SynSuck::update_feed( LJ::Feed::synrow_select( userid => $feed->id ) );
     return LJ::Feed::synrow_select( userid => $feed->id );
 }
@@ -91,6 +99,7 @@ subtest 'valid HTTPS feed through the configured proxy' => sub {
     my $row    = check_feed($feed);
     is_deeply( \@attempts, [$https], 'checked HTTPS once' );
     is( $sent[0]->{proxy}, $proxy, 'used the configured proxy' );
+    is_deeply( \@tls_modes, [ [ 1, SSL_VERIFY_PEER ] ], 'verified the proxied probe' );
     is_deeply( $alpn, ['http/1.1'], 'offered HTTP/1.1 ALPN' );
     ok( !$sent[0]->header('If-None-Match') && !$sent[0]->header('If-Modified-Since'),
         'HTTPS probe omitted the HTTP validators' );
@@ -152,16 +161,85 @@ subtest 'private-host denial stays in force' => sub {
     is_deeply( \@sent, [], 'guard blocked the transport' );
 };
 
+subtest 'only automatic HTTPS probes require verified TLS' => sub {
+    my @ca       = CERT_create( CA     => 1 );
+    my @matching = CERT_create( issuer => \@ca, subjectAltNames => [ [ 'IP', '127.0.0.2' ] ] );
+    my @wrong    = CERT_create( issuer => \@ca, subjectAltNames => [ [ 'IP', '127.0.0.3' ] ] );
+    my ( $fh, $trust ) = tempfile( UNLINK => 1 );
+    close $fh;
+    PEM_cert2file( $ca[0], $trust );
+
+    for my $case (
+        [ 'http',  \@matching, undef,  0, 'untrusted chain' ],
+        [ 'http',  \@wrong,    $trust, 0, 'wrong host' ],
+        [ 'http',  \@matching, $trust, 1, 'verified TLS' ],
+        [ 'https', \@matching, undef,  1, 'existing HTTPS' ],
+        )
+    {
+        my ( $scheme, $credentials, $trust_file, $secure, $label ) = @$case;
+        $ca_file = $trust_file;
+        my $listener =
+            IO::Socket::INET->new( LocalAddr => '127.0.0.2', LocalPort => 0, Listen => 1 )
+            or die "listen: $!";
+        my $port = $listener->sockport;
+        my $pid  = fork // die "fork: $!";
+        unless ($pid) {
+            my $client = $listener->accept or POSIX::_exit(1);
+            IO::Socket::SSL->start_SSL(
+                $client,
+                SSL_server => 1,
+                SSL_cert   => $credentials->[0],
+                SSL_key    => $credentials->[1]
+            ) or POSIX::_exit(0);
+            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n"; }
+            print $client "HTTP/1.1 200 OK\r\nContent-Length: " . length($rss) . "\r\n\r\n" . $rss;
+            close $client;
+            POSIX::_exit(0);
+        }
+        close $listener;
+        $serve = sub { return $_[0]->uri->scheme eq 'http' ? response( 304, '' ) : undef; };
+        my ( $feed, $url ) = seed_feed( "127.0.0.2:$port", $scheme, '/tls' );
+        ( my $https = $url ) =~ s/^http:/https:/;
+        my $row = check_feed($feed);
+        kill 'TERM', $pid;
+        waitpid $pid, 0;
+        is( $row->{synurl}, $secure ? $https : $url, "$label stored the expected URL" );
+        is(
+            $row->{laststatus},
+            $secure ? 'ok' : 'notmodified',
+            "$label completed the expected request"
+        );
+        is_deeply(
+            \@tls_modes,
+            $scheme eq 'https' ? [ [ 0, 0 ] ]
+            : $secure          ? [ [ 1, SSL_VERIFY_PEER ] ]
+            : [ [ 1, SSL_VERIFY_PEER ], [ 0, 0 ] ],
+            "$label used the expected verification policy"
+        );
+    }
+    $ca_file = undef;
+};
+
 subtest 'only local body-read failures trigger an HTTP retry' => sub {
     my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.2', LocalPort => 0, Listen => 1 )
         or die "listen: $!";
-    my $port    = $listener->sockport;
+    my $port = $listener->sockport;
+    my $encoded;
+    gzip( \$rss => \$encoded ) or die 'could not encode the feed fixture';
     my @replies = (
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n<rss\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: "
+            . ( length($encoded) + 10 )
+            . "\r\n\r\n"
+            . $encoded,
         "HTTP/1.1 200 OK\r\nClient-Aborted: die\r\nX-Died: read timeout\r\nContent-Length: "
             . length($rss)
             . "\r\n\r\n"
             . $rss,
+        sprintf(
+"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\nClient-Aborted: max_size\r\nX-Died: read timeout\r\n\r\n",
+            length($rss), $rss
+        ),
         "HTTP/1.1 200 OK\r\nContent-Length: 1500\r\n\r\n" . ( 'x' x 1500 ),
     );
     my $pid = fork // die "fork: $!";
@@ -186,9 +264,16 @@ subtest 'only local body-read failures trigger an HTTP retry' => sub {
     is( check_feed($feed)->{laststatus},
         'notmodified', 'HTTP response used after the chunk read failed' );
     is_deeply( \@attempts, [ $https, $http ], 'read failure retried exactly once' );
+    is( check_feed($feed)->{laststatus},
+        'notmodified', 'short fixed-length response used HTTP fallback' );
+    is_deeply( \@attempts, [ $https, $http ], 'short fixed-length response retried exactly once' );
     is( check_feed($feed)->{synurl},
         $https, 'server-supplied diagnostic headers did not prevent the upgrade' );
     is_deeply( \@attempts, [$https], 'server-supplied diagnostic headers did not trigger a retry' );
+    LJ::get_db_writer()
+        ->do( 'UPDATE syndicated SET synurl=? WHERE userid=?', undef, $http, $feed->id );
+    is( check_feed($feed)->{synurl}, $https, 'server trailers did not prevent the upgrade' );
+    is_deeply( \@attempts, [$https], 'server trailers did not trigger a retry' );
     LJ::get_db_writer()
         ->do( 'UPDATE syndicated SET synurl=? WHERE userid=?', undef, $http, $feed->id );
     is( check_feed($feed)->{laststatus}, 'toobig', 'the size limit still applies' );
@@ -215,6 +300,15 @@ subtest 'upgraded URLs respect the storage width' => sub {
             $length == 254 ? '"https"' : '"http"',
             'kept validators for the stored scheme'
         );
+
+        if ( $length == 255 ) {
+            LJ::get_db_writer()->do( 'UPDATE syndicated SET fuzzy_token=? WHERE userid=?',
+                undef, 'previous-token', $feed->id );
+            DW::Task::SynSuck->new( { userid => $feed->id } )->work;
+            is( LJ::Feed::synrow_select( userid => $feed->id )->{fuzzy_token},
+                'previous-token',
+                'worker retained the previous token when the new token did not fit' );
+        }
     }
 };
 
@@ -274,6 +368,44 @@ subtest 'URL upgrades require a valid HTTPS feed and a free URL' => sub {
     my $after_edit = check_feed($edited);
     is( $after_edit->{synurl}, $replacement, 'a stale probe did not replace an edited URL' );
     is( $after_edit->{etag},   '"http"',     'a stale probe did not overwrite polling metadata' );
+};
+
+subtest 'failed creation releases the name without publishing a feed' => sub {
+    my $fixture = temp_user();
+    my $dbh     = LJ::get_db_writer();
+    for my $table (qw(useridmap userusage)) {
+        my $name = $fixture->user . substr( $table, -3 );
+        my $url  = "https://127.0.0.3/$name";
+        my ( $created, $userid );
+        {
+            my $db_do = \&DBI::db::do;
+            local *DBI::db::do = sub {
+                my ( $handle, $sql, undef, $id ) = @_;
+                if ( $sql =~ /^INSERT INTO $table / ) {
+                    $userid = $id;
+                    $handle->set_err( 1, 'injected account initialization failure' );
+                    return undef;
+                }
+                goto &$db_do;
+            };
+            $created = LJ::User->create_syndicated( user => $name, feedurl => $url );
+        }
+        ok( !$created, "$table failure aborted creation" );
+        ok( !LJ::Feed::synurl_owner( $dbh, $url ), "$table failure left the URL free" );
+        ok( !LJ::load_user($name), "$table failure left the username free" );
+        ok(
+            !$dbh->selectrow_array( 'SELECT userid FROM useridmap WHERE userid=?', undef, $userid ),
+            "$table failure left no username mapping"
+        );
+
+        # Clean up a stranded account when checking this fixture against the old code.
+        if ( my $stranded = LJ::load_user( $name, 1 ) ) {
+            $stranded->delete_and_purge_completely;
+        }
+        my $retried = LJ::User->create_syndicated( user => $name, feedurl => $url );
+        ok( $retried, 'the same name and URL can be used for a new attempt' );
+        $retried->delete_and_purge_completely if $retried;
+    }
 };
 
 subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub {

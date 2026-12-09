@@ -86,31 +86,39 @@ sub create {
     my $userid = $dbh->{'mysql_insertid'};
     return $err->('Failed to get userid') unless $userid;
 
-    if ( $journaltype eq 'Y' && $opts{feedurl} ) {
+    my $feedurl = $journaltype eq 'Y' && $opts{feedurl};
+    unless (
+        $dbh->do( 'INSERT INTO useridmap (userid, user) VALUES (?, ?)', undef, $userid, $username )
+        )
+    {
+        my $error = $dbh->errstr;
+        _release_feed_account( $dbh, $userid, $username ) if $feedurl;
+        return $err->( 'Database error: ', $error );
+    }
 
-        # Claim the URL before initializing or caching the account. A losing
-        # claim has only the username reservation to undo.
+    unless (
+        $dbh->do( 'INSERT INTO userusage (userid, timecreate) VALUES (?, NOW())', undef, $userid ) )
+    {
+        my $error = $dbh->errstr;
+        _release_feed_account( $dbh, $userid, $username, 'useridmap' ) if $feedurl;
+        return $err->( 'Database error: ', $error );
+    }
+
+    if ($feedurl) {
+
+        # Publish the URL once the account's required global rows exist, before
+        # running hooks or initializing any cluster data for a losing claim.
         my $claimed =
             $dbh->do( 'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
-            undef, $userid, $opts{feedurl} );
+            undef, $userid, $feedurl );
         unless ($claimed) {
             my $error  = $dbh->errstr;
-            my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
+            my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $feedurl );
+            _release_feed_account( $dbh, $userid, $username, qw(userusage useridmap) );
             die $error unless $winner && $winner->{userid} != $userid;
-
-            $dbh->do( 'DELETE FROM user WHERE userid=? AND user=?', undef, $userid, $username )
-                or die $dbh->errstr;
-            LJ::MemCache::delete("uidof:$username");
-            LJ::MemCache::delete( [ $userid, "userid:$userid" ] );
             return wantarray ? ( undef, $winner ) : undef;
         }
     }
-
-    $dbh->do( 'INSERT INTO useridmap (userid, user) VALUES (?, ?)', undef, $userid, $username );
-    return $err->( 'Database error: ', $dbh->errstr ) if $dbh->err;
-
-    $dbh->do( 'INSERT INTO userusage (userid, timecreate) VALUES (?, NOW())', undef, $userid );
-    return $err->( 'Database error: ', $dbh->errstr ) if $dbh->err;
 
     my $u = LJ::load_userid( $userid, 'force' ) or return;
     DW::Stats::increment( 'dw.action.account.create', 1,
@@ -169,6 +177,15 @@ sub create {
     );
 
     return $u;
+}
+
+sub _release_feed_account {
+    my ( $dbh, $userid, $username, @initialized ) = @_;
+    for my $table ( @initialized, 'user' ) {
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    }
+    LJ::MemCache::delete("uidof:$username");
+    LJ::MemCache::delete( [ $userid, "userid:$userid" ] );
 }
 
 sub create_community {

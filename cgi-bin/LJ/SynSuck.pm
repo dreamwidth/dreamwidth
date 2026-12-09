@@ -13,10 +13,13 @@
 
 package LJ::SynSuck;
 use strict;
+use bytes ();
 use HTTP::Message;
 use HTTP::Request;
 use HTTP::Status;
+use IO::Socket::SSL qw(SSL_VERIFY_PEER);
 use Log::Log4perl;
+use LWP::Protocol::http ();
 use URI;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
@@ -212,6 +215,22 @@ sub https_feed_url {
 sub fetch_feed {
     my ( $ua, $req ) = @_;
     $req->header( 'Accept-Encoding', scalar HTTP::Message::decodable );
+
+    # Capture LWP's own diagnostics after collection, before HTTP appends trailers.
+    my $collect = LWP::Protocol::http->can('collect');
+    local *LWP::Protocol::http::collect = sub {
+        my ( undef, undef, $res ) = @_;
+        my $length = $res->header('Content-Length');
+        $res                    = $collect->(@_);
+        $res->{feed_abort}      = $res->header('Client-Aborted');
+        $res->{feed_read_error} = $res->header('X-Died');
+        $res->{feed_short_body} =
+               defined $length
+            && $length =~ /\A[0-9]+\z/
+            && bytes::length( $res->content ) < $length;
+        return $res;
+    };
+
     my $https = https_feed_url( $req->uri );
     return ( $ua->request($req) ) unless $https;
 
@@ -219,8 +238,16 @@ sub fetch_feed {
     $probe->uri($https);
     $probe->remove_header( 'If-Modified-Since', 'If-None-Match' );
 
-    my $res   = eval { $ua->request($probe) };
-    my $error = $@;
+    my ( $res, $error );
+    {
+        # Keep the guard and proxy handlers on this agent, and don't reuse an
+        # existing socket or the probe's verification options on later requests.
+        local $ua->{ssl_opts} = { %{ $ua->{ssl_opts} || {} } };
+        local $ua->{conn_cache};
+        $ua->ssl_opts( verify_hostname => 1, SSL_verify_mode => SSL_VERIFY_PEER );
+        $res   = eval { $ua->request($probe) };
+        $error = $@;
+    }
     die $error if $error && $error !~ /^Client timed out request\b/;
 
     if ( $error || _transport_failed($res) ) {
@@ -228,6 +255,11 @@ sub fetch_feed {
         # The proxy would turn a fallback to this host into another HTTPS request.
         return ( $ua->request($req) ) unless DW::Importer::Proxy->proxy_for( $req->uri );
         die $error if $error;
+        if ( $res->is_success ) {
+            $res->code(RC_BAD_GATEWAY);
+            $res->message('Incomplete HTTPS feed response');
+        }
+        return ($res);
     }
 
     return ( $res, scalar _confirmed_https_url( $res, $https ), 1 );
@@ -236,8 +268,10 @@ sub fetch_feed {
 sub _transport_failed {
     my ($res) = @_;
 
-    if ( $res->is_success && ( $res->header('Client-Aborted') // '' ) eq 'die' ) {
-        my $reason = $res->header('X-Died') // '';
+    if ( $res->is_success ) {
+        return   if ( $res->{feed_abort} // '' ) eq 'max_size';
+        return 1 if $res->{feed_short_body};
+        my $reason = $res->{feed_read_error} // '';
         return $reason =~ /^(?:read failed:|read timeout\b|Client timed out request\b)/
             || $reason =~ /^EOF when chunk header expected\b/;
     }
@@ -255,7 +289,7 @@ sub _transport_failed {
 
 sub _confirmed_https_url {
     my ( $res, $https ) = @_;
-    return unless $res->is_success && !$res->header('Client-Aborted') && !$res->header('X-Died');
+    return unless $res->is_success && !$res->{feed_abort} && !$res->{feed_read_error};
 
     return unless $res->request->uri->scheme eq 'https';
     for ( my $prev = $res->previous ; $prev ; $prev = $prev->previous ) {
@@ -300,7 +334,7 @@ sub get_content {
     my ( $res, $https, $used_probe ) = eval { fetch_feed( $ua, $req ) };
     return delay( $userid, 120, "lwp_death" ) if $@;
     return delay( $userid, 60,  "toobig" )
-        if $res->is_success && ( $res->header('Client-Aborted') // '' ) eq 'max_size';
+        if $res->is_success && ( $res->{feed_abort} // '' ) eq 'max_size';
 
     if ( $res->is_error() ) {
 
