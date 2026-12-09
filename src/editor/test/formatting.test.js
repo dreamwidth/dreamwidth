@@ -471,28 +471,31 @@ test("formatting before the next paragraph leaves the trailing break in place", 
     }
 });
 
-test("numbering after Select All wraps the lines inside a quote-only entry", () => {
-    let state = EditorState.create({
-        doc: importHTML(schema, "<blockquote><p><strong>First</strong><br>Second</p></blockquote>"),
-        plugins: [history(), trailingNode()],
+for (const depth of [1, 2]) {
+    const quote = content => "<blockquote>".repeat(depth) + content + "</blockquote>".repeat(depth);
+    test(`numbering after Select All wraps the lines inside a quote-only entry at depth ${depth}`, () => {
+        let state = EditorState.create({
+            doc: importHTML(schema, quote("<p><strong>First</strong><br>Second</p>")),
+            plugins: [history(), trailingNode()],
+        });
+        state = state.apply(appendTrailingParagraph(state).setMeta("addToHistory", false));
+        state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+        const command = listSelectedLines(schema.nodes.ordered_list);
+        const result = run(state, command);
+        const mouse = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            select(state, "First").selection.from,
+            select(state, "Second").selection.to,
+        )));
+        assert.ok(result.doc.eq(run(mouse, command).doc));
+        assert.equal(html(result), normalized(
+            quote("<ol><li><strong>First</strong></li><li>Second</li></ol>"),
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
     });
-    state = state.apply(appendTrailingParagraph(state).setMeta("addToHistory", false));
-    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
-    const command = listSelectedLines(schema.nodes.ordered_list);
-    const result = run(state, command);
-    const mouse = state.apply(state.tr.setSelection(TextSelection.create(
-        state.doc,
-        select(state, "First").selection.from,
-        select(state, "Second").selection.to,
-    )));
-    assert.ok(result.doc.eq(run(mouse, command).doc));
-    assert.equal(html(result), normalized(
-        "<blockquote><ol><li><strong>First</strong></li><li>Second</li></ol></blockquote>",
-    ));
-    const restored = run(result, undo);
-    assert.ok(restored.doc.eq(state.doc));
-    assert.ok(restored.selection.eq(state.selection));
-});
+}
 
 test("numbering after Select All skips the empty line after a trailing hard break", () => {
     let state = EditorState.create({
@@ -513,6 +516,13 @@ test("numbering after Select All skips the empty line after a trailing hard brea
     const restored = run(result, undo);
     assert.ok(restored.doc.eq(state.doc));
     assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering after Select All includes a blank line between consecutive breaks", () => {
+    const initial = stateFor("<p>First<br><br></p>");
+    const state = initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized("<ol><li>First</li><li><br></li></ol>"));
 });
 
 test("list wrapping is available on the second hard-break line of the first list item", () => {

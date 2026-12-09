@@ -33,7 +33,7 @@ function canSplitLines(node, schema) {
 }
 
 function endOfSelectedLines(state, forList) {
-    const { doc, schema, selection } = state;
+    const { doc, selection } = state;
     const { $from, $to } = selection;
     if (
         selection instanceof TextSelection && !selection.empty &&
@@ -54,12 +54,6 @@ function endOfSelectedLines(state, forList) {
         }
         const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
-    }
-    // Match a text selection ending before the final break's empty line.
-    if (forList && selection instanceof AllSelection && canSplitLines(doc.lastChild, schema)) {
-        const last = doc.lastChild.lastChild;
-        if (last && last.type == schema.nodes.hard_break && !last.attrs.extra)
-            return doc.resolve($to.pos - 2);
     }
     return $to;
 }
@@ -165,12 +159,18 @@ function cutsThroughContainer($pos, depth, atStart) {
 // paragraph the editor adds after the quote is only a place to type.
 function selectAllQuoteRange(state) {
     const { doc, schema, selection } = state;
-    const quote = doc.firstChild;
+    let quote = doc.firstChild;
     if (!(selection instanceof AllSelection) || quote.type != schema.nodes.blockquote) return null;
     const last = doc.lastChild;
     if (doc.childCount != 1 && (
         doc.childCount != 2 || last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra
     )) return null;
+
+    let start = 1;
+    while (quote.childCount == 1 && quote.firstChild.type == schema.nodes.blockquote) {
+        quote = quote.firstChild;
+        start++;
+    }
 
     let hasBreak = false;
     quote.descendants((node) => {
@@ -178,7 +178,7 @@ function selectAllQuoteRange(state) {
         return !hasBreak && canSplitLines(node, schema);
     });
     if (!hasBreak) return null;
-    return doc.resolve(1).blockRange(doc.resolve(quote.nodeSize - 1));
+    return doc.resolve(start).blockRange(doc.resolve(start + quote.content.size));
 }
 
 export function listSelectedLines(listType) {

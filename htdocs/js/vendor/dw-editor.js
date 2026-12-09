@@ -17086,7 +17086,7 @@ var DWEditor = (() => {
     return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
   }
   function endOfSelectedLines(state, forList) {
-    const { doc: doc3, schema: schema2, selection } = state;
+    const { doc: doc3, selection } = state;
     const { $from, $to } = selection;
     if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.isTextblock) {
       let depth = $to.depth;
@@ -17102,11 +17102,6 @@ var DWEditor = (() => {
       const previous = Selection.findFrom($boundary, -1, true);
       if (previous && previous.to >= $from.pos)
         return previous.$to;
-    }
-    if (forList && selection instanceof AllSelection && canSplitLines(doc3.lastChild, schema2)) {
-      const last = doc3.lastChild.lastChild;
-      if (last && last.type == schema2.nodes.hard_break && !last.attrs.extra)
-        return doc3.resolve($to.pos - 2);
     }
     return $to;
   }
@@ -17196,12 +17191,17 @@ var DWEditor = (() => {
   }
   function selectAllQuoteRange(state) {
     const { doc: doc3, schema: schema2, selection } = state;
-    const quote = doc3.firstChild;
+    let quote = doc3.firstChild;
     if (!(selection instanceof AllSelection) || quote.type != schema2.nodes.blockquote)
       return null;
     const last = doc3.lastChild;
     if (doc3.childCount != 1 && (doc3.childCount != 2 || last.type != schema2.nodes.paragraph || last.content.size || last.attrs.extra))
       return null;
+    let start = 1;
+    while (quote.childCount == 1 && quote.firstChild.type == schema2.nodes.blockquote) {
+      quote = quote.firstChild;
+      start++;
+    }
     let hasBreak = false;
     quote.descendants((node) => {
       if (node.type == schema2.nodes.hard_break)
@@ -17210,7 +17210,7 @@ var DWEditor = (() => {
     });
     if (!hasBreak)
       return null;
-    return doc3.resolve(1).blockRange(doc3.resolve(quote.nodeSize - 1));
+    return doc3.resolve(start).blockRange(doc3.resolve(start + quote.content.size));
   }
   function listSelectedLines(listType) {
     return (state, dispatch) => {
