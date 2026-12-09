@@ -17121,7 +17121,11 @@ var DWEditor = (() => {
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
   function canSplitLines(node, schema2) {
-    return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
+    var _a;
+    return cssKeyword((_a = node.attrs.extra) == null ? void 0 : _a.dir) != "auto" && (node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock);
+  }
+  function selectsInlineNode(selection) {
+    return selection instanceof NodeSelection && selection.node.isInline;
   }
   function endOfSelectedLines(state, forList) {
     var _a;
@@ -17167,10 +17171,10 @@ var DWEditor = (() => {
     if (content.size)
       tr.replaceWith(start, start + content.size, content);
   }
-  function splitSelectedLines(state, $end, { listRange, tr = null, view, needsSplit = () => true } = {}) {
+  function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
-    if (!(selection instanceof TextSelection || selection instanceof AllSelection))
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection || selectsInlineNode(selection)))
       return null;
     const blocks = [];
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
@@ -17208,14 +17212,6 @@ var DWEditor = (() => {
         continue;
       tr = tr || closeHistory(state.tr);
       const extra = { ...block.attrs.extra };
-      if (cssKeyword(extra.dir) == "auto") {
-        const dom = view == null ? void 0 : view.nodeDOM(start - 1);
-        const direction = (dom == null ? void 0 : dom.nodeType) == 1 ? dom.ownerDocument.defaultView.getComputedStyle(dom).direction : null;
-        if (direction == "ltr" || direction == "rtl") {
-          extra.dir = direction;
-          tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: { ...extra } });
-        }
-      }
       delete extra.id;
       const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
       const display = cssKeyword(preferredStyle(extra, "display"));
@@ -17250,13 +17246,15 @@ var DWEditor = (() => {
       const forward = selection.anchor <= selection.head;
       const $textEnd = $to.parent.inlineContent ? $to : tr.doc.resolve(tr.mapping.map(selection.to, -1));
       tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
+    } else if (selectsInlineNode(selection)) {
+      tr.setSelection(NodeSelection.create(tr.doc, $from.pos));
     }
     return { $from, $to };
   }
   function canSplitListStart(state, range) {
     const { schema: schema2, selection } = state;
     const { $from } = selection;
-    if (!(selection instanceof TextSelection) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || !canSplitLines($from.parent, schema2))
+    if (!(selection instanceof TextSelection || selectsInlineNode(selection)) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || !canSplitLines($from.parent, schema2))
       return false;
     for (let i = 0; i < $from.index(); i++) {
       if ($from.parent.child(i).type == schema2.nodes.hard_break)
@@ -17311,14 +17309,14 @@ var DWEditor = (() => {
     }
     return ranges;
   }
-  function listQuotedLines(state, dispatch, listType, ranges, view) {
+  function listQuotedLines(state, dispatch, listType, ranges) {
     if (!ranges.every((range) => wrapRangeInList(null, range, listType)))
       return false;
     if (!dispatch)
       return true;
     const tr = closeHistory(state.tr);
     for (const range of ranges.reverse()) {
-      const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr, view });
+      const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
       if (!wrapRangeInList(tr, $from.blockRange($to), listType))
         return false;
     }
@@ -17326,11 +17324,11 @@ var DWEditor = (() => {
     return true;
   }
   function listSelectedLines(listType) {
-    return (state, dispatch, view) => {
+    return (state, dispatch) => {
       const { selection } = state;
       const quotes = selectAllQuoteRanges(state);
       if (quotes)
-        return listQuotedLines(state, dispatch, listType, quotes, view);
+        return listQuotedLines(state, dispatch, listType, quotes);
       const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
       if (!originalRange)
         return false;
@@ -17342,7 +17340,7 @@ var DWEditor = (() => {
         return false;
       if (canWrap && !dispatch)
         return true;
-      const split2 = splitSelectedLines(state, $to, { listRange: originalRange, view });
+      const split2 = splitSelectedLines(state, $to, { listRange: originalRange });
       if (!split2 && !canWrap)
         return false;
       const tr = split2 ? split2.tr : state.tr;
@@ -17483,7 +17481,7 @@ var DWEditor = (() => {
     return ["left", "right", "inline-start", "inline-end"].includes(float);
   }
   function setAlignment(value) {
-    return (state, dispatch, view) => {
+    return (state, dispatch) => {
       if (!styledBlocks(state).some(({ node }) => supportsAlignment(node)))
         return false;
       if (!dispatch)
@@ -17491,7 +17489,6 @@ var DWEditor = (() => {
       const $end = endOfSelectedLines(state);
       const needsAlignment = (doc3, node, pos) => supportsAlignment(node) && effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
-        view,
         needsSplit: (node, pos) => {
           var _a;
           return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;

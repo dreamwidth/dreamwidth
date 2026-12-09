@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { history, undo } from "prosemirror-history";
 import { wrapInList } from "prosemirror-schema-list";
-import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
 import { DOMParser as PMDOMParser } from "prosemirror-model";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
@@ -911,24 +911,37 @@ test("alignment leaves a block intact when its style cannot be rewritten", () =>
     assert.equal(result.doc.lastChild.textContent, "Last");
 });
 
-test("splitting an auto-direction block keeps the browser-resolved direction", async () => {
-    const { EditorView } = await import("prosemirror-view");
-    const state = select(stateFor('<p dir="auto">שלום<br>English</p>'), "שלום");
-    const place = document.createElement("div");
-    document.body.appendChild(place);
-    const view = new EditorView(place, { state });
-    try {
-        // jsdom does not resolve dir="auto" from text. Supply the resolved
-        // direction that Chromium gives the original paragraph.
-        view.nodeDOM(0).style.direction = "rtl";
-        assert.equal(setAlignment("center")(view.state, view.dispatch, view), true);
-        assert.equal(html(view.state), normalized(
-            '<p dir="rtl" style="text-align: center;">שלום</p><p dir="rtl">English</p>',
-        ));
-    } finally {
-        view.destroy();
-        place.remove();
+test("an inline image selection formats only the image's line", () => {
+    const image = '<img src="https://example.com/image.png" alt="Image">';
+    const initial = EditorState.create({
+        doc: importHTML(schema, `<p>First<br>${image}<br>Last</p>`),
+        plugins: [history()],
+    });
+    const imagePos = select(initial, "First").selection.to + 1;
+    const state = initial.apply(initial.tr.setSelection(NodeSelection.create(initial.doc, imagePos)));
+    assert.ok(state.selection.node.isInline);
+    for (const [command, expected] of [
+        [setAlignment("center"), `<p style="text-align: center;">${image}</p>`],
+        [listSelectedLines(schema.nodes.ordered_list), `<ol><li>${image}</li></ol>`],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized(`<p>First</p>${expected}<p>Last</p>`));
+        assert.ok(result.selection instanceof NodeSelection);
+        assert.ok(result.selection.node.eq(state.selection.node));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
     }
+});
+
+test("formatting keeps the lines in an auto-direction paragraph together", () => {
+    const state = select(stateFor('<p dir="auto">שלום<br>English</p>'), "שלום");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        '<p dir="auto" style="text-align: center;">שלום<br>English</p>',
+    ));
+    assert.equal(html(run(state, listSelectedLines(schema.nodes.ordered_list))), normalized(
+        '<ol><li><p dir="auto">שלום<br>English</p></li></ol>',
+    ));
 });
 
 test("alignment leaves inline HTML boxes intact", () => {
