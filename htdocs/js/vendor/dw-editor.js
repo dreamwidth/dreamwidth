@@ -14734,7 +14734,17 @@ var DWEditor = (() => {
       content: "inline*",
       group: "block",
       parseDOM: [
-        { tag: "dw-textblock", getAttrs: genericAttrs(BLOCK_SET, "div") }
+        { tag: "dw-textblock", getAttrs: genericAttrs(BLOCK_SET, "div") },
+        {
+          tag: "div[style]",
+          getAttrs(dom) {
+            const extra = blockExtra(dom);
+            const inline = Array.from(dom.querySelectorAll("*")).every(
+              ({ localName: tag }) => INLINE_SET.has(tag) || tag == "br" || tag == "img"
+            );
+            return extra && inline ? { extra } : false;
+          }
+        }
       ],
       toDOM(node) {
         return [genericTag(node, BLOCK_SET, "div"), withExtra({}, node.attrs.extra), 0];
@@ -17493,7 +17503,10 @@ var DWEditor = (() => {
       tr.replaceWith(start, start + content.size, content);
   }
   function isInsideInlineBox(node) {
-    return node.marks.some((mark) => keepsBoxTogether(mark.attrs.extra));
+    return node.marks.some(({ attrs: { extra } }) => {
+      const display = cssKeyword(preferredStyle(extra, "display"));
+      return isFloated(extra) || isInlineDisplay(display) && !isPlainInlineDisplay(display);
+    });
   }
   function withoutMargin(extra, side) {
     const property = "margin-" + side;
@@ -17518,7 +17531,8 @@ var DWEditor = (() => {
       return false;
     });
     const continuations = [];
-    for (const { node: block, start } of blocks.reverse()) {
+    for (const { node: block, start: originalStart } of blocks.reverse()) {
+      let start = originalStart;
       const first = Math.max(0, $from.pos - start);
       const last = Math.max(first, $end.pos - start - 1);
       const breaks = [];
@@ -17545,24 +17559,36 @@ var DWEditor = (() => {
         breaks.push(after);
       if (!breaks.length)
         continue;
+      const boxed = !listRange && block.type == schema2.nodes.html_textblock && styleOfExtra(block.attrs.extra).some(([name]) => /^(border|padding)(?:-|$)/.test(name));
+      const container = schema2.nodes.html_container;
+      const range = boxed && ((tr == null ? void 0 : tr.doc) || state.doc).resolve(start).blockRange();
+      if (boxed && !range.parent.canReplaceWith(range.startIndex, range.endIndex, container))
+        continue;
       tr = tr || closeHistory(state.tr);
+      let blockAttrs = block.attrs;
+      if (boxed) {
+        tr.wrap(range, [{ type: container, attrs: blockAttrs }]);
+        start++;
+        blockAttrs = { tag: "div", extra: null };
+        tr.setNodeMarkup(start - 1, block.type, blockAttrs);
+      }
       const paragraph = block.type == schema2.nodes.paragraph;
       const useDiv = comment && paragraph;
       const type = useDiv ? schema2.nodes.html_textblock : block.type;
       let rightType = block.type;
-      const extra = { ...block.attrs.extra };
+      const extra = { ...blockAttrs.extra };
       const compact = !listRange && !comment && (paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name)));
-      const precedingBlock = state.doc.resolve(start - 1).nodeBefore;
+      const precedingBlock = state.doc.resolve(originalStart - 1).nodeBefore;
       const cutTail = (precedingBlock == null ? void 0 : precedingBlock.type) == schema2.nodes.cut && precedingBlock.attrs.tail;
       const trimBottom = compact && !cutTail;
       if (trimBottom || useDiv)
         tr.setNodeMarkup(start - 1, type, {
-          ...block.attrs,
-          extra: trimBottom ? withoutMargin(extra, "bottom") : block.attrs.extra
+          ...blockAttrs,
+          extra: trimBottom ? withoutMargin(extra, "bottom") : blockAttrs.extra
         });
       delete extra.id;
       const continuation = compact ? withoutMargin(extra, "top") : extra;
-      let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
+      let attrs = { ...blockAttrs, extra: Object.keys(continuation).length ? continuation : null };
       const contents = cssKeyword(preferredStyle(extra, "display")) == "contents";
       for (let i = breaks.length - 1; i >= 0; i--) {
         const { node, offset } = breaks[i];
@@ -17844,12 +17870,15 @@ var DWEditor = (() => {
     const display = cssKeyword(preferredStyle(extra, "display"));
     return isInlineDisplay(display) || isFloated(extra);
   }
+  function isPlainInlineDisplay(display) {
+    return ["inline", "inline flow", "flow inline"].includes(display);
+  }
   function supportsAlignment(node) {
     const { extra } = node.attrs;
     const display = cssKeyword(preferredStyle(extra, "display"));
     if (display == "contents")
       return false;
-    if (!["inline", "inline flow", "flow inline"].includes(display))
+    if (!isPlainInlineDisplay(display))
       return true;
     return isFloated(extra);
   }

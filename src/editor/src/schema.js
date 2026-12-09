@@ -427,6 +427,16 @@ const nodes = {
         group: "block",
         parseDOM: [
             { tag: "dw-textblock", getAttrs: genericAttrs(BLOCK_SET, "div") },
+            {
+                tag: "div[style]",
+                getAttrs(dom) {
+                    const extra = blockExtra(dom);
+                    const inline = Array.from(dom.querySelectorAll("*")).every(
+                        ({ localName: tag }) => INLINE_SET.has(tag) || tag == "br" || tag == "img"
+                    );
+                    return extra && inline ? { extra } : false;
+                },
+            },
         ],
         toDOM(node) {
             return [genericTag(node, BLOCK_SET, "div"), withExtra({}, node.attrs.extra), 0];

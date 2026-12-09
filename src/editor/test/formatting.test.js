@@ -206,6 +206,33 @@ test("alignment keeps one inline box around the lines it contains", () => {
     assert.equal(html(result), source.replace("<p>", '<p style="text-align: center;">'));
 });
 
+test("a break in an ordinary inline span separates lines for alignment and lists", () => {
+    const initial = stateFor('<p><span style="display: inline;">First<br>Second<br>Third</span></p>');
+    const state = select(initial, "Second");
+    const centered = run(state, setAlignment("center"));
+    assert.equal(centered.doc.childCount, 3);
+    assert.equal(centered.doc.child(1).textContent, "Second");
+    assert.equal(blockAlignment(centered), "center");
+    const numbered = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(numbered.doc.childCount, 3);
+    assert.equal(numbered.doc.child(1).type.name, "ordered_list");
+    assert.equal(numbered.doc.child(1).textContent, "Second");
+});
+
+test("aligning one line preserves a single outer border and padding", () => {
+    const source = '<div id="box" style="border: 1px solid; padding: 1em;">First<br>Second<br>Third</div>';
+    const initial = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    const state = select(initial, "Second");
+    const result = run(state, setAlignment("center"));
+    assert.equal(html(result), normalized(
+        '<div id="box" style="border: 1px solid; padding: 1em;">' +
+        '<div>First</div><div style="text-align: center;">Second</div><div>Third</div></div>',
+    ));
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
 test("formatting keeps the break at the end of an inline box inside the same outer line", () => {
     const source = '<p><span style="display: inline-block;">Box<br></span>After</p>';
     const state = select(stateFor(source), "After");
@@ -1144,6 +1171,13 @@ function pasteParse(source) {
     tpl.innerHTML = source;
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
 }
+
+test("pasting a formatted comment keeps the alignment of its split div", () => {
+    const state = select(stateFor("<p>First<br>Second<br>Third</p>"), "Second");
+    const doc = pasteParse(html(run(state, setAlignment("center", true))));
+    assert.equal(doc.child(1).textContent, "Second");
+    assert.equal(doc.child(1).attrs.extra?.style, "text-align: center;");
+});
 
 test("a table inside something that keeps whitespace stays an HTML block", () => {
     const doc = importHTML(

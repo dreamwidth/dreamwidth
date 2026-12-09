@@ -93,7 +93,10 @@ function splitInlineIdentifiers(tr, lineBreak, start) {
 }
 
 function isInsideInlineBox(node) {
-    return node.marks.some((mark) => keepsBoxTogether(mark.attrs.extra));
+    return node.marks.some(({ attrs: { extra } }) => {
+        const display = cssKeyword(preferredStyle(extra, "display"));
+        return isFloated(extra) || (isInlineDisplay(display) && !isPlainInlineDisplay(display));
+    });
 }
 
 function withoutMargin(extra, side) {
@@ -124,7 +127,8 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
 
     const continuations = [];
     // Work backwards so splits in later blocks don't move these offsets.
-    for (const { node: block, start } of blocks.reverse()) {
+    for (const { node: block, start: originalStart } of blocks.reverse()) {
+        let start = originalStart;
         const first = Math.max(0, $from.pos - start);
         // Ending at the start of a line doesn't include that line.
         const last = Math.max(first, $end.pos - start - 1);
@@ -146,27 +150,41 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
         if (after) breaks.push(after);
         if (!breaks.length) continue;
 
+        const boxed = !listRange && block.type == schema.nodes.html_textblock &&
+            styleOfExtra(block.attrs.extra).some(([name]) => /^(border|padding)(?:-|$)/.test(name));
+        const container = schema.nodes.html_container;
+        const range = boxed && (tr?.doc || state.doc).resolve(start).blockRange();
+        if (boxed && !range.parent.canReplaceWith(range.startIndex, range.endIndex, container)) continue;
+
         tr = tr || closeHistory(state.tr);
+        // Keep the visual box outside the lines so the border and padding are drawn once.
+        let blockAttrs = block.attrs;
+        if (boxed) {
+            tr.wrap(range, [{ type: container, attrs: blockAttrs }]);
+            start++;
+            blockAttrs = { tag: "div", extra: null };
+            tr.setNodeMarkup(start - 1, block.type, blockAttrs);
+        }
         const paragraph = block.type == schema.nodes.paragraph;
         const useDiv = comment && paragraph;
         const type = useDiv ? schema.nodes.html_textblock : block.type;
         // The last comment line can keep the original paragraph's outer margin.
         let rightType = block.type;
-        const extra = { ...block.attrs.extra };
+        const extra = { ...blockAttrs.extra };
         const compact = !listRange && !comment && (
             paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name))
         );
         // Export rejoins a cut tail only if its paragraph attributes still match.
-        const precedingBlock = state.doc.resolve(start - 1).nodeBefore;
+        const precedingBlock = state.doc.resolve(originalStart - 1).nodeBefore;
         const cutTail = precedingBlock?.type == schema.nodes.cut && precedingBlock.attrs.tail;
         const trimBottom = compact && !cutTail;
         if (trimBottom || useDiv) tr.setNodeMarkup(start - 1, type, {
-            ...block.attrs, extra: trimBottom ? withoutMargin(extra, "bottom") : block.attrs.extra,
+            ...blockAttrs, extra: trimBottom ? withoutMargin(extra, "bottom") : blockAttrs.extra,
         });
         // Keep the block's anchor on its first piece.
         delete extra.id;
         const continuation = compact ? withoutMargin(extra, "top") : extra;
-        let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
+        let attrs = { ...blockAttrs, extra: Object.keys(continuation).length ? continuation : null };
         const contents = cssKeyword(preferredStyle(extra, "display")) == "contents";
         for (let i = breaks.length - 1; i >= 0; i--) {
             const { node, offset } = breaks[i];
@@ -476,11 +494,15 @@ function keepsBoxTogether(extra) {
     return isInlineDisplay(display) || isFloated(extra);
 }
 
+function isPlainInlineDisplay(display) {
+    return ["inline", "inline flow", "flow inline"].includes(display);
+}
+
 function supportsAlignment(node) {
     const { extra } = node.attrs;
     const display = cssKeyword(preferredStyle(extra, "display"));
     if (display == "contents") return false;
-    if (!["inline", "inline flow", "flow inline"].includes(display)) return true;
+    if (!isPlainInlineDisplay(display)) return true;
     // Floating an inline element gives it a block box that can align text.
     return isFloated(extra);
 }
