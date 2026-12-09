@@ -273,6 +273,62 @@ test("a selection ending at the start of the next paragraph leaves that paragrap
     }
 });
 
+test("isolating a line preserves an anchor carried by the preceding hard break", () => {
+    const source = '<p>First<a name="jump"><br></a>Second</p>';
+    const state = select(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Second",
+    );
+    const originalBreak = state.doc.firstChild.child(1);
+    assert.equal(originalBreak.marks[0].attrs.extra.name, "jump");
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Second</li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">Second</p>'],
+    ]) {
+        const result = run(state, command);
+        assert.ok(result.doc.firstChild.child(1).eq(originalBreak));
+        assert.equal(html(result), normalized('<p>First<a name="jump"><br></a></p>' + selected));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("numbering includes a selected horizontal rule before the next paragraph", () => {
+    const source = '<p>Intro<br>Chosen</p><hr class="rule"><p>Next<br>Also next</p>';
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Next").selection.from,
+    )));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized(
+        '<p>Intro</p><ol><li>Chosen</li><li><hr class="rule"></li></ol><p>Next<br>Also next</p>',
+    ));
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering across a quote boundary requires the whole quote to be selected", () => {
+    const source = "<p>Before</p><blockquote><p>First<br>Second</p></blockquote><p>After</p>";
+    const state = stateFor(source);
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    const range = (first, last) => state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, first).selection.from,
+        select(state, last).selection.to,
+    )));
+    for (const selection of [range("Second", "After"), range("Before", "First")]) {
+        assert.equal(command(selection), false);
+        assert.equal(command(selection, () => assert.fail("reformatted an unselected line")), false);
+    }
+    assert.equal(html(run(range("First", "After"), command)), normalized(
+        "<p>Before</p><ol><li><blockquote><p>First<br>Second</p></blockquote></li><li>After</li></ol>",
+    ));
+});
+
 test("numbering after Select All gives each hard-break line its own item", () => {
     let state = EditorState.create({
         doc: importHTML(schema, "<p><strong>First</strong><br>Second</p>"),

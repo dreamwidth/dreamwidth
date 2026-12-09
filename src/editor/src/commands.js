@@ -35,7 +35,10 @@ function endOfSelectedLines(state, forList) {
         selection instanceof TextSelection && !selection.empty &&
         $to.parentOffset == 0 && $to.parent.type == schema.nodes.paragraph
     ) {
-        const previous = Selection.findFrom(doc.resolve($to.before()), -1, true);
+        const $boundary = doc.resolve($to.before());
+        // Keep selected block nodes such as rules that have no text position.
+        if (forList && !$boundary.nodeBefore?.isTextblock) return $boundary;
+        const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
     }
     // Match a text selection ending before the final break's empty line.
@@ -90,9 +93,9 @@ function splitSelectedLines(state, $end, listRange) {
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
             tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
-            // A plain break has been replaced by the block boundary. Keep breaks
-            // with their own HTML attributes, such as <br clear="all">.
-            if (!node.attrs.extra) tr.delete(pos, pos + 1);
+            // The block boundary replaces a plain break. Keep breaks with
+            // markup of their own, including an anchor mark on a break.
+            if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
         }
     }
     return tr;
@@ -103,7 +106,12 @@ function mapSelectedLines(tr, selection, $end) {
     const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
     if (selection instanceof TextSelection) {
         const forward = selection.anchor <= selection.head;
-        tr.setSelection(new TextSelection(forward ? $from : $to, forward ? $to : $from));
+        // A block boundary can end the wrapping range, but the visible text
+        // selection must still end inside a textblock.
+        const $textEnd = $to.parent.inlineContent
+            ? $to
+            : tr.doc.resolve(tr.mapping.map(selection.to, -1));
+        tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
     }
     return { $from, $to };
 }
@@ -124,12 +132,27 @@ function canSplitListStart(state, range) {
     return false;
 }
 
+// Wrapping moves whole blocks. A selection that starts or ends partway
+// through a container would also move its unselected content.
+function cutsThroughContainer($pos, depth, atStart) {
+    if ($pos.depth <= depth || $pos.node(depth + 1).isTextblock) return false;
+    for (let d = depth + 1; d < $pos.depth; d++) {
+        const edge = atStart ? 0 : $pos.node(d).childCount - 1;
+        if ($pos.index(d) != edge) return true;
+    }
+    const edge = atStart ? 0 : $pos.parent.content.size;
+    return $pos.parentOffset != edge;
+}
+
 export function listSelectedLines(listType) {
     return (state, dispatch) => {
         const { selection } = state;
         const $end = endOfSelectedLines(state, true);
         const originalRange = selection.$from.blockRange($end);
         if (!originalRange) return false;
+        const { $from, $to, depth: originalDepth } = originalRange;
+        if (cutsThroughContainer($from, originalDepth, true) ||
+            cutsThroughContainer($to, originalDepth, false)) return false;
         const canWrap = wrapRangeInList(null, originalRange, listType);
         if (!canWrap && !canSplitListStart(state, originalRange)) return false;
         if (canWrap && !dispatch) return true;

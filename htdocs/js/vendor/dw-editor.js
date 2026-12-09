@@ -17083,10 +17083,14 @@ var DWEditor = (() => {
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
   function endOfSelectedLines(state, forList) {
+    var _a;
     const { doc: doc3, schema: schema2, selection } = state;
     const { $from, $to } = selection;
     if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.type == schema2.nodes.paragraph) {
-      const previous = Selection.findFrom(doc3.resolve($to.before()), -1, true);
+      const $boundary = doc3.resolve($to.before());
+      if (forList && !((_a = $boundary.nodeBefore) == null ? void 0 : _a.isTextblock))
+        return $boundary;
+      const previous = Selection.findFrom($boundary, -1, true);
       if (previous && previous.to >= $from.pos)
         return previous.$to;
     }
@@ -17141,7 +17145,7 @@ var DWEditor = (() => {
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: paragraph.type, attrs }]);
-        if (!node.attrs.extra)
+        if (!node.attrs.extra && !node.marks.length)
           tr.delete(pos, pos + 1);
       }
     }
@@ -17152,7 +17156,8 @@ var DWEditor = (() => {
     const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
     if (selection instanceof TextSelection) {
       const forward = selection.anchor <= selection.head;
-      tr.setSelection(new TextSelection(forward ? $from : $to, forward ? $to : $from));
+      const $textEnd = $to.parent.inlineContent ? $to : tr.doc.resolve(tr.mapping.map(selection.to, -1));
+      tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
     }
     return { $from, $to };
   }
@@ -17167,12 +17172,26 @@ var DWEditor = (() => {
     }
     return false;
   }
+  function cutsThroughContainer($pos, depth, atStart) {
+    if ($pos.depth <= depth || $pos.node(depth + 1).isTextblock)
+      return false;
+    for (let d = depth + 1; d < $pos.depth; d++) {
+      const edge2 = atStart ? 0 : $pos.node(d).childCount - 1;
+      if ($pos.index(d) != edge2)
+        return true;
+    }
+    const edge = atStart ? 0 : $pos.parent.content.size;
+    return $pos.parentOffset != edge;
+  }
   function listSelectedLines(listType) {
     return (state, dispatch) => {
       const { selection } = state;
       const $end = endOfSelectedLines(state, true);
       const originalRange = selection.$from.blockRange($end);
       if (!originalRange)
+        return false;
+      const { $from, $to, depth: originalDepth } = originalRange;
+      if (cutsThroughContainer($from, originalDepth, true) || cutsThroughContainer($to, originalDepth, false))
         return false;
       const canWrap = wrapRangeInList(null, originalRange, listType);
       if (!canWrap && !canSplitListStart(state, originalRange))
