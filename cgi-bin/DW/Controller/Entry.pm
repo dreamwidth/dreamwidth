@@ -299,8 +299,9 @@ sub new_handler {
             unless ( $errors->exist ) {
                 my %post_res = _do_post(
                     $form_req, $flags, \%auth,
-                    warnings        => $warnings,
-                    unclosed_markup => $unclosed_markup,
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
                 );
                 return $post_res{render} if $post_res{status} eq "ok";
 
@@ -917,8 +918,9 @@ sub _edit {
                 my %edit_res = _do_edit(
                     $ditemid, $form_req,
                     { poster => $remote, journal => $journal },
-                    warnings        => $warnings,
-                    unclosed_markup => $unclosed_markup,
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
                 );
                 return $edit_res{render} if $edit_res{status} eq "ok";
 
@@ -1190,7 +1192,7 @@ sub _do_post {
     return %$res if $res->{errors};
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $auth->{poster}, $form_req, 0 );
+    _persist_props( $auth->{poster}, $form_req, 0, $opts{syntax_highlight} );
     if ( $auth->{poster} ) {
         $auth->{poster}->set_prop( 'entry_draft',      '' );
         $auth->{poster}->set_prop( 'draft_properties', '' );
@@ -1323,7 +1325,7 @@ sub _do_edit {
     my $deleted = $form_req->{event} ? 0 : 1;
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $remote, $form_req, 1 ) unless $deleted;
+    _persist_props( $remote, $form_req, 1, $opts{syntax_highlight} ) unless $deleted;
 
     my $poststatus_ml;
     my $render_ret;
@@ -1470,16 +1472,16 @@ sub _add_markup_warning {
 
 # remember value of properties, to use the next time the user makes a post
 sub _persist_props {
-    my ( $u, $form, $is_edit ) = @_;
+    my ( $u, $form, $is_edit, $syntax_highlight ) = @_;
 
     return unless $u;
 
     $u->displaydate_check( $form->{update_displaydate} ? 1 : 0 ) unless $is_edit;
 
-    # The form only offers highlighting for the HTML formats, so a post in any
-    # other leaves the choice made before.
-    $u->entryform_syntax_highlight( $form->{syntax_highlight} )
-        if defined $form->{syntax_highlight} && ( $form->{props}->{editor} // '' ) =~ /\Ahtml_/;
+    # The checkbox is offered only for Casual HTML and Raw HTML.
+    $u->entryform_syntax_highlight($syntax_highlight)
+        if defined $syntax_highlight
+        && ( $form->{props}->{editor} // '' ) =~ /\Ahtml_(?:casual[01]|raw0)\z/;
 
 }
 
