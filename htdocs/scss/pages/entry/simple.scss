@@ -252,6 +252,15 @@
             text-align: left;
             overflow-wrap: anywhere;
         }
+
+        .moodpreview-image {
+            min-width: 0;
+
+            img {
+                max-width: 100%;
+                height: auto;
+            }
+        }
     }
 
     #current-location,
