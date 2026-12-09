@@ -478,10 +478,8 @@ sub render {
     $before_body_close .= LJ::PageStats->new->render('journal');
     $html =~ s!</body>!$before_body_close</body>!i if $before_body_close;
 
-    # No manual gzip — let Plack::Middleware::Deflater handle it
-
-    $r->header_out( "Content-length", length($html) );
-    $r->print($html) unless $r->method eq 'HEAD';
+    # The outer Head middleware strips the body after compression and length calculation.
+    $r->print($html);
 
     return $r->OK;
 }

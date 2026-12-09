@@ -162,6 +162,9 @@ sub make_feed {
     # verify that our headers are good; especially check to see if we should
     # return a 304 (Not Modified) response.
     if ( ( my $status = $r->meets_conditions ) != $r->OK ) {
+
+        # Deflater skips 304 responses, but caches still need the feed's Vary header.
+        $r->header_out_add( 'Vary', 'Accept-Encoding' ) if $status == 304;
         $opts->{handler_return} = $status;
         return undef;
     }
