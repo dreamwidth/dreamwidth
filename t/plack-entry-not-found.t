@@ -43,7 +43,7 @@ my $wrong   = ( $public->jitemid << 8 ) + ( ( $public->anum + 1 ) % 256 );
 # Comments on the public entry that $stranger can't see, keyed by why, as dtalkids.
 my $commenter = temp_user();
 my $suspended = temp_user();
-my $shown     = $public->t_enter_comment( u => $commenter );
+my $shown     = $public->t_enter_comment( u => $commenter, body => 'LIVE_COMMENT_MARKER' );
 my $screened  = $public->t_enter_comment( u => $commenter, state => 'S' );
 my $deleted   = $public->t_enter_comment( u => $commenter );
 $deleted->delete;
@@ -87,9 +87,9 @@ my @hidden = (
     '/1999/01/01/public-slug.html',
     '/' . $private->ditemid . '.html?mode=reply',
     "/$missing.html?mode=reply",
-    map {
-        ( '/' . $public->ditemid . ".html?replyto=$_", '/' . $public->ditemid . ".html?edit=$_" )
-    } $missing_comment,
+    "/$date/hidden-slug.html?thread=" . $elsewhere->dtalkid,
+    "/$date/hidden-slug.html?replyto=" . $elsewhere->dtalkid,
+    map { '/' . $public->ditemid . ".html?edit=$_" } $missing_comment,
     sort values %hidden_comment,
 );
 
@@ -100,6 +100,7 @@ sub normalized {
     my ($body) = @_;
     $body =~ s!https?://localhost/[^"'\s]*!RETURNTO!g;
     $body =~ s/(name="lj_form_auth" value=")[^"]*/$1/g;
+    $body =~ s/(name="returnto" value=")[^"]*/$1/g;
     return join "\n", map { join ' ', sort split /[\s,{}]+/ } split /\n/, $body;
 }
 
@@ -213,7 +214,7 @@ with_fake_memcache {
         }
     };
 
-    # The thread view falls back to the whole page for a missing thread id.
+    # The comment loader can still fall back when a caller allows missing threads.
     for my $viewer ( undef, $stranger ) {
         my $load = sub {
             [
@@ -255,6 +256,68 @@ with_fake_memcache {
         );
     }
 };
+
+{
+    # Use the real S2 page builders with a minimal context, since the test
+    # database has no installed journal styles.
+    no warnings 'redefine';
+    local *LJ::make_journal = sub {
+        my ( $user, $mode, $remote, $opts ) = @_;
+        $opts->{getargs} = $opts->{r}->get_args;
+        $opts->{ctx}     = [];
+        local $LJ::S2::CURR_CTX = $opts->{ctx};
+        my $u = LJ::load_user($user);
+        if ( $mode eq 'reply' ) {
+            my $page = LJ::S2::ReplyPage( $u, $remote, $opts );
+            return $page && $page->{replyto}->{text};
+        }
+        my $page = LJ::S2::EntryPage( $u, $remote, $opts );
+        return unless $page;
+        return join '', map { $_->{text} } @{ $page->{comments} };
+    };
+
+    test_psgi $app, sub {
+        my $cb           = shift;
+        my $as           = 'as=' . $stranger->user;
+        my $comments_url = $public->url( anchor => 'comments' );
+        my $get          = sub {
+            my ($url) = @_;
+            $url =~ s/#.*$//;
+            return $cb->( GET "$url&$as" );
+        };
+
+        for my $route (qw(thread replyto)) {
+            my $link = $route eq 'thread' ? 'thread_url' : 'reply_url';
+
+            my $missing = $get->( $public->url . "?$route=$missing_comment" );
+            is( $missing->code, 404, "$route: missing comment is unavailable" );
+            like( $missing->content, qr{href="\Q$comments_url\E"},
+                "$route: unavailable comment offers the entry's comments" );
+            my $reference = normalized( $missing->content );
+            for my $why ( sort keys %hidden_comment ) {
+                my $url =
+                      $why eq 'deleted'
+                    ? $deleted->$link
+                    : $public->url . "?$route=$hidden_comment{$why}";
+                my $res = $get->($url);
+                is( $res->code, 404, "$route: $why comment is unavailable" );
+                is( normalized( $res->content ), $reference, "$route: $why looks like missing" );
+            }
+
+            my $res = $get->( $shown->$link );
+            is( $res->code, 200, "$route: a visible comment can still be opened" );
+            like( $res->content, qr/LIVE_COMMENT_MARKER/,
+                "$route: the visible comment is rendered" );
+        }
+
+        $public->set_prop( opt_nocomments => 1 );
+        my $res = $get->( $deleted->thread_url );
+        is( $res->code, 404, 'deleted thread is unavailable after comments are disabled' );
+        like( $res->content, qr{href="\Q$comments_url\E"},
+            'offer the entry even with comments disabled' );
+        $public->set_prop( opt_nocomments => 0 );
+    };
+}
 
 # Thread arguments are copied into the comment links on an entry page.
 my $payload = q{"><b>};

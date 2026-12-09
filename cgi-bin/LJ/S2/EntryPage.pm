@@ -61,7 +61,8 @@ sub EntryPage {
     my $style_arg = LJ::viewing_style_args(%$get);
 
     # an id with the wrong anum is treated like a missing one
-    my $thread = $get->{thread} && $get->{thread} =~ /^\d+$/ ? $get->{thread} + 0 : 0;
+    my $thread         = $get->{thread} && $get->{thread} =~ /^\d+$/ ? $get->{thread} + 0 : 0;
+    my $require_thread = $thread        && !defined $get->{destination_thread};
     $thread = 0 if $thread % 256 != $entry->anum;
 
     $p->{'viewing_thread'}   = $thread ? 1 : 0;
@@ -184,13 +185,14 @@ sub EntryPage {
     my %userpic;
     my %user;
     my $copts = {
-        'flat'       => $flat_mode,
-        'top-only'   => $top_only_mode,
-        'thread'     => $thread >> 8,
-        'page'       => $get->{'page'},
-        'view'       => $view_num,
-        'userpicref' => \%userpic,
-        'userref'    => \%user,
+        'flat'           => $flat_mode,
+        'top-only'       => $top_only_mode,
+        'thread'         => $thread >> 8,
+        'require_thread' => $require_thread,
+        'page'           => $get->{'page'},
+        'view'           => $view_num,
+        'userpicref'     => \%userpic,
+        'userref'        => \%user,
 
         # user object is cached from call just made in EntryPage_entry
         'up'         => LJ::load_user( $s2entry->{'poster'}->{'user'} ),
@@ -206,9 +208,17 @@ sub EntryPage {
     my $userlite_journal = UserLite($u);
 
     # Only load comments if commenting is enabled on the entry
+    my $comments_enabled = $p->{entry}->{comments}->{enabled};
     my @comments;
-    if ( $p->{'entry'}->{'comments'}->{'enabled'} ) {
+    if ($comments_enabled) {
         @comments = LJ::Talk::load_comments( $u, $remote, "L", $itemid, $copts );
+    }
+    if ( $require_thread
+        && ( !$comments_enabled || ( $copts->{out_error} // '' ) eq 'unavailable_thread' ) )
+    {
+        $opts->{comment_unavailable} = 1;
+        $opts->{handler_return}      = 404;
+        return;
     }
 
     my $tz_remote;
