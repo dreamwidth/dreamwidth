@@ -361,7 +361,8 @@ img.ProseMirror-separator {
     color: var(--dw-editor-chrome-fg, ButtonText);
 }
 
-.dw-editor-toolbar .dw-editor-button[aria-pressed="true"] {
+.dw-editor-toolbar .dw-editor-button[aria-pressed="true"],
+.dw-editor-toolbar .dw-editor-button.dw-editor-button-editing {
     color: var(--dw-editor-pressed-fg, HighlightText);
 }
 
@@ -370,7 +371,8 @@ img.ProseMirror-separator {
     border-color: var(--dw-editor-line, GrayText);
 }
 
-.dw-editor-button[aria-pressed="true"] {
+.dw-editor-button[aria-pressed="true"],
+.dw-editor-button.dw-editor-button-editing {
     background: var(--dw-editor-pressed-bg, Highlight);
     border-color: var(--dw-editor-pressed-border, Highlight);
     color: var(--dw-editor-pressed-fg, HighlightText);
@@ -389,7 +391,7 @@ img.ProseMirror-separator {
 
 // The site's button focus style looks like a pressed button; show focus only
 // for the keyboard, as an outline.
-.dw-editor-toolbar .dw-editor-button:focus:not(:hover):not([aria-pressed="true"]):not([aria-expanded="true"]) {
+.dw-editor-toolbar .dw-editor-button:focus:not(:hover):not([aria-pressed="true"]):not([aria-expanded="true"]):not(.dw-editor-button-editing) {
     background: none;
     border-color: transparent;
 }
@@ -965,6 +967,11 @@ img.ProseMirror-separator {
     justify-content: flex-end;
     gap: 0.5em;
     margin-top: 1em;
+}
+
+// Apart from Cancel and OK.
+.dw-editor-dialog-remove {
+    margin-right: auto;
 }
 
 /* Over the body while casual HTML is being converted to rich text: nothing can
