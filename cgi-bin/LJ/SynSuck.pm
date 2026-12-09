@@ -20,6 +20,7 @@ use HTTP::Status;
 use IO::Socket::SSL qw(SSL_VERIFY_PEER);
 use Log::Log4perl;
 use LWP::Protocol::http ();
+use Net::HTTP::Methods  ();
 use URI;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
@@ -236,6 +237,18 @@ sub fetch_feed {
         local $ua->{ssl_opts} = { %{ $ua->{ssl_opts} || {} } };
         local $ua->{conn_cache};
         $ua->ssl_opts( verify_hostname => 1, SSL_verify_mode => SSL_VERIFY_PEER );
+
+        # Net::HTTP clears this counter on a complete chunked body. EOF with
+        # bytes still due can otherwise look like a successful body read to LWP.
+        my $read = \&Net::HTTP::Methods::read_entity_body;
+        no warnings 'redefine';
+        local *Net::HTTP::Methods::read_entity_body = sub {
+            my ($socket) = @_;
+            my $n = $read->(@_);
+            die "EOF within chunk data\n"
+                if defined $n && $n == 0 && ( ${*$socket}{http_chunked} // 0 ) > 0;
+            return $n;
+        };
         $res   = eval { $ua->request($probe) };
         $error = $@;
     }
@@ -265,7 +278,8 @@ sub _transport_failed {
         my $reason = $res->{feed_read_error} // '';
         return $reason =~
             /^(?:(?:Entity body )?read failed:|read timeout\b|Client timed out request\b)/
-            || $reason =~ /^EOF when chunk header expected\b/;
+            || $reason =~ /^(?:EOF when chunk header expected|EOF within chunk data)\b/
+            || $reason =~ /^Missing newline after chunk data:/;
     }
 
     # LWP also labels the private-host guard's 403 as an internal response.

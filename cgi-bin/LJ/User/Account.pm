@@ -299,7 +299,7 @@ sub create_syndicated {
         my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
         die $error unless $winner && $winner->{userid} != $u->id;
 
-        $u->delete_and_purge_completely;
+        $u->_rollback_feed_creation($dbh);
         return wantarray ? ( undef, $winner ) : undef;
     }
 
@@ -309,6 +309,30 @@ sub create_syndicated {
     return $u;
 }
 
+sub _rollback_feed_creation {
+    my ( $u, $dbh ) = @_;
+    my ( $userid, $username ) = ( $u->id, $u->user );
+
+    my $dbcm = LJ::get_cluster_master($u) or die 'No cluster writer for feed rollback';
+    for my $table (qw(userlog userproplite2 userpropblob)) {
+        $dbcm->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbcm->errstr;
+    }
+    for my $table (
+        qw(userusage email password password2 userprop userproplite statushistory useridmap))
+    {
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    }
+
+    # The user row reserves the username until initialization records are gone.
+    $dbh->do( "DELETE FROM user WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    LJ::MemCache::delete("uidof:$username");
+    LJ::memcache_kill( $userid, 'userid' );
+    DW::Cache->request->remove( 'user_name', $username );
+    DW::Cache->request->remove( 'user_id',   $userid );
+    delete $LJ::CACHE_USERID{$username};
+    delete $LJ::CACHE_USERNAME{$userid};
+}
+
 sub delete_and_purge_completely {
     my $u = shift;
 
@@ -316,9 +340,9 @@ sub delete_and_purge_completely {
     # FIXME: delete from global tables
     my $dbh = LJ::get_db_writer();
 
-    my @tables = qw(useridmap userusage reluser priv_map infohistory email password);
+    my @tables = qw(user useridmap reluser priv_map infohistory email password);
     foreach my $table (@tables) {
-        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $u->id ) or die $dbh->errstr;
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $u->id );
     }
 
     $dbh->do( "DELETE FROM wt_edges WHERE from_userid = ? OR to_userid = ?", undef, $u->id,
@@ -330,17 +354,6 @@ sub delete_and_purge_completely {
         if $u->is_community;
     $dbh->do( "DELETE FROM syndicated WHERE userid=?", undef, $u->id )
         if $u->is_syndicated;
-
-    my ( $userid, $username ) = ( $u->id, $u->user );
-
-    # Keep the name reserved until cleanup of its other records is done.
-    $dbh->do( "DELETE FROM user WHERE userid=?", undef, $userid ) or die $dbh->errstr;
-    LJ::MemCache::delete("uidof:$username");
-    LJ::memcache_kill( $userid, 'userid' );
-    DW::Cache->request->remove( 'user_name', $username );
-    DW::Cache->request->remove( 'user_id',   $userid );
-    delete $LJ::CACHE_USERID{$username};
-    delete $LJ::CACHE_USERNAME{$userid};
 
     return 1;
 }

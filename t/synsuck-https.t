@@ -243,6 +243,14 @@ subtest 'only local body-read failures trigger an HTTP retry' => sub {
     gzip( \$rss => \$encoded ) or die 'could not encode the feed fixture';
     my @replies = (
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n<rss\r\n",
+        sprintf(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%sbad\r\n",
+            length($rss), $rss
+        ),
+        sprintf(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s",
+            length($rss) + 10, $rss
+        ),
         "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: "
             . ( length($encoded) + 10 )
             . "\r\n\r\n"
@@ -276,9 +284,14 @@ subtest 'only local body-read failures trigger an HTTP retry' => sub {
     local $LJ::SYNSUCK_MAX_SIZE = 1;
     my ( $feed, $http ) = seed_feed( "127.0.0.2:$port", 'http', '/body' );
     my $https = "https://127.0.0.2:$port/body";
-    is( check_feed($feed)->{laststatus},
-        'notmodified', 'HTTP response used after the chunk read failed' );
-    is_deeply( \@attempts, [ $https, $http ], 'read failure retried exactly once' );
+    for my $failure ( 'missing chunk header', 'missing chunk newline', 'EOF inside a chunk' ) {
+        my $row = check_feed($feed);
+        is( $row->{laststatus}, 'notmodified', "used HTTP after $failure" );
+        is_deeply( \@attempts, [ $https, $http ], "retried exactly once after $failure" );
+        is( $row->{synurl}, $http, "retained the HTTP URL after $failure" );
+        LJ::get_db_writer()
+            ->do( 'UPDATE syndicated SET synurl=? WHERE userid=?', undef, $http, $feed->id );
+    }
     is( check_feed($feed)->{laststatus},
         'notmodified', 'short fixed-length response used HTTP fallback' );
     is_deeply( \@attempts, [ $https, $http ], 'short fixed-length response retried exactly once' );
@@ -518,6 +531,12 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
         my ($winner) = seed_feed( '127.0.0.3', 'https' );
         my $race_path = '/race-' . $user->user;
         $discovered = "http://127.0.0.3$race_path";
+        my $dbh       = LJ::get_db_writer();
+        my $alias     = "${acct}_feed\@$LJ::USER_DOMAIN";
+        my $recipient = 'existing@example.test';
+        $dbh->do( 'INSERT INTO email_aliases (alias, rcpt) VALUES (?, ?)',
+            undef, $alias, $recipient )
+            or die $dbh->errstr;
         my $page_response = $serve;
         $serve = sub {
             if ( $_[0]->uri->path eq $race_path ) {
@@ -526,7 +545,16 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
             }
             return $page_response->(@_);
         };
-        my $lost        = $add->();
+        my ( $lost, $loser );
+        {
+            my $create = \&LJ::User::create;
+            local *LJ::User::create = sub {
+                my $u = $create->(@_);
+                $loser = $u if $u && $u->user eq "${acct}_feed";
+                return $u;
+            };
+            $lost = $add->();
+        }
         my $winner_user = $winner->user;
         like(
             $lost->header('Location') // '',
@@ -534,6 +562,36 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
             'creation redirects to the account that claimed the URL during the fetch'
         );
         ok( !LJ::load_user("${acct}_feed"), 'the losing account released its username' );
+        is(
+            $dbh->selectrow_array( 'SELECT rcpt FROM email_aliases WHERE alias=?', undef, $alias ),
+            $recipient,
+            'the pre-existing username alias survived'
+        );
+        $dbh->do( 'DELETE FROM email_aliases WHERE alias=?', undef, $alias );
+        is( LJ::Feed::synrow_select( userid => $winner->id )->{synurl},
+            "https://127.0.0.3$race_path", 'the winning account still owns its URL' );
+        if ( ok( $loser, 'the losing account had completed initialization' ) ) {
+            ok( !LJ::load_userid( $loser->id ), 'the losing account ID was evicted' );
+            my $cluster = LJ::get_cluster_master($loser);
+            for my $table (qw(userlog userproplite2)) {
+                is(
+                    $cluster->selectrow_array(
+                        "SELECT COUNT(*) FROM $table WHERE userid=?",
+                        undef, $loser->id
+                    ),
+                    0,
+                    "rollback removed the losing account's $table rows"
+                );
+            }
+            is(
+                $dbh->selectrow_array(
+                    'SELECT COUNT(*) FROM password2 WHERE userid=?',
+                    undef, $loser->id
+                ),
+                0,
+                "rollback removed the losing account's password hash"
+            );
+        }
         $discovered = 'http://127.0.0.3/another-' . $user->user;
         $add->();
         my $retried = LJ::load_user("${acct}_feed");
