@@ -16018,6 +16018,302 @@ var DWEditor = (() => {
     return closer.test(trimmed) ? trimmed : null;
   }
 
+  // src/pastefilter.js
+  var DROPPED_TAGS = /* @__PURE__ */ new Set([
+    "poll",
+    "lj-poll",
+    "iframe",
+    "object",
+    "embed",
+    "script",
+    "style",
+    "noscript",
+    "title",
+    "head",
+    "template"
+  ]);
+  var UNWRAPPED_TAGS = /* @__PURE__ */ new Set(["site-embed", "lj-embed"]);
+  var BLOCK_ALIASES = /* @__PURE__ */ new Set([
+    "article",
+    "aside",
+    "dialog",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "main",
+    "nav",
+    "section"
+  ]);
+  var ALWAYS_KEPT = /* @__PURE__ */ new Set(["user", "dw-user", "dw-html-block", "dw-raw-inline"]);
+  var TABLE_TAGS = /* @__PURE__ */ new Set([
+    "table",
+    "caption",
+    "colgroup",
+    "col",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th"
+  ]);
+  var TABLE_NODES = /* @__PURE__ */ new Set(["table", "table_row", "table_cell", "table_header"]);
+  var POLL_PLACEHOLDER = /^(?:lj-)?poll-\d+$/;
+  function isCommentProfile(profile) {
+    return profile == "comment" || profile == "anon";
+  }
+  function allows(settings, tag) {
+    if (settings.profile == "anon" && (TABLE_TAGS.has(tag) || tag == "font"))
+      return false;
+    return ALWAYS_KEPT.has(tag) || !settings.allowedTags || settings.allowedTags.has(tag);
+  }
+  function unwrap(el) {
+    el.replaceWith(...el.childNodes);
+  }
+  function asBlocks(source) {
+    const doc3 = source.ownerDocument;
+    const blocks = doc3.createDocumentFragment();
+    let run2 = [];
+    const endRun = () => {
+      if (run2.some((n) => n.nodeType == 1 || n.nodeType == 3 && /\S/.test(n.data))) {
+        const p = doc3.createElement("p");
+        run2.forEach((n) => p.appendChild(n));
+        blocks.appendChild(p);
+      }
+      run2 = [];
+    };
+    Array.from(source.childNodes).forEach((child) => {
+      if (child.nodeType == 1 && isBlockish(child)) {
+        endRun();
+        blocks.appendChild(child);
+      } else {
+        run2.push(child);
+      }
+    });
+    endRun();
+    return blocks;
+  }
+  function flattenTables(root) {
+    const found2 = !!root.querySelector(Array.from(TABLE_TAGS).join(","));
+    Array.from(root.querySelectorAll("table")).reverse().forEach((table) => {
+      const out = table.ownerDocument.createDocumentFragment();
+      Array.from(table.children).filter((el) => el.localName == "caption").forEach((caption) => out.appendChild(asBlocks(caption)));
+      Array.from(table.rows).forEach(
+        (row) => Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
+      );
+      table.replaceWith(out);
+    });
+    Array.from(root.querySelectorAll(Array.from(TABLE_TAGS).join(","))).reverse().forEach((el) => {
+      const tag = el.localName;
+      if (tag == "td" || tag == "th" || tag == "caption")
+        el.replaceWith(asBlocks(el));
+      else
+        unwrap(el);
+    });
+    return found2;
+  }
+  function dropSliceContext(root, settings) {
+    root.querySelectorAll("[data-pm-slice]").forEach((el) => {
+      const m = /^\d+ \d+(?: (-\d+))? (.*)/.exec(el.getAttribute("data-pm-slice") || "");
+      if (!m)
+        return;
+      let context = [];
+      try {
+        context = JSON.parse(m[2]);
+      } catch (e) {
+      }
+      if (!Array.isArray(context))
+        return el.removeAttribute("data-pm-slice");
+      const rebuilds = context.some(
+        (name) => name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name)
+      );
+      if (rebuilds || settings.profile == "anon" && m[1])
+        el.removeAttribute("data-pm-slice");
+    });
+  }
+  function closeUserTags(root) {
+    Array.from(root.querySelectorAll("user, lj")).reverse().forEach((el) => {
+      const user = el.ownerDocument.createElement("dw-user");
+      user.setAttribute("data-dw-tag", el.localName);
+      Array.from(el.attributes).forEach(
+        (a) => user.setAttributeNode(el.removeAttributeNode(a))
+      );
+      el.replaceWith(user, ...el.childNodes);
+    });
+  }
+  function parseSource(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = String(html);
+    closeUserTags(tpl.content);
+    return tpl;
+  }
+  function applyPolicy(root, settings) {
+    let changed = false;
+    Array.from(root.querySelectorAll("*")).reverse().forEach((el) => {
+      const tag = el.localName;
+      const dropped = DROPPED_TAGS.has(tag);
+      const cut = tag == "cut" || tag == "lj-cut";
+      const wrapper = cut || UNWRAPPED_TAGS.has(tag) || POLL_PLACEHOLDER.test(tag);
+      const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
+      if (!dropped && !wrapper && (table || allows(settings, tag)))
+        return;
+      changed = true;
+      if (dropped)
+        return el.remove();
+      if (!wrapper && BLOCK_ALIASES.has(tag)) {
+        const div = el.ownerDocument.createElement("div");
+        const slice2 = el.getAttribute("data-pm-slice");
+        if (slice2)
+          div.setAttribute("data-pm-slice", slice2);
+        while (el.firstChild)
+          div.appendChild(el.firstChild);
+        return el.replaceWith(div);
+      }
+      unwrap(el);
+    });
+    if (settings.profile == "anon" && flattenTables(root))
+      changed = true;
+    return changed;
+  }
+  function filterPastedHTML(html, settings) {
+    const tpl = parseSource(html);
+    dropSliceContext(tpl.content, settings);
+    const removed = applyPolicy(tpl.content, settings);
+    return { html: tpl.innerHTML, removed };
+  }
+  function filterSource(html, settings) {
+    const tpl = parseSource(html);
+    return applyPolicy(tpl.content, settings) ? restoreUserTags(tpl.innerHTML) : null;
+  }
+  function hasContent2(slice2) {
+    let found2 = false;
+    slice2.content.descendants((node) => {
+      if (node.isLeaf)
+        found2 = true;
+      return !found2;
+    });
+    return found2;
+  }
+  function inlineContent(doc3) {
+    const out = [];
+    doc3.descendants((node) => {
+      if (!node.isTextblock)
+        return true;
+      if (out.length)
+        out.push(doc3.type.schema.nodes.hard_break.create());
+      node.content.forEach((child) => out.push(child));
+      return false;
+    });
+    return out;
+  }
+  function nodesOf(fragment) {
+    const nodes2 = [];
+    fragment.forEach((node) => nodes2.push(node));
+    return nodes2;
+  }
+  function filterFragment(fragment, openStart, openEnd, settings, reimported) {
+    const nodes2 = [];
+    let start = 0;
+    let end = 0;
+    let changed = false;
+    fragment.forEach((child, offset, index) => {
+      const first = index == 0;
+      const last = index == fragment.childCount - 1;
+      const result = filterNode(
+        child,
+        first ? openStart : 0,
+        last ? openEnd : 0,
+        settings,
+        reimported
+      );
+      if (first)
+        start = result.openStart;
+      if (last)
+        end = result.openEnd;
+      if (result.changed)
+        changed = true;
+      nodes2.push(...result.nodes);
+    });
+    return {
+      content: changed ? Fragment.from(nodes2) : fragment,
+      openStart: start,
+      openEnd: end,
+      changed
+    };
+  }
+  function filterNode(node, openStart, openEnd, settings, reimported) {
+    const schema2 = node.type.schema;
+    const name = node.type.name;
+    const marks2 = node.marks.filter(
+      (mark) => mark.type != schema2.marks.html_mark && mark.type != schema2.marks.html_mark_inner || allows(settings, mark.attrs.tag)
+    );
+    const marksChanged = marks2.length != node.marks.length;
+    const result = (nodes2, start, end, changed) => ({
+      nodes: nodes2,
+      openStart: start,
+      openEnd: end,
+      changed
+    });
+    if (node.isText)
+      return result([marksChanged ? node.mark(marks2) : node], 0, 0, marksChanged);
+    if (!reimported && (name == "html_block" || name == "html_inline")) {
+      const html = name == "html_block" ? node.textContent : node.attrs.html;
+      const source = filterSource(html, settings);
+      if (source != null) {
+        if (!source.trim())
+          return result([], 0, 0, true);
+        const doc3 = importHTML(schema2, source);
+        if (name == "html_inline")
+          return result(inlineContent(doc3), 0, 0, true);
+        const nodes2 = nodesOf(filterFragment(doc3.content, 0, 0, settings, true).content);
+        return result(
+          nodes2,
+          openStart && nodes2[0].isTextblock ? 1 : 0,
+          openEnd && nodes2[nodes2.length - 1].isTextblock ? 1 : 0,
+          true
+        );
+      }
+    }
+    const inner = filterFragment(
+      node.content,
+      Math.max(0, openStart - 1),
+      Math.max(0, openEnd - 1),
+      settings,
+      reimported
+    );
+    const unwrapped = name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name) || name == "html_container" && !allows(settings, node.attrs.tag);
+    if (unwrapped)
+      return result(
+        nodesOf(inner.content),
+        openStart ? inner.openStart : 0,
+        openEnd ? inner.openEnd : 0,
+        true
+      );
+    let copy2 = node;
+    if (name == "html_textblock" && !allows(settings, node.attrs.tag))
+      copy2 = schema2.nodes.paragraph.create(null, inner.content, marks2);
+    else {
+      if (inner.changed) {
+        copy2 = !inner.content.size && !node.type.validContent(inner.content) ? node.type.createAndFill(node.attrs, null, node.marks) : node.copy(inner.content);
+      }
+      if (marksChanged)
+        copy2 = copy2.mark(marks2);
+    }
+    return result(
+      [copy2],
+      inner.changed && openStart ? 1 + inner.openStart : openStart,
+      inner.changed && openEnd ? 1 + inner.openEnd : openEnd,
+      copy2 !== node
+    );
+  }
+  function filterSlice(slice2, settings) {
+    const result = filterFragment(slice2.content, slice2.openStart, slice2.openEnd, settings, false);
+    return result.changed ? new Slice(result.content, result.openStart, result.openEnd) : slice2;
+  }
+
   // src/nodeviews.js
   var CutView = class {
     constructor(node, view, getPos, strings) {
@@ -16320,6 +16616,18 @@ var DWEditor = (() => {
     [drawn.dom, ...drawn.dom.querySelectorAll("*")].forEach(stopLoads);
     return drawn;
   }
+  function blankCommentLines({ doc: doc3 }) {
+    const decorations = [];
+    doc3.descendants((node, pos) => {
+      if (node.type != schema.nodes.html_textblock || node.attrs.tag != "div")
+        return true;
+      const child = node.firstChild;
+      if (node.childCount == 1 && child.type == schema.nodes.hard_break && !child.attrs.extra && !child.marks.length)
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { "data-dw-blank-line": "" }));
+      return false;
+    });
+    return DecorationSet.create(doc3, decorations);
+  }
   function buildViews(options) {
     const strings = options.strings;
     const icons = options.icons;
@@ -16340,7 +16648,11 @@ var DWEditor = (() => {
         markViews[type.name] = (mark, view, inline) => drawWithoutLoads(mark, inline);
       });
     }
-    return { nodeViews, markViews };
+    return {
+      nodeViews,
+      markViews,
+      decorations: isCommentProfile(options.profile) ? blankCommentLines : null
+    };
   }
   function cutChip(view, getPos, strings) {
     const chip = document.createElement("span");
@@ -17180,12 +17492,8 @@ var DWEditor = (() => {
     if (content.size)
       tr.replaceWith(start, start + content.size, content);
   }
-  function crossesInlineBox(block, { node, offset }) {
-    const next = block.childAfter(offset + node.nodeSize).node;
-    return next && node.marks.some((mark) => {
-      const { extra } = mark.attrs;
-      return keepsBoxTogether(extra) && shareElement(node, next, mark);
-    });
+  function isInsideInlineBox(node) {
+    return node.marks.some((mark) => keepsBoxTogether(mark.attrs.extra));
   }
   function withoutMargin(extra, side) {
     const property = "margin-" + side;
@@ -17221,7 +17529,7 @@ var DWEditor = (() => {
         if (offset >= first && offset + node.nodeSize == block.content.size)
           return;
         const lineBreak = { node, offset };
-        if (crossesInlineBox(block, lineBreak))
+        if (isInsideInlineBox(node))
           return;
         if (offset < first)
           before = lineBreak;
@@ -17244,10 +17552,13 @@ var DWEditor = (() => {
       let rightType = block.type;
       const extra = { ...block.attrs.extra };
       const compact = !listRange && !comment && (paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name)));
-      if (compact || useDiv)
+      const precedingBlock = state.doc.resolve(start - 1).nodeBefore;
+      const cutTail = (precedingBlock == null ? void 0 : precedingBlock.type) == schema2.nodes.cut && precedingBlock.attrs.tail;
+      const trimBottom = compact && !cutTail;
+      if (trimBottom || useDiv)
         tr.setNodeMarkup(start - 1, type, {
           ...block.attrs,
-          extra: compact ? withoutMargin(extra, "bottom") : block.attrs.extra
+          extra: trimBottom ? withoutMargin(extra, "bottom") : block.attrs.extra
         });
       delete extra.id;
       const continuation = compact ? withoutMargin(extra, "top") : extra;
@@ -17262,11 +17573,12 @@ var DWEditor = (() => {
           attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
         if (node.marks.length)
           continuations.push({ node, start: pos + 3, step: tr.steps.length });
-        const authoredMark = node.marks.some(
-          ({ type: type2 }) => ["link", "html_mark", "html_mark_inner"].includes(type2.name)
-        );
         const previous = breaks[i - 1];
         const lineStart = previous ? previous.offset + previous.node.nodeSize : 0;
+        const preceding = offset > lineStart ? block.childBefore(offset).node : null;
+        const authoredMark = node.marks.some(
+          (mark) => ["link", "html_mark", "html_mark_inner"].includes(mark.type.name) && (listRange || !preceding || !shareElement(preceding, node, mark))
+        );
         const blankDiv = comment && type == schema2.nodes.html_textblock && offset == lineStart;
         if (!contents && !node.attrs.extra && !authoredMark && !blankDiv)
           tr.delete(pos, pos + 1);
@@ -18664,302 +18976,6 @@ var DWEditor = (() => {
       const cols = Math.min(20, Math.max(1, parseInt(values.cols, 10) || 0));
       return { rows, cols };
     });
-  }
-
-  // src/pastefilter.js
-  var DROPPED_TAGS = /* @__PURE__ */ new Set([
-    "poll",
-    "lj-poll",
-    "iframe",
-    "object",
-    "embed",
-    "script",
-    "style",
-    "noscript",
-    "title",
-    "head",
-    "template"
-  ]);
-  var UNWRAPPED_TAGS = /* @__PURE__ */ new Set(["site-embed", "lj-embed"]);
-  var BLOCK_ALIASES = /* @__PURE__ */ new Set([
-    "article",
-    "aside",
-    "dialog",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "header",
-    "hgroup",
-    "main",
-    "nav",
-    "section"
-  ]);
-  var ALWAYS_KEPT = /* @__PURE__ */ new Set(["user", "dw-user", "dw-html-block", "dw-raw-inline"]);
-  var TABLE_TAGS = /* @__PURE__ */ new Set([
-    "table",
-    "caption",
-    "colgroup",
-    "col",
-    "thead",
-    "tbody",
-    "tfoot",
-    "tr",
-    "td",
-    "th"
-  ]);
-  var TABLE_NODES = /* @__PURE__ */ new Set(["table", "table_row", "table_cell", "table_header"]);
-  var POLL_PLACEHOLDER = /^(?:lj-)?poll-\d+$/;
-  function isCommentProfile(profile) {
-    return profile == "comment" || profile == "anon";
-  }
-  function allows(settings, tag) {
-    if (settings.profile == "anon" && (TABLE_TAGS.has(tag) || tag == "font"))
-      return false;
-    return ALWAYS_KEPT.has(tag) || !settings.allowedTags || settings.allowedTags.has(tag);
-  }
-  function unwrap(el) {
-    el.replaceWith(...el.childNodes);
-  }
-  function asBlocks(source) {
-    const doc3 = source.ownerDocument;
-    const blocks = doc3.createDocumentFragment();
-    let run2 = [];
-    const endRun = () => {
-      if (run2.some((n) => n.nodeType == 1 || n.nodeType == 3 && /\S/.test(n.data))) {
-        const p = doc3.createElement("p");
-        run2.forEach((n) => p.appendChild(n));
-        blocks.appendChild(p);
-      }
-      run2 = [];
-    };
-    Array.from(source.childNodes).forEach((child) => {
-      if (child.nodeType == 1 && isBlockish(child)) {
-        endRun();
-        blocks.appendChild(child);
-      } else {
-        run2.push(child);
-      }
-    });
-    endRun();
-    return blocks;
-  }
-  function flattenTables(root) {
-    const found2 = !!root.querySelector(Array.from(TABLE_TAGS).join(","));
-    Array.from(root.querySelectorAll("table")).reverse().forEach((table) => {
-      const out = table.ownerDocument.createDocumentFragment();
-      Array.from(table.children).filter((el) => el.localName == "caption").forEach((caption) => out.appendChild(asBlocks(caption)));
-      Array.from(table.rows).forEach(
-        (row) => Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
-      );
-      table.replaceWith(out);
-    });
-    Array.from(root.querySelectorAll(Array.from(TABLE_TAGS).join(","))).reverse().forEach((el) => {
-      const tag = el.localName;
-      if (tag == "td" || tag == "th" || tag == "caption")
-        el.replaceWith(asBlocks(el));
-      else
-        unwrap(el);
-    });
-    return found2;
-  }
-  function dropSliceContext(root, settings) {
-    root.querySelectorAll("[data-pm-slice]").forEach((el) => {
-      const m = /^\d+ \d+(?: (-\d+))? (.*)/.exec(el.getAttribute("data-pm-slice") || "");
-      if (!m)
-        return;
-      let context = [];
-      try {
-        context = JSON.parse(m[2]);
-      } catch (e) {
-      }
-      if (!Array.isArray(context))
-        return el.removeAttribute("data-pm-slice");
-      const rebuilds = context.some(
-        (name) => name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name)
-      );
-      if (rebuilds || settings.profile == "anon" && m[1])
-        el.removeAttribute("data-pm-slice");
-    });
-  }
-  function closeUserTags(root) {
-    Array.from(root.querySelectorAll("user, lj")).reverse().forEach((el) => {
-      const user = el.ownerDocument.createElement("dw-user");
-      user.setAttribute("data-dw-tag", el.localName);
-      Array.from(el.attributes).forEach(
-        (a) => user.setAttributeNode(el.removeAttributeNode(a))
-      );
-      el.replaceWith(user, ...el.childNodes);
-    });
-  }
-  function parseSource(html) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = String(html);
-    closeUserTags(tpl.content);
-    return tpl;
-  }
-  function applyPolicy(root, settings) {
-    let changed = false;
-    Array.from(root.querySelectorAll("*")).reverse().forEach((el) => {
-      const tag = el.localName;
-      const dropped = DROPPED_TAGS.has(tag);
-      const cut = tag == "cut" || tag == "lj-cut";
-      const wrapper = cut || UNWRAPPED_TAGS.has(tag) || POLL_PLACEHOLDER.test(tag);
-      const table = settings.profile == "anon" && TABLE_TAGS.has(tag);
-      if (!dropped && !wrapper && (table || allows(settings, tag)))
-        return;
-      changed = true;
-      if (dropped)
-        return el.remove();
-      if (!wrapper && BLOCK_ALIASES.has(tag)) {
-        const div = el.ownerDocument.createElement("div");
-        const slice2 = el.getAttribute("data-pm-slice");
-        if (slice2)
-          div.setAttribute("data-pm-slice", slice2);
-        while (el.firstChild)
-          div.appendChild(el.firstChild);
-        return el.replaceWith(div);
-      }
-      unwrap(el);
-    });
-    if (settings.profile == "anon" && flattenTables(root))
-      changed = true;
-    return changed;
-  }
-  function filterPastedHTML(html, settings) {
-    const tpl = parseSource(html);
-    dropSliceContext(tpl.content, settings);
-    const removed = applyPolicy(tpl.content, settings);
-    return { html: tpl.innerHTML, removed };
-  }
-  function filterSource(html, settings) {
-    const tpl = parseSource(html);
-    return applyPolicy(tpl.content, settings) ? restoreUserTags(tpl.innerHTML) : null;
-  }
-  function hasContent2(slice2) {
-    let found2 = false;
-    slice2.content.descendants((node) => {
-      if (node.isLeaf)
-        found2 = true;
-      return !found2;
-    });
-    return found2;
-  }
-  function inlineContent(doc3) {
-    const out = [];
-    doc3.descendants((node) => {
-      if (!node.isTextblock)
-        return true;
-      if (out.length)
-        out.push(doc3.type.schema.nodes.hard_break.create());
-      node.content.forEach((child) => out.push(child));
-      return false;
-    });
-    return out;
-  }
-  function nodesOf(fragment) {
-    const nodes2 = [];
-    fragment.forEach((node) => nodes2.push(node));
-    return nodes2;
-  }
-  function filterFragment(fragment, openStart, openEnd, settings, reimported) {
-    const nodes2 = [];
-    let start = 0;
-    let end = 0;
-    let changed = false;
-    fragment.forEach((child, offset, index) => {
-      const first = index == 0;
-      const last = index == fragment.childCount - 1;
-      const result = filterNode(
-        child,
-        first ? openStart : 0,
-        last ? openEnd : 0,
-        settings,
-        reimported
-      );
-      if (first)
-        start = result.openStart;
-      if (last)
-        end = result.openEnd;
-      if (result.changed)
-        changed = true;
-      nodes2.push(...result.nodes);
-    });
-    return {
-      content: changed ? Fragment.from(nodes2) : fragment,
-      openStart: start,
-      openEnd: end,
-      changed
-    };
-  }
-  function filterNode(node, openStart, openEnd, settings, reimported) {
-    const schema2 = node.type.schema;
-    const name = node.type.name;
-    const marks2 = node.marks.filter(
-      (mark) => mark.type != schema2.marks.html_mark && mark.type != schema2.marks.html_mark_inner || allows(settings, mark.attrs.tag)
-    );
-    const marksChanged = marks2.length != node.marks.length;
-    const result = (nodes2, start, end, changed) => ({
-      nodes: nodes2,
-      openStart: start,
-      openEnd: end,
-      changed
-    });
-    if (node.isText)
-      return result([marksChanged ? node.mark(marks2) : node], 0, 0, marksChanged);
-    if (!reimported && (name == "html_block" || name == "html_inline")) {
-      const html = name == "html_block" ? node.textContent : node.attrs.html;
-      const source = filterSource(html, settings);
-      if (source != null) {
-        if (!source.trim())
-          return result([], 0, 0, true);
-        const doc3 = importHTML(schema2, source);
-        if (name == "html_inline")
-          return result(inlineContent(doc3), 0, 0, true);
-        const nodes2 = nodesOf(filterFragment(doc3.content, 0, 0, settings, true).content);
-        return result(
-          nodes2,
-          openStart && nodes2[0].isTextblock ? 1 : 0,
-          openEnd && nodes2[nodes2.length - 1].isTextblock ? 1 : 0,
-          true
-        );
-      }
-    }
-    const inner = filterFragment(
-      node.content,
-      Math.max(0, openStart - 1),
-      Math.max(0, openEnd - 1),
-      settings,
-      reimported
-    );
-    const unwrapped = name == "cut" || settings.profile == "anon" && TABLE_NODES.has(name) || name == "html_container" && !allows(settings, node.attrs.tag);
-    if (unwrapped)
-      return result(
-        nodesOf(inner.content),
-        openStart ? inner.openStart : 0,
-        openEnd ? inner.openEnd : 0,
-        true
-      );
-    let copy2 = node;
-    if (name == "html_textblock" && !allows(settings, node.attrs.tag))
-      copy2 = schema2.nodes.paragraph.create(null, inner.content, marks2);
-    else {
-      if (inner.changed) {
-        copy2 = !inner.content.size && !node.type.validContent(inner.content) ? node.type.createAndFill(node.attrs, null, node.marks) : node.copy(inner.content);
-      }
-      if (marksChanged)
-        copy2 = copy2.mark(marks2);
-    }
-    return result(
-      [copy2],
-      inner.changed && openStart ? 1 + inner.openStart : openStart,
-      inner.changed && openEnd ? 1 + inner.openEnd : openEnd,
-      copy2 !== node
-    );
-  }
-  function filterSlice(slice2, settings) {
-    const result = filterFragment(slice2.content, slice2.openStart, slice2.openEnd, settings, false);
-    return result.changed ? new Slice(result.content, result.openStart, result.openEnd) : slice2;
   }
 
   // src/paste.js

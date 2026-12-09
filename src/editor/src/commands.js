@@ -92,12 +92,8 @@ function splitInlineIdentifiers(tr, lineBreak, start) {
     if (content.size) tr.replaceWith(start, start + content.size, content);
 }
 
-function crossesInlineBox(block, { node, offset }) {
-    const next = block.childAfter(offset + node.nodeSize).node;
-    return next && node.marks.some((mark) => {
-        const { extra } = mark.attrs;
-        return keepsBoxTogether(extra) && shareElement(node, next, mark);
-    });
+function isInsideInlineBox(node) {
+    return node.marks.some((mark) => keepsBoxTogether(mark.attrs.extra));
 }
 
 function withoutMargin(extra, side) {
@@ -140,7 +136,7 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
             // selection starts on the empty line that follows it.
             if (offset >= first && offset + node.nodeSize == block.content.size) return;
             const lineBreak = { node, offset };
-            if (crossesInlineBox(block, lineBreak)) return;
+            if (isInsideInlineBox(node)) return;
             if (offset < first) before = lineBreak;
             else if (offset < last) {
                 if (listRange) breaks.push(lineBreak);
@@ -160,8 +156,12 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
         const compact = !listRange && !comment && (
             paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name))
         );
-        if (compact || useDiv) tr.setNodeMarkup(start - 1, type, {
-            ...block.attrs, extra: compact ? withoutMargin(extra, "bottom") : block.attrs.extra,
+        // Export rejoins a cut tail only if its paragraph attributes still match.
+        const precedingBlock = state.doc.resolve(start - 1).nodeBefore;
+        const cutTail = precedingBlock?.type == schema.nodes.cut && precedingBlock.attrs.tail;
+        const trimBottom = compact && !cutTail;
+        if (trimBottom || useDiv) tr.setNodeMarkup(start - 1, type, {
+            ...block.attrs, extra: trimBottom ? withoutMargin(extra, "bottom") : block.attrs.extra,
         });
         // Keep the block's anchor on its first piece.
         delete extra.id;
@@ -175,14 +175,15 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
             rightType = type;
             if (compact) attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
             if (node.marks.length) continuations.push({ node, start: pos + 3, step: tr.steps.length });
-            // A block boundary replaces a break, including ordinary
-            // formatting. Keep authored attributes and HTML wrappers.
-            const authoredMark = node.marks.some(({ type }) =>
-                ["link", "html_mark", "html_mark_inner"].includes(type.name)
-            );
-            // An empty comment div needs a break to show a blank line.
             const previous = breaks[i - 1];
             const lineStart = previous ? previous.offset + previous.node.nodeSize : 0;
+            const preceding = offset > lineStart ? block.childBefore(offset).node : null;
+            // A block boundary replaces a break unless it carries authored
+            // markup that the preceding content cannot keep.
+            const authoredMark = node.marks.some((mark) =>
+                ["link", "html_mark", "html_mark_inner"].includes(mark.type.name) &&
+                (listRange || !preceding || !shareElement(preceding, node, mark))
+            );
             const blankDiv = comment && type == schema.nodes.html_textblock && offset == lineStart;
             if (!contents && !node.attrs.extra && !authoredMark && !blankDiv) tr.delete(pos, pos + 1);
         }

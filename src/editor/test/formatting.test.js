@@ -206,6 +206,14 @@ test("alignment keeps one inline box around the lines it contains", () => {
     assert.equal(html(result), source.replace("<p>", '<p style="text-align: center;">'));
 });
 
+test("formatting keeps the break at the end of an inline box inside the same outer line", () => {
+    const source = '<p><span style="display: inline-block;">Box<br></span>After</p>';
+    const state = select(stateFor(source), "After");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        source.replace("<p>", '<p style="text-align: center;">'),
+    ));
+});
+
 test("numbering an inline box leaves the lines before and after it alone", () => {
     const box = '<span style="display: inline-block;">First<br>Second</span>';
     const initial = stateFor(`<p>Before<br>${box}<br>After</p>`);
@@ -221,6 +229,21 @@ test("alignment removes a hard break carrying only bold formatting", () => {
     assert.equal(html(run(state, setAlignment("center"))), normalized(
         '<p style="margin-bottom: 0px;"><strong>First</strong></p>' +
         '<p style="margin-top: 0px; text-align: center;"><strong>Second</strong></p>',
+    ));
+});
+
+test("alignment leaves the preceding text joined to its inline cut", () => {
+    const state = select(stateFor("<p>Before<cut>Hidden</cut>After<br>Prompt</p>"), "Prompt");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        '<p>Before<cut>Hidden</cut>After</p><p style="margin-top: 0px; text-align: center;">Prompt</p>',
+    ));
+});
+
+test("alignment removes a linked break when the link already contains the preceding text", () => {
+    const state = select(stateFor('<p><a href="/example">First<br>Second</a></p>'), "Second");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        '<p style="margin-bottom: 0px;"><a href="/example">First</a></p>' +
+        '<p style="margin-top: 0px; text-align: center;"><a href="/example">Second</a></p>',
     ));
 });
 
@@ -448,10 +471,10 @@ test("splitting a marked line keeps its identifiers on the first piece only", ()
         '<a href="/destination" id="link" title="Destination">Third<br>Fourth</a></p>';
     const initial = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
     for (const [line, before, after] of [
-        ["Second", '<p><a name="jump" class="anchor">First<br></a></p>',
+        ["Second", '<p><a name="jump" class="anchor">First</a></p>',
             '<a class="anchor"><em>Second</em></a>'],
         ["Fourth", '<p><a name="jump" class="anchor">First<br><em>Second</em></a><br>' +
-            '<a href="/destination" title="Destination" id="link">Third<br></a></p>',
+            '<a href="/destination" title="Destination" id="link">Third</a></p>',
             '<a href="/destination" title="Destination">Fourth</a>'],
     ]) {
         const state = select(initial, line);
@@ -486,7 +509,7 @@ for (const [kind, left, remaining, closing] of [
         )));
         const result = run(state, setAlignment("center"));
         assert.equal(html(result), normalized(
-            `<p style="margin-bottom: 0px;">${left}First<br>${closing}</p>` +
+            `<p style="margin-bottom: 0px;">${left}First${closing}</p>` +
             `<p style="margin-top: 0px; text-align: center;">${remaining}Second${closing}</p>`,
         ));
         result.doc.check();
@@ -507,7 +530,7 @@ test("a middle line split inside identical wrappers stays editable after reopeni
     const saved = html(run(state, setAlignment("center")));
     const reopened = stateFor(saved);
     assert.equal(reopened.doc.child(1).textContent, "Two");
-    assert.equal(reopened.doc.child(1).lastChild.type.name, "hard_break");
+    assert.equal(reopened.doc.child(1).lastChild.type.name, "text");
     assert.equal(html(reopened), saved);
 
     const bothLines = state.apply(state.tr.setSelection(TextSelection.create(
