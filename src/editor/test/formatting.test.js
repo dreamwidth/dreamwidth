@@ -839,6 +839,20 @@ test("the alignment toolbar resolves logical values using text direction", () =>
     }
 });
 
+test("align left overrides centering when CSS sets direction with priority", () => {
+    const source = '<p dir="rtl" style="direction: rtl !important; text-align: center;">Text</p>';
+    const state = select(stateFor(source), "Text");
+    assert.equal(html(run(state, setAlignment("left"))), normalized(
+        '<p dir="rtl" style="direction: rtl !important; text-align: left;">Text</p>',
+    ));
+});
+
+test("the checked alignment leaves a logically aligned line alone", () => {
+    const state = select(stateFor('<p style="text-align: start;">First<br>Second</p>'), "Second");
+    assert.equal(blockAlignment(state), "left");
+    assert.ok(run(state, setAlignment("left")).doc.eq(state.doc));
+});
+
 test("align left inside a centered block sets left explicitly", () => {
     let state = select(stateFor('<div style="text-align: center;"><p>X</p></div>'), "X");
     assert.equal(blockAlignment(state), "center");

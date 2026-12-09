@@ -15699,7 +15699,7 @@ var DWEditor = (() => {
       }
       const distinct = nestsInEqual(el, inside);
       const text = el.textContent;
-      if (distinct && (!text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()))
+      if (distinct && (!text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) || Array.from(el.childNodes).some((node) => node.nodeType != 3)))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17393,11 +17393,14 @@ var DWEditor = (() => {
     return true;
   }
   var ALIGNMENTS = ["left", "center", "right", "justify"];
+  function cssKeyword(value) {
+    return String(value || "").replace(/\s*!\s*important$/i, "").toLowerCase();
+  }
   function ownAlignment(node) {
     const extra = node.attrs.extra;
     const style = getStyleProp(styleOfExtra(extra), "text-align");
     if (style) {
-      const align = style.replace(/\s*!important$/i, "").toLowerCase();
+      const align = cssKeyword(style);
       return align == "inherit" || align == "unset" ? null : align;
     }
     const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
@@ -17419,7 +17422,7 @@ var DWEditor = (() => {
   function directionAlignment(doc3, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
       const direction2 = getStyleProp(styleOfExtra(extra), "direction") || (extra == null ? void 0 : extra.dir);
-      return String(direction2 || "").toLowerCase();
+      return cssKeyword(direction2);
     };
     let direction = directionOf(node);
     const $pos = doc3.resolve(pos);
@@ -17427,22 +17430,24 @@ var DWEditor = (() => {
       direction = directionOf($pos.node(d));
     return direction == "rtl" ? "right" : "left";
   }
+  function physicalAlignment(align, doc3, node, pos) {
+    if (align && align != "start" && align != "end")
+      return align;
+    const start = directionAlignment(doc3, node, pos);
+    return align == "end" ? start == "left" ? "right" : "left" : start;
+  }
   function defaultAlignment(doc3, node, pos) {
-    return inheritedAlignment(doc3, pos) || directionAlignment(doc3, node, pos);
+    return physicalAlignment(inheritedAlignment(doc3, pos), doc3, node, pos);
+  }
+  function effectiveAlignment(doc3, node, pos) {
+    const align = ownAlignment(node) || inheritedAlignment(doc3, pos);
+    return physicalAlignment(align, doc3, node, pos);
   }
   function blockAlignment(state) {
     const { $from } = state.selection;
     if (TEXT_BLOCKS.indexOf($from.parent.type.name) < 0)
       return null;
-    const pos = $from.before();
-    const node = $from.parent;
-    const direction = directionAlignment(state.doc, node, pos);
-    const align = ownAlignment(node) || inheritedAlignment(state.doc, pos) || direction;
-    if (align == "start")
-      return direction;
-    if (align == "end")
-      return direction == "left" ? "right" : "left";
-    return align;
+    return effectiveAlignment(state.doc, $from.parent, $from.before());
   }
   function setAlignment(value) {
     return (state, dispatch) => {
@@ -17451,7 +17456,7 @@ var DWEditor = (() => {
       if (!dispatch)
         return true;
       const $end = endOfSelectedLines(state);
-      const needsAlignment = (doc3, node, pos) => (ownAlignment(node) || defaultAlignment(doc3, node, pos)) != value;
+      const needsAlignment = (doc3, node, pos) => effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
         needsSplit: (node, pos) => needsAlignment(state.doc, node, pos)
       });

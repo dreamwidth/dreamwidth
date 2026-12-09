@@ -330,11 +330,15 @@ function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
 // alignment, even though the toolbar offers only physical alignments.
 const ALIGNMENTS = ["left", "center", "right", "justify"];
 
+function cssKeyword(value) {
+    return String(value || "").replace(/\s*!\s*important$/i, "").toLowerCase();
+}
+
 function ownAlignment(node) {
     const extra = node.attrs.extra;
     const style = getStyleProp(styleOfExtra(extra), "text-align");
     if (style) {
-        const align = style.replace(/\s*!important$/i, "").toLowerCase();
+        const align = cssKeyword(style);
         return align == "inherit" || align == "unset" ? null : align;
     }
     const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
@@ -357,7 +361,7 @@ function inheritedAlignment(doc, pos) {
 function directionAlignment(doc, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
         const direction = getStyleProp(styleOfExtra(extra), "direction") || extra?.dir;
-        return String(direction || "").toLowerCase();
+        return cssKeyword(direction);
     };
     let direction = directionOf(node);
     const $pos = doc.resolve(pos);
@@ -366,21 +370,26 @@ function directionAlignment(doc, node, pos) {
     return direction == "rtl" ? "right" : "left";
 }
 
+function physicalAlignment(align, doc, node, pos) {
+    if (align && align != "start" && align != "end") return align;
+    const start = directionAlignment(doc, node, pos);
+    return align == "end" ? (start == "left" ? "right" : "left") : start;
+}
+
 function defaultAlignment(doc, node, pos) {
-    return inheritedAlignment(doc, pos) || directionAlignment(doc, node, pos);
+    return physicalAlignment(inheritedAlignment(doc, pos), doc, node, pos);
+}
+
+function effectiveAlignment(doc, node, pos) {
+    const align = ownAlignment(node) || inheritedAlignment(doc, pos);
+    return physicalAlignment(align, doc, node, pos);
 }
 
 // The alignment of the block the cursor is in.
 export function blockAlignment(state) {
     const { $from } = state.selection;
     if (TEXT_BLOCKS.indexOf($from.parent.type.name) < 0) return null;
-    const pos = $from.before();
-    const node = $from.parent;
-    const direction = directionAlignment(state.doc, node, pos);
-    const align = ownAlignment(node) || inheritedAlignment(state.doc, pos) || direction;
-    if (align == "start") return direction;
-    if (align == "end") return direction == "left" ? "right" : "left";
-    return align;
+    return effectiveAlignment(state.doc, $from.parent, $from.before());
 }
 
 // value: left, center, right or justify. Left is the default, so it removes
@@ -392,7 +401,7 @@ export function setAlignment(value) {
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
         const needsAlignment = (doc, node, pos) =>
-            (ownAlignment(node) || defaultAlignment(doc, node, pos)) != value;
+            effectiveAlignment(doc, node, pos) != value;
         const split = splitSelectedLines(state, $end, {
             needsSplit: (node, pos) => needsAlignment(state.doc, node, pos),
         });

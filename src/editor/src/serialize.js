@@ -813,10 +813,11 @@ function visit(el) {
         }
         const distinct = nestsInEqual(el, inside);
         const text = el.textContent;
-        // The journal stylesheet can make otherwise collapsible spaces significant.
+        // Only decode identical nested wrappers around simple text. Retain
+        // the original markup if parsing can drop whitespace or child nodes.
         if (distinct && (
             !text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) ||
-            el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()
+            Array.from(el.childNodes).some((node) => node.nodeType != 3)
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;
