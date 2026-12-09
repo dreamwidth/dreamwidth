@@ -36,6 +36,30 @@ const CUT_LIST =
 const PLAIN =
     '<div style="text-align: center;"><strong>Master List</strong><br>' + CUT + "</div>";
 
+test("the editor mounts and keeps wrapper attributes without newer built-ins", () => {
+    const textarea = document.createElement("textarea");
+    textarea.id = "legacy-browser-mixed";
+    document.body.appendChild(textarea);
+    const { matchAll } = String.prototype;
+    const { fromEntries } = Object;
+    try {
+        delete String.prototype.matchAll;
+        delete Object.fromEntries;
+        assert.ok(mount(textarea.id)?.view, "a blank editor can mount");
+        unmount(textarea.id);
+        const source = PLAIN.replace("<div ", '<div title="kept" __proto__="also kept" ');
+        const saved = roundTrip(source);
+        assert.match(saved, /title="kept"/);
+        assert.match(saved, /__proto__="also kept"/);
+        assert.equal(snippets(importHTML(schema, saved)).length, 0);
+    } finally {
+        String.prototype.matchAll = matchAll;
+        Object.fromEntries = fromEntries;
+        unmount(textarea.id);
+        textarea.remove();
+    }
+});
+
 function snippets(doc) {
     const found = [];
     doc.descendants((node) => {

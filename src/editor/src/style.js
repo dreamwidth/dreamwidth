@@ -138,10 +138,13 @@ export const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
 // A mixed wrapper's `extra`, as attributes an element can be given. Pasting can
 // rebuild a wrapper from the clipboard's record of it, which may hold anything.
 export function wrapperAttrs(extra) {
-    if (!extra || typeof extra != "object" || Array.isArray(extra)) return {};
-    return Object.fromEntries(
-        Object.entries(extra).filter(([name, value]) => ATTR_NAME.test(name) && typeof value == "string")
-    );
+    const attrs = Object.create(null);
+    if (!extra || typeof extra != "object" || Array.isArray(extra)) return attrs;
+    for (const name of Object.keys(extra)) {
+        const value = extra[name];
+        if (ATTR_NAME.test(name) && typeof value == "string") attrs[name] = value;
+    }
+    return attrs;
 }
 
 // The direction a dir="..." sets, if it names one.

@@ -157,7 +157,9 @@ let madeHere = "data-dw-made";
 // restoreUserTags to undo.
 export function chooseMark(source) {
     const taken = new Set();
-    for (const [, number] of source.matchAll(/data-dw-made(\d*)/gi)) taken.add(number);
+    const marker = /data-dw-made(\d*)/gi;
+    let match;
+    while ((match = marker.exec(source)) !== null) taken.add(match[1]);
     let number = "";
     for (let i = 0; taken.has(number); i++) number = String(i);
     return (madeHere = "data-dw-made" + number);
@@ -536,7 +538,9 @@ function validAttrs(el) {
 }
 
 function allAttrs(el) {
-    return Object.fromEntries(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
+    const attrs = Object.create(null);
+    for (const attr of Array.from(el.attributes)) attrs[attr.name] = attr.value;
+    return attrs;
 }
 
 // Move every attribute the schema doesn't model into data-dw-x, and off the

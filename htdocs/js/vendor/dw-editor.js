@@ -14388,11 +14388,15 @@ var DWEditor = (() => {
   var ALIGNMENTS = ["left", "center", "right", "justify"];
   var ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
   function wrapperAttrs(extra) {
+    const attrs = /* @__PURE__ */ Object.create(null);
     if (!extra || typeof extra != "object" || Array.isArray(extra))
-      return {};
-    return Object.fromEntries(
-      Object.entries(extra).filter(([name, value]) => ATTR_NAME.test(name) && typeof value == "string")
-    );
+      return attrs;
+    for (const name of Object.keys(extra)) {
+      const value = extra[name];
+      if (ATTR_NAME.test(name) && typeof value == "string")
+        attrs[name] = value;
+    }
+    return attrs;
   }
   function wrapperDirection(extra) {
     const dir = String(extra && extra.dir || "").toLowerCase();
@@ -15186,8 +15190,10 @@ var DWEditor = (() => {
   var madeHere = "data-dw-made";
   function chooseMark(source) {
     const taken = /* @__PURE__ */ new Set();
-    for (const [, number2] of source.matchAll(/data-dw-made(\d*)/gi))
-      taken.add(number2);
+    const marker = /data-dw-made(\d*)/gi;
+    let match;
+    while ((match = marker.exec(source)) !== null)
+      taken.add(match[1]);
     let number = "";
     for (let i = 0; taken.has(number); i++)
       number = String(i);
@@ -15481,7 +15487,10 @@ var DWEditor = (() => {
     return true;
   }
   function allAttrs(el) {
-    return Object.fromEntries(Array.from(el.attributes, (attr) => [attr.name, attr.value]));
+    const attrs = /* @__PURE__ */ Object.create(null);
+    for (const attr of Array.from(el.attributes))
+      attrs[attr.name] = attr.value;
+    return attrs;
   }
   function stashAttrs(el, modeled) {
     const extra = /* @__PURE__ */ Object.create(null);
