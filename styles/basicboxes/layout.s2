@@ -220,6 +220,7 @@ body {
 
 #canvas { position: relative; 
     float: left;
+    width: 100%;
     width: calc(100% - 2 * $*margins_size$*margins_unit);
 }
 
