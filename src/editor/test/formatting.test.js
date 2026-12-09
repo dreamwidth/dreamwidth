@@ -408,6 +408,16 @@ for (const [kind, left, remaining, closing] of [
     });
 }
 
+test("a middle line split inside identical wrappers stays editable after reopening", () => {
+    const source = '<p><small id="outer"><small id="inner">One<br>Two<br>Three</small></small></p>';
+    const state = select(stateFor(source), "Two");
+    const saved = html(run(state, setAlignment("center")));
+    const reopened = stateFor(saved);
+    assert.equal(reopened.doc.child(1).textContent, "Two");
+    assert.equal(reopened.doc.child(1).lastChild.type.name, "hard_break");
+    assert.equal(html(reopened), saved);
+});
+
 test("numbering includes a selected horizontal rule before the next paragraph", () => {
     const source = '<p>Intro<br>Chosen</p><hr class="rule"><p>Next<br>Also next</p>';
     let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
@@ -830,6 +840,13 @@ test("align right overrides inherited centering on a right-to-left line", () => 
         '<blockquote style="text-align: center;"><p dir="rtl">First</p>' +
         '<p dir="rtl" style="text-align: right;">Second</p></blockquote>',
     ));
+});
+
+test("right alignment overrides an automatic direction with logical alignment", () => {
+    const source = '<p dir="auto" style="text-align: end;">שלום</p>';
+    const state = select(stateFor(source), "שלום");
+    const result = run(state, setAlignment("right"));
+    assert.equal(html(result), normalized('<p dir="auto" style="text-align: right;">שלום</p>'));
 });
 
 test("the alignment toolbar resolves logical values using text direction", () => {

@@ -15699,7 +15699,9 @@ var DWEditor = (() => {
       }
       const distinct = nestsInEqual(el, inside);
       const text = el.textContent;
-      if (distinct && (!text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) || Array.from(el.childNodes).some((node) => node.nodeType != 3)))
+      if (distinct && (!text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) || Array.from(el.childNodes).some(
+        (node) => node.nodeType != 3 && !(node == el.lastChild && node.localName == "br")
+      )))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17432,14 +17434,18 @@ var DWEditor = (() => {
     };
     let direction = directionOf(node);
     const $pos = doc3.resolve(pos);
-    for (let d = $pos.depth; d > 0 && direction != "ltr" && direction != "rtl"; d--)
+    for (let d = $pos.depth; d > 0 && !["ltr", "rtl", "auto"].includes(direction); d--)
       direction = directionOf($pos.node(d));
+    if (direction == "auto")
+      return null;
     return direction == "rtl" ? "right" : "left";
   }
   function physicalAlignment(align, doc3, node, pos) {
     if (align && align != "start" && align != "end")
       return align;
     const start = directionAlignment(doc3, node, pos);
+    if (!start)
+      return null;
     return align == "end" ? start == "left" ? "right" : "left" : start;
   }
   function defaultAlignment(doc3, node, pos) {

@@ -813,11 +813,13 @@ function visit(el) {
         }
         const distinct = nestsInEqual(el, inside);
         const text = el.textContent;
-        // Only decode identical nested wrappers around simple text. Retain
-        // the original markup if parsing can drop whitespace or child nodes.
+        // A split line can retain a trailing break. Other child markup
+        // and collapsible whitespace stay in the original HTML.
         if (distinct && (
             !text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) ||
-            Array.from(el.childNodes).some((node) => node.nodeType != 3)
+            Array.from(el.childNodes).some((node) =>
+                node.nodeType != 3 && !(node == el.lastChild && node.localName == "br")
+            )
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;

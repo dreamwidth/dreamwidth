@@ -373,14 +373,16 @@ function directionAlignment(doc, node, pos) {
     };
     let direction = directionOf(node);
     const $pos = doc.resolve(pos);
-    for (let d = $pos.depth; d > 0 && direction != "ltr" && direction != "rtl"; d--)
+    for (let d = $pos.depth; d > 0 && !["ltr", "rtl", "auto"].includes(direction); d--)
         direction = directionOf($pos.node(d));
+    if (direction == "auto") return null;
     return direction == "rtl" ? "right" : "left";
 }
 
 function physicalAlignment(align, doc, node, pos) {
     if (align && align != "start" && align != "end") return align;
     const start = directionAlignment(doc, node, pos);
+    if (!start) return null;
     return align == "end" ? (start == "left" ? "right" : "left") : start;
 }
 
