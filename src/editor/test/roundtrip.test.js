@@ -239,6 +239,13 @@ test("an edit elsewhere preserves padding on a whitespace-only nested wrapper", 
     assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
 });
 
+test("an edit elsewhere preserves whitespace that a stylesheet may make significant", () => {
+    const nested = '<p><span class="preserve"><span class="preserve">a  b</span></span></p>';
+    let state = EditorState.create({ doc: importHTML(schema, nested + "<p>Elsewhere</p>") });
+    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
+    assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
+});
+
 test("nested equal generic elements are detected whatever the attribute order", () => {
     // Same two attributes, written in a different order: still equal marks.
     assertSurvives('<p><span class="x" style="color: red;">a <span style="color: red;" class="x">b</span></span></p>');

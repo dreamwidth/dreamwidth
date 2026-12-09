@@ -823,6 +823,22 @@ test("align left overrides logical alignment on the selected line", () => {
         normalized('<p>First</p><p style="text-align: end;">Second</p>'));
 });
 
+test("align right overrides inherited centering on a right-to-left line", () => {
+    const initial = stateFor('<blockquote style="text-align: center;"><p dir="rtl">First<br>Second</p></blockquote>');
+    const state = select(initial, "Second");
+    assert.equal(html(run(state, setAlignment("right"))), normalized(
+        '<blockquote style="text-align: center;"><p dir="rtl">First</p>' +
+        '<p dir="rtl" style="text-align: right;">Second</p></blockquote>',
+    ));
+});
+
+test("the alignment toolbar resolves logical values using text direction", () => {
+    for (const [logical, physical] of [["start", "right"], ["end", "left"]]) {
+        const state = select(stateFor('<p dir="rtl" style="text-align: ' + logical + ';">Text</p>'), "Text");
+        assert.equal(blockAlignment(state), physical);
+    }
+});
+
 test("align left inside a centered block sets left explicitly", () => {
     let state = select(stateFor('<div style="text-align: center;"><p>X</p></div>'), "X");
     assert.equal(blockAlignment(state), "center");

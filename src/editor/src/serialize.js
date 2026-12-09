@@ -812,8 +812,10 @@ function visit(el) {
             return;
         }
         const distinct = nestsInEqual(el, inside);
+        const text = el.textContent;
+        // The journal stylesheet can make otherwise collapsible spaces significant.
         if (distinct && (
-            /^[\t\n\f\r ]*$/.test(el.textContent) || keepsWhitespace(el) ||
+            !text || /^ | $| {2}|[\t\n\f\r]/.test(text) || keepsWhitespace(el) ||
             el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);

@@ -340,7 +340,6 @@ function ownAlignment(node) {
     const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
     if (ALIGNMENTS.includes(legacy)) return legacy;
     if (node.attrs.tag == "center") return "center";
-    if (extra && String(extra.dir || "").toLowerCase() == "rtl") return "right";
     return null;
 }
 
@@ -351,14 +350,37 @@ function inheritedAlignment(doc, pos) {
         const value = ownAlignment($pos.node(d));
         if (value) return value;
     }
-    return "left";
+    return null;
+}
+
+// Text direction sets the default edge only when no alignment applies.
+function directionAlignment(doc, node, pos) {
+    const directionOf = ({ attrs: { extra } }) => {
+        const direction = getStyleProp(styleOfExtra(extra), "direction") || extra?.dir;
+        return String(direction || "").toLowerCase();
+    };
+    let direction = directionOf(node);
+    const $pos = doc.resolve(pos);
+    for (let d = $pos.depth; d > 0 && direction != "ltr" && direction != "rtl"; d--)
+        direction = directionOf($pos.node(d));
+    return direction == "rtl" ? "right" : "left";
+}
+
+function defaultAlignment(doc, node, pos) {
+    return inheritedAlignment(doc, pos) || directionAlignment(doc, node, pos);
 }
 
 // The alignment of the block the cursor is in.
 export function blockAlignment(state) {
     const { $from } = state.selection;
     if (TEXT_BLOCKS.indexOf($from.parent.type.name) < 0) return null;
-    return ownAlignment($from.parent) || inheritedAlignment(state.doc, $from.before());
+    const pos = $from.before();
+    const node = $from.parent;
+    const direction = directionAlignment(state.doc, node, pos);
+    const align = ownAlignment(node) || inheritedAlignment(state.doc, pos) || direction;
+    if (align == "start") return direction;
+    if (align == "end") return direction == "left" ? "right" : "left";
+    return align;
 }
 
 // value: left, center, right or justify. Left is the default, so it removes
@@ -370,7 +392,7 @@ export function setAlignment(value) {
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
         const needsAlignment = (doc, node, pos) =>
-            (ownAlignment(node) || inheritedAlignment(doc, pos)) != value;
+            (ownAlignment(node) || defaultAlignment(doc, node, pos)) != value;
         const split = splitSelectedLines(state, $end, {
             needsSplit: (node, pos) => needsAlignment(state.doc, node, pos),
         });
@@ -384,9 +406,7 @@ export function setAlignment(value) {
                 if (!needsAlignment(tr.doc, node, pos)) return undefined;
                 if (value != "left") return value;
                 // Left is the default unless something says otherwise.
-                const extra = node.attrs.extra;
-                const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
-                return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
+                return defaultAlignment(tr.doc, node, pos) != "left" ? "left" : null;
             },
             ["align"],
         );
