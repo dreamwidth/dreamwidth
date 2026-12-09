@@ -207,15 +207,17 @@ function cutsThroughContainer($pos, depth, atStart) {
     return $pos.parentOffset != edge;
 }
 
-// In a quote-only entry, Select All targets the quoted lines. The empty
-// paragraph the editor adds after the quote is only a place to type.
+// In a quote-only entry, Select All targets the quoted lines. As on export,
+// trailing empty paragraphs without attributes are only places to type.
 function selectAllQuoteRanges(state) {
     const { doc, schema, selection } = state;
     if (!(selection instanceof AllSelection)) return null;
-    const last = doc.lastChild;
-    const trailing = last.type == schema.nodes.paragraph && !last.content.size && !last.attrs.extra;
-    const quoteCount = doc.childCount - Number(trailing);
-    if (!quoteCount) return null;
+    let quoteCount = doc.childCount;
+    while (quoteCount > 1) {
+        const last = doc.child(quoteCount - 1);
+        if (last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra) break;
+        quoteCount--;
+    }
 
     const ranges = [];
     const addRange = (from, to) => {
@@ -370,10 +372,14 @@ function ownAlignment(node) {
 function inheritedAlignment(doc, pos) {
     const $pos = doc.resolve(pos);
     for (let d = $pos.depth; d > 0; d--) {
-        const value = ownAlignment($pos.node(d));
+        const node = $pos.node(d);
+        const value = ownAlignment(node);
         if (value) return value;
+        // A header can have its own browser alignment even when no style was
+        // authored. null means unknown; undefined means no inherited setting.
+        if (node.type.spec.tableRole == "header_cell") return null;
     }
-    return null;
+    return undefined;
 }
 
 // Text direction sets the default edge only when no alignment applies.
@@ -392,7 +398,8 @@ function directionAlignment(doc, node, pos) {
 }
 
 function physicalAlignment(align, doc, node, pos) {
-    if (align && align != "start" && align != "end") return align;
+    if (align === null) return null;
+    if (align && align != "initial" && align != "start" && align != "end") return align;
     const start = directionAlignment(doc, node, pos);
     if (!start) return null;
     return align == "end" ? (start == "left" ? "right" : "left") : start;

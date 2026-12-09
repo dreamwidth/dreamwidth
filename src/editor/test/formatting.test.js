@@ -596,6 +596,14 @@ for (const depth of [1, 2]) {
     });
 }
 
+test("numbering a quote with multiple trailing empty paragraphs skips blank items", () => {
+    const initial = stateFor("<blockquote><p>First<br>Second</p></blockquote><p><br></p><p><br></p>");
+    const state = initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
+    assert.equal(html(run(state, listSelectedLines(schema.nodes.ordered_list))), normalized(
+        "<blockquote><ol><li>First</li><li>Second</li></ol></blockquote>",
+    ));
+});
+
 test("numbering after Select All skips the empty line after a trailing hard break", () => {
     let state = EditorState.create({
         doc: importHTML(schema, "<p>First<br>Second<br></p>"),
@@ -833,6 +841,16 @@ test("unindent never lifts text out of a cut tag", () => {
     );
 });
 
+test("alignment sets the requested edge in a table header with no explicit alignment", () => {
+    const source = '<table><tr><th dir="rtl">Header</th></tr></table>';
+    const state = select(stateFor(source), "Header");
+    for (const edge of ["right", "left"]) {
+        const result = run(state, setAlignment(edge));
+        assert.equal(blockAlignment(result), edge);
+        assert.match(html(result), new RegExp(`text-align: ${edge};`));
+    }
+});
+
 test("left alignment does not split a block that is already left aligned", () => {
     const initial = stateFor('<p>First<br>Already</p><p align="center">Change<br>Last</p>');
     const already = select(initial, "Already");
@@ -888,6 +906,16 @@ test("the checked alignment leaves a logically aligned line alone", () => {
     const state = select(stateFor('<p style="text-align: start;">First<br>Second</p>'), "Second");
     assert.equal(blockAlignment(state), "left");
     assert.ok(run(state, setAlignment("left")).doc.eq(state.doc));
+});
+
+test("initial alignment follows the paragraph direction", () => {
+    for (const [dir, edge] of [["ltr", "left"], ["rtl", "right"]]) {
+        const state = select(stateFor(
+            `<p dir="${dir}" style="text-align: initial;">First<br>Second</p>`,
+        ), "Second");
+        assert.equal(blockAlignment(state), edge);
+        assert.ok(run(state, setAlignment(edge)).doc.eq(state.doc));
+    }
 });
 
 test("align left overrides a center tag on the selected line only", () => {

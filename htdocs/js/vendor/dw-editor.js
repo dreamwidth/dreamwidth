@@ -17286,11 +17286,13 @@ var DWEditor = (() => {
     const { doc: doc3, schema: schema2, selection } = state;
     if (!(selection instanceof AllSelection))
       return null;
-    const last = doc3.lastChild;
-    const trailing = last.type == schema2.nodes.paragraph && !last.content.size && !last.attrs.extra;
-    const quoteCount = doc3.childCount - Number(trailing);
-    if (!quoteCount)
-      return null;
+    let quoteCount = doc3.childCount;
+    while (quoteCount > 1) {
+      const last = doc3.child(quoteCount - 1);
+      if (last.type != schema2.nodes.paragraph || last.content.size || last.attrs.extra)
+        break;
+      quoteCount--;
+    }
     const ranges = [];
     const addRange2 = (from2, to) => {
       if (from2 < to)
@@ -17435,11 +17437,14 @@ var DWEditor = (() => {
   function inheritedAlignment(doc3, pos) {
     const $pos = doc3.resolve(pos);
     for (let d = $pos.depth; d > 0; d--) {
-      const value = ownAlignment($pos.node(d));
+      const node = $pos.node(d);
+      const value = ownAlignment(node);
       if (value)
         return value;
+      if (node.type.spec.tableRole == "header_cell")
+        return null;
     }
-    return null;
+    return void 0;
   }
   function directionAlignment(doc3, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
@@ -17456,7 +17461,9 @@ var DWEditor = (() => {
     return direction == "rtl" ? "right" : "left";
   }
   function physicalAlignment(align, doc3, node, pos) {
-    if (align && align != "start" && align != "end")
+    if (align === null)
+      return null;
+    if (align && align != "initial" && align != "start" && align != "end")
       return align;
     const start = directionAlignment(doc3, node, pos);
     if (!start)
