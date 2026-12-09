@@ -902,6 +902,35 @@ test("alignment leaves a block intact when its style cannot be rewritten", () =>
     assert.equal(result.doc.lastChild.textContent, "Last");
 });
 
+test("splitting an auto-direction block keeps the browser-resolved direction", async () => {
+    const { EditorView } = await import("prosemirror-view");
+    const state = select(stateFor('<p dir="auto">שלום<br>English</p>'), "שלום");
+    const place = document.createElement("div");
+    document.body.appendChild(place);
+    const view = new EditorView(place, { state });
+    try {
+        // jsdom does not resolve dir="auto" from text. Supply the resolved
+        // direction that Chromium gives the original paragraph.
+        view.nodeDOM(0).style.direction = "rtl";
+        assert.equal(setAlignment("center")(view.state, view.dispatch, view), true);
+        assert.equal(html(view.state), normalized(
+            '<p dir="rtl" style="text-align: center;">שלום</p><p dir="rtl">English</p>',
+        ));
+    } finally {
+        view.destroy();
+        place.remove();
+    }
+});
+
+test("centering a line in an inline HTML block preserves the authored breaks", () => {
+    const state = select(stateFor('<div style="display: inline;">First<br>Second<br>Third</div>'), "Second");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        '<div style="display: inline;">First<br></div>' +
+        '<div style="display: inline; text-align: center;">Second<br></div>' +
+        '<div style="display: inline;">Third</div>',
+    ));
+});
+
 test("align left inside a centered block sets left explicitly", () => {
     let state = select(stateFor('<div style="text-align: center;"><p>X</p></div>'), "X");
     assert.equal(blockAlignment(state), "center");

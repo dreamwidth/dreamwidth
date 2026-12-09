@@ -17170,7 +17170,7 @@ var DWEditor = (() => {
     if (content.size)
       tr.replaceWith(start, start + content.size, content);
   }
-  function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
+  function splitSelectedLines(state, $end, { listRange, tr = null, view, needsSplit = () => true } = {}) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
@@ -17209,16 +17209,26 @@ var DWEditor = (() => {
         breaks.push(after);
       if (!breaks.length)
         continue;
+      tr = tr || closeHistory(state.tr);
       const extra = { ...block.attrs.extra };
+      if (cssKeyword(extra.dir) == "auto") {
+        const dom = view == null ? void 0 : view.nodeDOM(start - 1);
+        const direction = (dom == null ? void 0 : dom.nodeType) == 1 ? dom.ownerDocument.defaultView.getComputedStyle(dom).direction : null;
+        if (direction == "ltr" || direction == "rtl") {
+          extra.dir = direction;
+          tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: { ...extra } });
+        }
+      }
       delete extra.id;
       const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
-      tr = tr || closeHistory(state.tr);
+      const display = cssKeyword(preferredStyle(extra, "display"));
+      const inline = /^inline\b/.test(display) || display == "contents";
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
         if (node.marks.length)
           continuations.push({ node, start: pos + 3, step: tr.steps.length });
-        if (!node.attrs.extra && !node.marks.length)
+        if (!inline && !node.attrs.extra && !node.marks.length)
           tr.delete(pos, pos + 1);
       }
     }
@@ -17304,14 +17314,14 @@ var DWEditor = (() => {
     }
     return ranges;
   }
-  function listQuotedLines(state, dispatch, listType, ranges) {
+  function listQuotedLines(state, dispatch, listType, ranges, view) {
     if (!ranges.every((range) => wrapRangeInList(null, range, listType)))
       return false;
     if (!dispatch)
       return true;
     const tr = closeHistory(state.tr);
     for (const range of ranges.reverse()) {
-      const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
+      const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr, view });
       if (!wrapRangeInList(tr, $from.blockRange($to), listType))
         return false;
     }
@@ -17319,11 +17329,11 @@ var DWEditor = (() => {
     return true;
   }
   function listSelectedLines(listType) {
-    return (state, dispatch) => {
+    return (state, dispatch, view) => {
       const { selection } = state;
       const quotes = selectAllQuoteRanges(state);
       if (quotes)
-        return listQuotedLines(state, dispatch, listType, quotes);
+        return listQuotedLines(state, dispatch, listType, quotes, view);
       const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
       if (!originalRange)
         return false;
@@ -17335,7 +17345,7 @@ var DWEditor = (() => {
         return false;
       if (canWrap && !dispatch)
         return true;
-      const split2 = splitSelectedLines(state, $to, { listRange: originalRange });
+      const split2 = splitSelectedLines(state, $to, { listRange: originalRange, view });
       if (!split2 && !canWrap)
         return false;
       const tr = split2 ? split2.tr : state.tr;
@@ -17399,14 +17409,14 @@ var DWEditor = (() => {
   function cssKeyword(value) {
     return String(value || "").replace(CSS_PRIORITY, "").toLowerCase();
   }
-  function alignmentStyle(extra, property) {
+  function preferredStyle(extra, property) {
     const declarations = styleOfExtra(extra);
     const important = declarations.filter(([, value]) => CSS_PRIORITY.test(value));
     return getStyleProp(important, property) || getStyleProp(declarations, property);
   }
   function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const style = alignmentStyle(extra, "text-align");
+    const style = preferredStyle(extra, "text-align");
     if (style) {
       const align = cssKeyword(style);
       return align == "inherit" || align == "unset" ? null : align;
@@ -17429,7 +17439,7 @@ var DWEditor = (() => {
   }
   function directionAlignment(doc3, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
-      const direction2 = alignmentStyle(extra, "direction") || (extra == null ? void 0 : extra.dir);
+      const direction2 = preferredStyle(extra, "direction") || (extra == null ? void 0 : extra.dir);
       return cssKeyword(direction2);
     };
     let direction = directionOf(node);
@@ -17462,7 +17472,7 @@ var DWEditor = (() => {
     return effectiveAlignment(state.doc, $from.parent, $from.before());
   }
   function setAlignment(value) {
-    return (state, dispatch) => {
+    return (state, dispatch, view) => {
       if (!styledBlocks(state).length)
         return false;
       if (!dispatch)
@@ -17470,6 +17480,7 @@ var DWEditor = (() => {
       const $end = endOfSelectedLines(state);
       const needsAlignment = (doc3, node, pos) => effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
+        view,
         needsSplit: (node, pos) => {
           var _a;
           return needsAlignment(state.doc, node, pos) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;

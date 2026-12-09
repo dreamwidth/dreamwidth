@@ -88,7 +88,7 @@ function splitInlineIdentifiers(tr, lineBreak, start) {
 
 // Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
+function splitSelectedLines(state, $end, { listRange, tr = null, view, needsSplit = () => true } = {}) {
     const { selection, schema } = state;
     const $from = listRange?.$from || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
@@ -124,18 +124,31 @@ function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = ()
         if (after) breaks.push(after);
         if (!breaks.length) continue;
 
-        // Keep the block's anchor on its first piece.
+        tr = tr || closeHistory(state.tr);
         const extra = { ...block.attrs.extra };
+        if (cssKeyword(extra.dir) == "auto") {
+            const dom = view?.nodeDOM(start - 1);
+            const direction = dom?.nodeType == 1
+                ? dom.ownerDocument.defaultView.getComputedStyle(dom).direction
+                : null;
+            // Keep the original paragraph direction on every resulting piece.
+            if (direction == "ltr" || direction == "rtl") {
+                extra.dir = direction;
+                tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: { ...extra } });
+            }
+        }
+        // Keep the block's anchor on its first piece.
         delete extra.id;
         const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
-        tr = tr || closeHistory(state.tr);
+        const display = cssKeyword(preferredStyle(extra, "display"));
+        const inline = /^inline\b/.test(display) || display == "contents";
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
             tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
             if (node.marks.length) continuations.push({ node, start: pos + 3, step: tr.steps.length });
-            // The block boundary replaces a plain break. Keep breaks with
-            // markup of their own, including an anchor mark on a break.
-            if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
+            // A block boundary replaces a plain break. Inline boxes still
+            // need the break, and a marked break may carry an HTML anchor.
+            if (!inline && !node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
         }
     }
     if (!tr) return null;
@@ -232,14 +245,14 @@ function selectAllQuoteRanges(state) {
     return ranges;
 }
 
-function listQuotedLines(state, dispatch, listType, ranges) {
+function listQuotedLines(state, dispatch, listType, ranges, view) {
     if (!ranges.every((range) => wrapRangeInList(null, range, listType))) return false;
     if (!dispatch) return true;
 
     const tr = closeHistory(state.tr);
     // Starting at the end keeps the source offsets valid as we split each range.
     for (const range of ranges.reverse()) {
-        const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
+        const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr, view });
         if (!wrapRangeInList(tr, $from.blockRange($to), listType)) return false;
     }
     dispatch(tr.scrollIntoView());
@@ -247,10 +260,10 @@ function listQuotedLines(state, dispatch, listType, ranges) {
 }
 
 export function listSelectedLines(listType) {
-    return (state, dispatch) => {
+    return (state, dispatch, view) => {
         const { selection } = state;
         const quotes = selectAllQuoteRanges(state);
-        if (quotes) return listQuotedLines(state, dispatch, listType, quotes);
+        if (quotes) return listQuotedLines(state, dispatch, listType, quotes, view);
         const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
         if (!originalRange) return false;
         const { $from, $to, depth: originalDepth } = originalRange;
@@ -260,7 +273,7 @@ export function listSelectedLines(listType) {
         if (!canWrap && !canSplitListStart(state, originalRange)) return false;
         if (canWrap && !dispatch) return true;
 
-        const split = splitSelectedLines(state, $to, { listRange: originalRange });
+        const split = splitSelectedLines(state, $to, { listRange: originalRange, view });
         if (!split && !canWrap) return false;
         const tr = split ? split.tr : state.tr;
         const range = split ? split.$from.blockRange(split.$to) : originalRange;
@@ -336,7 +349,7 @@ function cssKeyword(value) {
     return String(value || "").replace(CSS_PRIORITY, "").toLowerCase();
 }
 
-function alignmentStyle(extra, property) {
+function preferredStyle(extra, property) {
     const declarations = styleOfExtra(extra);
     const important = declarations.filter(([, value]) => CSS_PRIORITY.test(value));
     return getStyleProp(important, property) || getStyleProp(declarations, property);
@@ -344,7 +357,7 @@ function alignmentStyle(extra, property) {
 
 function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const style = alignmentStyle(extra, "text-align");
+    const style = preferredStyle(extra, "text-align");
     if (style) {
         const align = cssKeyword(style);
         return align == "inherit" || align == "unset" ? null : align;
@@ -368,7 +381,7 @@ function inheritedAlignment(doc, pos) {
 // Text direction sets the default edge only when no alignment applies.
 function directionAlignment(doc, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
-        const direction = alignmentStyle(extra, "direction") || extra?.dir;
+        const direction = preferredStyle(extra, "direction") || extra?.dir;
         return cssKeyword(direction);
     };
     let direction = directionOf(node);
@@ -406,13 +419,14 @@ export function blockAlignment(state) {
 // the setting unless the block would still align differently. An old
 // align="..." attribute is dropped when the alignment changes.
 export function setAlignment(value) {
-    return (state, dispatch) => {
+    return (state, dispatch, view) => {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
         const needsAlignment = (doc, node, pos) =>
             effectiveAlignment(doc, node, pos) != value;
         const split = splitSelectedLines(state, $end, {
+            view,
             needsSplit: (node, pos) =>
                 needsAlignment(state.doc, node, pos) && parseStyle(node.attrs.extra?.style) !== null,
         });
