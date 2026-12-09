@@ -15698,7 +15698,7 @@ var DWEditor = (() => {
         return;
       }
       const distinct = nestsInEqual(el, inside);
-      if (distinct && (keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()))
+      if (distinct && (/^[\t\n\f\r ]*$/.test(el.textContent) || keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17394,16 +17394,16 @@ var DWEditor = (() => {
   var ALIGNMENTS = ["left", "center", "right", "justify"];
   function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
-    if (extra && node.type.name != "table")
-      candidates.push(extra.align);
-    if (node.attrs.tag == "center")
-      candidates.push("center");
-    for (const value of candidates) {
-      const align = String(value || "").toLowerCase();
-      if (ALIGNMENTS.indexOf(align) >= 0)
-        return align;
+    const style = getStyleProp(styleOfExtra(extra), "text-align");
+    if (style) {
+      const align = style.replace(/\s*!important$/i, "").toLowerCase();
+      return align == "inherit" || align == "unset" ? null : align;
     }
+    const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
+    if (ALIGNMENTS.includes(legacy))
+      return legacy;
+    if (node.attrs.tag == "center")
+      return "center";
     if (extra && String(extra.dir || "").toLowerCase() == "rtl")
       return "right";
     return null;

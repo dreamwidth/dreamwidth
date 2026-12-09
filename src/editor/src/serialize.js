@@ -813,7 +813,8 @@ function visit(el) {
         }
         const distinct = nestsInEqual(el, inside);
         if (distinct && (
-            keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()
+            /^[\t\n\f\r ]*$/.test(el.textContent) || keepsWhitespace(el) ||
+            el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;

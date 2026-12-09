@@ -816,6 +816,13 @@ test("left alignment does not split a block that is already left aligned", () =>
     ));
 });
 
+test("align left overrides logical alignment on the selected line", () => {
+    const initial = stateFor('<p style="text-align: end;">First<br>Second</p>');
+    const state = select(initial, "First");
+    assert.equal(html(run(state, setAlignment("left"))),
+        normalized('<p>First</p><p style="text-align: end;">Second</p>'));
+});
+
 test("align left inside a centered block sets left explicitly", () => {
     let state = select(stateFor('<div style="text-align: center;"><p>X</p></div>'), "X");
     assert.equal(blockAlignment(state), "center");

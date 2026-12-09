@@ -326,19 +326,20 @@ function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
 // A node's own alignment: text-align in its style, an old align="..."
 // attribute (which on a table places the table rather than its text), or
 // <center>.
-// Only the four the toolbar sets count; anything else (inherit, start, ...)
-// leaves it to what's around. Right-to-left text starts on the right.
+// Keep explicit CSS values such as start and end distinct from inherited
+// alignment, even though the toolbar offers only physical alignments.
 const ALIGNMENTS = ["left", "center", "right", "justify"];
 
 function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
-    if (extra && node.type.name != "table") candidates.push(extra.align);
-    if (node.attrs.tag == "center") candidates.push("center");
-    for (const value of candidates) {
-        const align = String(value || "").toLowerCase();
-        if (ALIGNMENTS.indexOf(align) >= 0) return align;
+    const style = getStyleProp(styleOfExtra(extra), "text-align");
+    if (style) {
+        const align = style.replace(/\s*!important$/i, "").toLowerCase();
+        return align == "inherit" || align == "unset" ? null : align;
     }
+    const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
+    if (ALIGNMENTS.includes(legacy)) return legacy;
+    if (node.attrs.tag == "center") return "center";
     if (extra && String(extra.dir || "").toLowerCase() == "rtl") return "right";
     return null;
 }
