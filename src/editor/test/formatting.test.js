@@ -232,6 +232,25 @@ test("comment line alignment uses blocks that need no margin styles", () => {
     ));
 });
 
+test("centering a blank comment line preserves its break in the saved HTML", () => {
+    const initial = stateFor("<p>First<br><br>Third</p>");
+    const gap = select(initial, "First").selection.to + 1;
+    const state = initial.apply(initial.tr.setSelection(TextSelection.create(initial.doc, gap)));
+    const result = run(state, setAlignment("center", true));
+    assert.equal(html(result), normalized(
+        '<div>First</div><div style="text-align: center;"><br></div><p>Third</p>',
+    ));
+});
+
+test("numbering a line inside a styled box wraps the entire box as one item", () => {
+    for (const style of ["display: inline-block;", "float: left; width: 12em;"]) {
+        const box = `<div style="${style}">One<br>Two</div>`;
+        const state = select(stateFor(box), "Two");
+        assert.equal(html(run(state, listSelectedLines(schema.nodes.ordered_list))),
+            normalized(`<ol><li>${box}</li></ol>`));
+    }
+});
+
 test("aligned div lines retain their outer margins and close the internal gaps", () => {
     const state = select(stateFor('<div style="margin: 1em 0;">First<br>Second<br>Third</div>'), "Second");
     const rendered = document.createElement("div");

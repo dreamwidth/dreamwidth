@@ -31,7 +31,7 @@ const INDENT_STEP = 40;
 
 function canSplitLines(node, schema) {
     // Keep a single direction context for the lines of an auto-direction block.
-    return cssKeyword(node.attrs.extra?.dir) != "auto" &&
+    return cssKeyword(node.attrs.extra?.dir) != "auto" && !keepsBoxTogether(node.attrs.extra) &&
         (node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock);
 }
 
@@ -96,8 +96,7 @@ function crossesInlineBox(block, { node, offset }) {
     const next = block.childAfter(offset + node.nodeSize).node;
     return next && node.marks.some((mark) => {
         const { extra } = mark.attrs;
-        const display = cssKeyword(preferredStyle(extra, "display"));
-        return (isInlineDisplay(display) || isFloated(extra)) && shareElement(node, next, mark);
+        return keepsBoxTogether(extra) && shareElement(node, next, mark);
     });
 }
 
@@ -168,9 +167,9 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
         delete extra.id;
         const continuation = compact ? withoutMargin(extra, "top") : extra;
         let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
-        const display = cssKeyword(preferredStyle(extra, "display"));
-        const inline = isInlineDisplay(display) || display == "contents";
-        for (const { node, offset } of breaks.reverse()) {
+        const contents = cssKeyword(preferredStyle(extra, "display")) == "contents";
+        for (let i = breaks.length - 1; i >= 0; i--) {
+            const { node, offset } = breaks[i];
             const pos = start + offset;
             tr.split(pos + 1, 1, [{ type: rightType, attrs }]);
             rightType = type;
@@ -181,7 +180,11 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
             const authoredMark = node.marks.some(({ type }) =>
                 ["link", "html_mark", "html_mark_inner"].includes(type.name)
             );
-            if (!inline && !node.attrs.extra && !authoredMark) tr.delete(pos, pos + 1);
+            // An empty comment div needs a break to show a blank line.
+            const previous = breaks[i - 1];
+            const lineStart = previous ? previous.offset + previous.node.nodeSize : 0;
+            const blankDiv = comment && type == schema.nodes.html_textblock && offset == lineStart;
+            if (!contents && !node.attrs.extra && !authoredMark && !blankDiv) tr.delete(pos, pos + 1);
         }
     }
     if (!tr) return null;
@@ -467,6 +470,11 @@ function isFloated(extra) {
     return ["left", "right", "inline-start", "inline-end"].includes(float);
 }
 
+function keepsBoxTogether(extra) {
+    const display = cssKeyword(preferredStyle(extra, "display"));
+    return isInlineDisplay(display) || isFloated(extra);
+}
+
 function supportsAlignment(node) {
     const { extra } = node.attrs;
     const display = cssKeyword(preferredStyle(extra, "display"));
@@ -490,8 +498,6 @@ export function setAlignment(value, comment = false) {
             comment,
             needsSplit: (node, pos) =>
                 needsAlignment(state.doc, node, pos) &&
-                !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) &&
-                !isFloated(node.attrs.extra) &&
                 parseStyle(node.attrs.extra?.style) !== null,
         });
         const tr = split ? split.tr : state.tr;

@@ -17131,7 +17131,7 @@ var DWEditor = (() => {
   var INDENT_STEP = 40;
   function canSplitLines(node, schema2) {
     var _a;
-    return cssKeyword((_a = node.attrs.extra) == null ? void 0 : _a.dir) != "auto" && (node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock);
+    return cssKeyword((_a = node.attrs.extra) == null ? void 0 : _a.dir) != "auto" && !keepsBoxTogether(node.attrs.extra) && (node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock);
   }
   function selectsInlineNode(selection) {
     return selection instanceof NodeSelection && selection.node.isInline;
@@ -17184,8 +17184,7 @@ var DWEditor = (() => {
     const next = block.childAfter(offset + node.nodeSize).node;
     return next && node.marks.some((mark) => {
       const { extra } = mark.attrs;
-      const display = cssKeyword(preferredStyle(extra, "display"));
-      return (isInlineDisplay(display) || isFloated(extra)) && shareElement(node, next, mark);
+      return keepsBoxTogether(extra) && shareElement(node, next, mark);
     });
   }
   function withoutMargin(extra, side) {
@@ -17253,9 +17252,9 @@ var DWEditor = (() => {
       delete extra.id;
       const continuation = compact ? withoutMargin(extra, "top") : extra;
       let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
-      const display = cssKeyword(preferredStyle(extra, "display"));
-      const inline = isInlineDisplay(display) || display == "contents";
-      for (const { node, offset } of breaks.reverse()) {
+      const contents = cssKeyword(preferredStyle(extra, "display")) == "contents";
+      for (let i = breaks.length - 1; i >= 0; i--) {
+        const { node, offset } = breaks[i];
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: rightType, attrs }]);
         rightType = type;
@@ -17266,7 +17265,10 @@ var DWEditor = (() => {
         const authoredMark = node.marks.some(
           ({ type: type2 }) => ["link", "html_mark", "html_mark_inner"].includes(type2.name)
         );
-        if (!inline && !node.attrs.extra && !authoredMark)
+        const previous = breaks[i - 1];
+        const lineStart = previous ? previous.offset + previous.node.nodeSize : 0;
+        const blankDiv = comment && type == schema2.nodes.html_textblock && offset == lineStart;
+        if (!contents && !node.attrs.extra && !authoredMark && !blankDiv)
           tr.delete(pos, pos + 1);
       }
     }
@@ -17526,6 +17528,10 @@ var DWEditor = (() => {
     const float = cssKeyword(preferredStyle(extra, "float"));
     return ["left", "right", "inline-start", "inline-end"].includes(float);
   }
+  function keepsBoxTogether(extra) {
+    const display = cssKeyword(preferredStyle(extra, "display"));
+    return isInlineDisplay(display) || isFloated(extra);
+  }
   function supportsAlignment(node) {
     const { extra } = node.attrs;
     const display = cssKeyword(preferredStyle(extra, "display"));
@@ -17547,7 +17553,7 @@ var DWEditor = (() => {
         comment,
         needsSplit: (node, pos) => {
           var _a;
-          return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && !isFloated(node.attrs.extra) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
+          return needsAlignment(state.doc, node, pos) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
         }
       });
       const tr = split2 ? split2.tr : state.tr;
