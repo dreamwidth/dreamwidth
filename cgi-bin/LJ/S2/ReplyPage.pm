@@ -29,12 +29,6 @@ sub ReplyPage {
     my ( $entry, $s2entry ) = EntryPage_entry( $u, $remote, $opts );
     return if $opts->{'suspendeduser'};
 
-    # reply page of suspended entry cannot be accessed by anyone, even entry poster
-    if ( $entry && $entry->is_suspended ) {
-        $opts->{suspendedentry} = 1;
-        return;
-    }
-
     return unless $entry;
     return if $opts->{'handler_return'} || $opts->{'redir'} || $opts->{internal_redir};
 
@@ -48,6 +42,13 @@ sub ReplyPage {
             $opts->{handler_return}      = 404;
             return;
         }
+    }
+
+    # An unavailable target has already been handled. Replying to a
+    # suspended entry is disabled even for the entry poster.
+    if ( $entry->is_suspended ) {
+        $opts->{suspendedentry} = 1;
+        return;
     }
 
     # read-only users can't comment anywhere

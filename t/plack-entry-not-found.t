@@ -323,6 +323,14 @@ with_fake_memcache {
             $readonly->update_self( { statusvis => 'V' } );
         }
 
+        $public->set_prop( statusvis => 'S' );
+        my $suspended_view = $cb->( GET $deleted->reply_url . "&as=" . $owner->user );
+        is( $suspended_view->code, 404,
+            'author sees unavailable reply on a readable suspended entry' );
+        like( $suspended_view->content, qr{href="\Q$comments_url\E"},
+            'unavailable reply links back to the readable entry' );
+        $public->set_prop( statusvis => 'V' );
+
         my $ordinary = $get->( $deleted->reply_url . '&viewall=1' );
         like( $ordinary->content, qr{href="\Q$comments_url\E"},
             'an unauthorized viewall argument is omitted from the public fallback' );

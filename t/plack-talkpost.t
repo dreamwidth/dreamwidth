@@ -123,6 +123,15 @@ with_fake_memcache {
             my ($target) = ( $res->header('Location') // '' ) =~ /[?&]view=(\d+)(?:&|#)/;
             ok( $target && $public->visible_comment( $target, $author ),
                 'redirect targets the saved reply' );
+
+            $options{viewing_thread} = sprintf( '%03d', $public->anum );
+            $res = $talkpost->( $author, $public, $child, %options );
+            is( $res->code, 303, 'reply redirects even when the thread decodes to comment zero' );
+            ($target) = ( $res->header('Location') // '' ) =~ /[?&]view=(\d+)(?:&|#)/;
+            ok(
+                $target && $public->visible_comment( $target, $author ),
+                'zero comment number falls back to the saved reply'
+            );
         };
 
         # 1. A preview reflects the entry and parent only when the commenter can

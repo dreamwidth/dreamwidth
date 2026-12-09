@@ -1138,7 +1138,8 @@ sub visible_to {
 sub visible_comment {
     my ( $self, $dtalkid, $u ) = @_;
 
-    return undef unless ( $dtalkid // '' ) =~ /^\d+$/ && $dtalkid % 256 == $self->anum;
+    return undef
+        unless ( $dtalkid // '' ) =~ /^\d+$/ && $dtalkid >= 256 && $dtalkid % 256 == $self->anum;
 
     my $comment = LJ::Comment->new( $self->journal, dtalkid => $dtalkid );
     return undef unless $comment->valid;
