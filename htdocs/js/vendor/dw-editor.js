@@ -17180,6 +17180,23 @@ var DWEditor = (() => {
     if (content.size)
       tr.replaceWith(start, start + content.size, content);
   }
+  function crossesInlineBox(block, { node, offset }) {
+    const next = block.childAfter(offset + node.nodeSize).node;
+    return next && node.marks.some((mark) => {
+      const { extra } = mark.attrs;
+      const display = cssKeyword(preferredStyle(extra, "display"));
+      return (isInlineDisplay(display) || isFloated(extra)) && shareElement(node, next, mark);
+    });
+  }
+  function withoutMargin(extra, side) {
+    const property = "margin-" + side;
+    const declarations = styleOfExtra(extra);
+    const value = declarations.some(
+      ([name, value2]) => (name == "margin" || name == property) && CSS_PRIORITY.test(value2)
+    ) ? "0px !important" : "0px";
+    const rest = declarations.filter(([name]) => name != property);
+    return { ...extra, style: formatStyle([...rest, [property, value]]) };
+  }
   function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
@@ -17217,17 +17234,23 @@ var DWEditor = (() => {
         breaks.unshift(before);
       if (after)
         breaks.push(after);
-      if (!breaks.length)
+      if (!breaks.length || breaks.some((lineBreak) => crossesInlineBox(block, lineBreak)))
         continue;
       tr = tr || closeHistory(state.tr);
+      const compact = !listRange && block.type == schema2.nodes.paragraph;
       const extra = { ...block.attrs.extra };
+      if (compact)
+        tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: withoutMargin(extra, "bottom") });
       delete extra.id;
-      const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
+      const continuation = compact ? withoutMargin(extra, "top") : extra;
+      let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
       const display = cssKeyword(preferredStyle(extra, "display"));
       const inline = isInlineDisplay(display) || display == "contents";
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
         tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+        if (compact)
+          attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
         if (node.marks.length)
           continuations.push({ node, start: pos + 3, step: tr.steps.length });
         if (!inline && !node.attrs.extra && !node.marks.length)

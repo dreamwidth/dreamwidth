@@ -170,9 +170,9 @@ test("aligning a line at the cursor keeps the surrounding hard breaks and markup
     assert.equal(
         html(state),
         normalized(
-            '<p id="prompt" lang="en">Intro<br>Preface</p>' +
-            '<p lang="en" style="text-align: center;"><em>Prompt</em></p>' +
-            '<p lang="en">Reply<br>End</p>',
+            '<p id="prompt" lang="en" style="margin-bottom: 0px;">Intro<br>Preface</p>' +
+            '<p lang="en" style="margin-top: 0px; margin-bottom: 0px; text-align: center;"><em>Prompt</em></p>' +
+            '<p lang="en" style="margin-top: 0px;">Reply<br>End</p>',
         ),
     );
     assert.equal(state.selection.$from.parent.textContent, "Prompt");
@@ -180,6 +180,30 @@ test("aligning a line at the cursor keeps the surrounding hard breaks and markup
     state = run(state, undo);
     assert.ok(state.doc.eq(before.doc));
     assert.ok(state.selection.eq(before.selection));
+});
+
+test("alignment preserves the outside margins and closes the gaps between split lines", () => {
+    const state = select(stateFor(
+        '<p style="margin-top: 1em; margin-bottom: 2em;">First<br>Second<br>Third</p>',
+    ), "Second");
+    const result = run(state, setAlignment("center"));
+    const rendered = document.createElement("div");
+    rendered.innerHTML = html(result);
+    const [first, middle, last] = rendered.children;
+    assert.equal(first.style.marginTop, "1em");
+    assert.equal(first.style.marginBottom, "0px");
+    assert.equal(middle.style.marginTop, "0px");
+    assert.equal(middle.style.marginBottom, "0px");
+    assert.equal(last.style.marginTop, "0px");
+    assert.equal(last.style.marginBottom, "2em");
+});
+
+test("alignment keeps one inline box around the lines it contains", () => {
+    const source = '<p><span style="display: inline-block; border: 1px solid;">First<br>Second</span></p>';
+    const state = select(stateFor(source), "Second");
+    const result = run(state, setAlignment("center"));
+    assert.equal(result.doc.childCount, 1);
+    assert.equal(html(result), source.replace("<p>", '<p style="text-align: center;">'));
 });
 
 for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
@@ -233,8 +257,8 @@ for (const [format, command, expected] of [
     [
         "centering",
         setAlignment("center"),
-        '<p>Preface</p><p style="text-align: center;"><strong>First</strong><br>Second</p>' +
-            '<p style="text-align: center;"><em>Third</em><br>Fourth</p><p>Closing</p>',
+        '<p style="margin-bottom: 0px;">Preface</p><p style="margin-top: 0px; text-align: center;"><strong>First</strong><br>Second</p>' +
+            '<p style="margin-bottom: 0px; text-align: center;"><em>Third</em><br>Fourth</p><p style="margin-top: 0px;">Closing</p>',
     ],
 ]) {
     test(`${format} across two paragraphs affects only the selected lines`, () => {
@@ -262,12 +286,13 @@ test("a selection ending at the start of the next paragraph leaves that paragrap
         select(state, "Chosen").selection.from,
         select(state, "Next").selection.from,
     )));
-    for (const [command, selected] of [
-        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Chosen</li></ol>"],
-        [setAlignment("center"), '<p style="text-align: center;">Chosen</p>'],
+    for (const [command, expected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<p>Intro</p><ol><li>Chosen</li></ol>"],
+        [setAlignment("center"), '<p style="margin-bottom: 0px;">Intro</p>' +
+            '<p style="margin-top: 0px; text-align: center;">Chosen</p>'],
     ]) {
         const result = run(state, command);
-        assert.equal(html(result), normalized("<p>Intro</p>" + selected + "<p>Next<br>Also next</p>"));
+        assert.equal(html(result), normalized(expected + "<p>Next<br>Also next</p>"));
         const restored = run(result, undo);
         assert.ok(restored.doc.eq(state.doc));
         assert.ok(restored.selection.eq(state.selection));
@@ -281,12 +306,13 @@ test("a selection ending at the start of a heading leaves the heading alone", ()
         select(state, "Chosen").selection.from,
         select(state, "Heading").selection.from,
     )));
-    for (const [command, selected] of [
-        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Chosen</li></ol>"],
-        [setAlignment("center"), '<p style="text-align: center;">Chosen</p>'],
+    for (const [command, expected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<p>Intro</p><ol><li>Chosen</li></ol>"],
+        [setAlignment("center"), '<p style="margin-bottom: 0px;">Intro</p>' +
+            '<p style="margin-top: 0px; text-align: center;">Chosen</p>'],
     ]) {
         const result = run(state, command);
-        assert.equal(html(result), normalized("<p>Intro</p>" + selected + "<h2>Heading</h2>"));
+        assert.equal(html(result), normalized(expected + "<h2>Heading</h2>"));
     }
 });
 
@@ -345,13 +371,14 @@ test("isolating a line preserves an anchor carried by the preceding hard break",
     );
     const originalBreak = state.doc.firstChild.child(1);
     assert.equal(originalBreak.marks[0].attrs.extra.name, "jump");
-    for (const [command, selected] of [
-        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Second</li></ol>"],
-        [setAlignment("center"), '<p style="text-align: center;">Second</p>'],
+    for (const [command, expected] of [
+        [listSelectedLines(schema.nodes.ordered_list), '<p>First<a name="jump"><br></a></p><ol><li>Second</li></ol>'],
+        [setAlignment("center"), '<p style="margin-bottom: 0px;">First<a name="jump"><br></a></p>' +
+            '<p style="margin-top: 0px; text-align: center;">Second</p>'],
     ]) {
         const result = run(state, command);
         assert.ok(result.doc.firstChild.child(1).eq(originalBreak));
-        assert.equal(html(result), normalized('<p>First<a name="jump"><br></a></p>' + selected));
+        assert.equal(html(result), normalized(expected));
         const restored = run(result, undo);
         assert.ok(restored.doc.eq(state.doc));
         assert.ok(restored.selection.eq(state.selection));
@@ -371,8 +398,15 @@ test("splitting a marked line keeps its identifiers on the first piece only", ()
     ]) {
         const state = select(initial, line);
         const result = run(state, setAlignment("center"));
-        const rest = line == "Second" ? '<p><a href="/destination" title="Destination" id="link">Third<br>Fourth</a></p>' : "";
-        assert.equal(html(result), normalized(before + '<p style="text-align: center;">' + after + "</p>" + rest));
+        const rest = line == "Second"
+            ? '<p style="margin-top: 0px;"><a href="/destination" title="Destination" id="link">Third<br>Fourth</a></p>'
+            : "";
+        const aligned = rest
+            ? '<p style="margin-top: 0px; margin-bottom: 0px; text-align: center;">'
+            : '<p style="margin-top: 0px; text-align: center;">';
+        assert.equal(html(result), normalized(
+            before.replace("<p>", '<p style="margin-bottom: 0px;">') + aligned + after + "</p>" + rest,
+        ));
         assert.equal(result.doc.textBetween(result.selection.from, result.selection.to), line);
         const restored = run(result, undo);
         assert.ok(restored.doc.eq(state.doc));
@@ -394,7 +428,8 @@ for (const [kind, left, remaining, closing] of [
         )));
         const result = run(state, setAlignment("center"));
         assert.equal(html(result), normalized(
-            `<p>${left}First<br>${closing}</p><p style="text-align: center;">${remaining}Second${closing}</p>`,
+            `<p style="margin-bottom: 0px;">${left}First<br>${closing}</p>` +
+            `<p style="margin-top: 0px; text-align: center;">${remaining}Second${closing}</p>`,
         ));
         result.doc.check();
         const reopened = importHTML(schema, html(result));
@@ -860,7 +895,7 @@ test("left alignment does not split a block that is already left aligned", () =>
         initial.doc, already.selection.from, select(initial, "Change").selection.to,
     )));
     assert.equal(html(run(mixed, setAlignment("left"))), normalized(
-        '<p>First<br>Already</p><p>Change</p><p align="center">Last</p>',
+        '<p>First<br>Already</p><p style="margin-bottom: 0px;">Change</p><p align="center" style="margin-top: 0px;">Last</p>',
     ));
 });
 
@@ -868,15 +903,15 @@ test("align left overrides logical alignment on the selected line", () => {
     const initial = stateFor('<p style="text-align: end;">First<br>Second</p>');
     const state = select(initial, "First");
     assert.equal(html(run(state, setAlignment("left"))),
-        normalized('<p>First</p><p style="text-align: end;">Second</p>'));
+        normalized('<p style="margin-bottom: 0px;">First</p><p style="text-align: end; margin-top: 0px;">Second</p>'));
 });
 
 test("align right overrides inherited centering on a right-to-left line", () => {
     const initial = stateFor('<blockquote style="text-align: center;"><p dir="rtl">First<br>Second</p></blockquote>');
     const state = select(initial, "Second");
     assert.equal(html(run(state, setAlignment("right"))), normalized(
-        '<blockquote style="text-align: center;"><p dir="rtl">First</p>' +
-        '<p dir="rtl" style="text-align: right;">Second</p></blockquote>',
+        '<blockquote style="text-align: center;"><p dir="rtl" style="margin-bottom: 0px;">First</p>' +
+        '<p dir="rtl" style="margin-top: 0px; text-align: right;">Second</p></blockquote>',
     ));
 });
 
@@ -931,9 +966,10 @@ test("alignment respects priority before deciding a line already matches", () =>
     const result = run(state, setAlignment("center"));
     assert.equal(result.doc.childCount, 2);
     assert.equal(result.doc.firstChild.textContent, "First");
-    assert.deepEqual(result.doc.firstChild.attrs, state.doc.firstChild.attrs);
+    assert.equal(result.doc.firstChild.attrs.extra.style,
+        "text-align: right !important; text-align: center; margin-bottom: 0px;");
     assert.equal(result.doc.lastChild.textContent, "Second");
-    assert.equal(result.doc.lastChild.attrs.extra.style, "text-align: center;");
+    assert.equal(result.doc.lastChild.attrs.extra.style, "text-align: center; margin-top: 0px;");
 });
 
 test("alignment leaves a block intact when its style cannot be rewritten", () => {
@@ -946,7 +982,7 @@ test("alignment leaves a block intact when its style cannot be rewritten", () =>
     assert.equal(result.doc.childCount, 3);
     assert.ok(result.doc.firstChild.eq(initial.doc.firstChild));
     assert.equal(result.doc.child(1).textContent, "Center");
-    assert.equal(result.doc.child(1).attrs.extra.style, "text-align: center;");
+    assert.equal(result.doc.child(1).attrs.extra.style, "margin-bottom: 0px; text-align: center;");
     assert.equal(result.doc.lastChild.textContent, "Last");
 });
 
@@ -960,11 +996,13 @@ test("an inline image selection formats only the image's line", () => {
     const state = initial.apply(initial.tr.setSelection(NodeSelection.create(initial.doc, imagePos)));
     assert.ok(state.selection.node.isInline);
     for (const [command, expected] of [
-        [setAlignment("center"), `<p style="text-align: center;">${image}</p>`],
-        [listSelectedLines(schema.nodes.ordered_list), `<ol><li>${image}</li></ol>`],
+        [setAlignment("center"), '<p style="margin-bottom: 0px;">First</p>' +
+            `<p style="margin-top: 0px; margin-bottom: 0px; text-align: center;">${image}</p>` +
+            '<p style="margin-top: 0px;">Last</p>'],
+        [listSelectedLines(schema.nodes.ordered_list), `<p>First</p><ol><li>${image}</li></ol><p>Last</p>`],
     ]) {
         const result = run(state, command);
-        assert.equal(html(result), normalized(`<p>First</p>${expected}<p>Last</p>`));
+        assert.equal(html(result), normalized(expected));
         assert.ok(result.selection instanceof NodeSelection);
         assert.ok(result.selection.node.eq(state.selection.node));
         const restored = run(result, undo);
