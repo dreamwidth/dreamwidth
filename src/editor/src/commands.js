@@ -89,12 +89,13 @@ function splitSelectedLines(state, $end, listRange) {
         let before, after;
         block.forEach((node, offset) => {
             if (node.type != schema.nodes.hard_break) return;
+            // A trailing break belongs with the line before it unless the
+            // selection starts on the empty line that follows it.
+            if (offset >= first && offset + node.nodeSize == block.content.size) return;
             const lineBreak = { node, offset };
             if (offset < first) before = lineBreak;
             else if (offset < last) {
-                // A final break has no next line in this block.
-                const trailing = offset + node.nodeSize == block.content.size;
-                if (listRange && !trailing) breaks.push(lineBreak);
+                if (listRange) breaks.push(lineBreak);
             } else if (!after) after = lineBreak;
         });
         if (before) breaks.unshift(before);

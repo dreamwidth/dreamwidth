@@ -17132,12 +17132,13 @@ var DWEditor = (() => {
       block.forEach((node, offset) => {
         if (node.type != schema2.nodes.hard_break)
           return;
+        if (offset >= first && offset + node.nodeSize == block.content.size)
+          return;
         const lineBreak = { node, offset };
         if (offset < first)
           before = lineBreak;
         else if (offset < last) {
-          const trailing = offset + node.nodeSize == block.content.size;
-          if (listRange && !trailing)
+          if (listRange)
             breaks.push(lineBreak);
         } else if (!after)
           after = lineBreak;

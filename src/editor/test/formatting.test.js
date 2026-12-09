@@ -451,6 +451,26 @@ for (const [kind, lineBreak] of [
     });
 }
 
+test("formatting before the next paragraph leaves the trailing break in place", () => {
+    const doc = importHTML(schema, "<p>First<br></p><p>Next</p>");
+    const initial = EditorState.create({ doc, plugins: [history()] });
+    const state = initial.apply(initial.tr.setSelection(TextSelection.create(
+        doc,
+        select(initial, "First").selection.from,
+        select(initial, "Next").selection.from,
+    )));
+    for (const [command, expected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>First<br></li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">First<br></p>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized(expected + "<p>Next</p>"));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
 test("numbering after Select All wraps the lines inside a quote-only entry", () => {
     let state = EditorState.create({
         doc: importHTML(schema, "<blockquote><p><strong>First</strong><br>Second</p></blockquote>"),
