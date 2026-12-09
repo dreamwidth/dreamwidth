@@ -113,7 +113,7 @@ function withoutMargin(extra, side) {
 
 // Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
+function splitSelectedLines(state, $end, { listRange, tr = null, comment = false, needsSplit = () => true } = {}) {
     const { selection, schema } = state;
     const $from = listRange?.$from || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection ||
@@ -141,6 +141,7 @@ function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = ()
             // selection starts on the empty line that follows it.
             if (offset >= first && offset + node.nodeSize == block.content.size) return;
             const lineBreak = { node, offset };
+            if (crossesInlineBox(block, lineBreak)) return;
             if (offset < first) before = lineBreak;
             else if (offset < last) {
                 if (listRange) breaks.push(lineBreak);
@@ -148,13 +149,21 @@ function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = ()
         });
         if (before) breaks.unshift(before);
         if (after) breaks.push(after);
-        if (!breaks.length || breaks.some((lineBreak) => crossesInlineBox(block, lineBreak))) continue;
+        if (!breaks.length) continue;
 
         tr = tr || closeHistory(state.tr);
-        const compact = !listRange && block.type == schema.nodes.paragraph;
+        const paragraph = block.type == schema.nodes.paragraph;
+        const useDiv = comment && paragraph;
+        const type = useDiv ? schema.nodes.html_textblock : block.type;
+        // The last comment line can keep the original paragraph's outer margin.
+        let rightType = block.type;
         const extra = { ...block.attrs.extra };
-        if (compact)
-            tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: withoutMargin(extra, "bottom") });
+        const compact = !listRange && !comment && (
+            paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name))
+        );
+        if (compact || useDiv) tr.setNodeMarkup(start - 1, type, {
+            ...block.attrs, extra: compact ? withoutMargin(extra, "bottom") : block.attrs.extra,
+        });
         // Keep the block's anchor on its first piece.
         delete extra.id;
         const continuation = compact ? withoutMargin(extra, "top") : extra;
@@ -163,12 +172,16 @@ function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = ()
         const inline = isInlineDisplay(display) || display == "contents";
         for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
-            tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+            tr.split(pos + 1, 1, [{ type: rightType, attrs }]);
+            rightType = type;
             if (compact) attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
             if (node.marks.length) continuations.push({ node, start: pos + 3, step: tr.steps.length });
-            // A block boundary replaces a plain break. Inline boxes still
-            // need the break, and a marked break may carry an HTML anchor.
-            if (!inline && !node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
+            // A block boundary replaces a break, including ordinary
+            // formatting. Keep authored attributes and HTML wrappers.
+            const authoredMark = node.marks.some(({ type }) =>
+                ["link", "html_mark", "html_mark_inner"].includes(type.name)
+            );
+            if (!inline && !node.attrs.extra && !authoredMark) tr.delete(pos, pos + 1);
         }
     }
     if (!tr) return null;
@@ -466,7 +479,7 @@ function supportsAlignment(node) {
 // value: left, center, right or justify. Left is the default, so it removes
 // the setting unless the block would still align differently. An old
 // align="..." attribute is dropped when the alignment changes.
-export function setAlignment(value) {
+export function setAlignment(value, comment = false) {
     return (state, dispatch) => {
         if (!styledBlocks(state).some(({ node }) => supportsAlignment(node))) return false;
         if (!dispatch) return true;
@@ -474,6 +487,7 @@ export function setAlignment(value) {
         const needsAlignment = (doc, node, pos) =>
             supportsAlignment(node) && effectiveAlignment(doc, node, pos) != value;
         const split = splitSelectedLines(state, $end, {
+            comment,
             needsSplit: (node, pos) =>
                 needsAlignment(state.doc, node, pos) &&
                 !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) &&

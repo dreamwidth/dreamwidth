@@ -750,7 +750,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         items: alignments.map((a) => ({
             label: a.label,
             icon: a.icon,
-            command: setAlignment(a.value),
+            command: setAlignment(a.value, comment),
             checked: (state) => blockAlignment(state) == a.value,
         })),
     });

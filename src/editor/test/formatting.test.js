@@ -206,6 +206,45 @@ test("alignment keeps one inline box around the lines it contains", () => {
     assert.equal(html(result), source.replace("<p>", '<p style="text-align: center;">'));
 });
 
+test("numbering an inline box leaves the lines before and after it alone", () => {
+    const box = '<span style="display: inline-block;">First<br>Second</span>';
+    const initial = stateFor(`<p>Before<br>${box}<br>After</p>`);
+    const state = initial.apply(initial.tr.setSelection(TextSelection.create(
+        initial.doc, select(initial, "First").selection.from, select(initial, "Second").selection.to,
+    )));
+    assert.equal(html(run(state, listSelectedLines(schema.nodes.ordered_list))),
+        normalized(`<p>Before</p><ol><li>${box}</li></ol><p>After</p>`));
+});
+
+test("alignment removes a hard break carrying only bold formatting", () => {
+    const state = select(stateFor("<p><strong>First<br>Second</strong></p>"), "Second");
+    assert.equal(html(run(state, setAlignment("center"))), normalized(
+        '<p style="margin-bottom: 0px;"><strong>First</strong></p>' +
+        '<p style="margin-top: 0px; text-align: center;"><strong>Second</strong></p>',
+    ));
+});
+
+test("comment line alignment uses blocks that need no margin styles", () => {
+    const state = select(stateFor("<p>First<br>Second<br>Third</p><p>Next paragraph</p>"), "Second");
+    const result = run(state, setAlignment("center", true));
+    assert.equal(html(result), normalized(
+        '<div>First</div><div style="text-align: center;">Second</div><p>Third</p><p>Next paragraph</p>',
+    ));
+});
+
+test("aligned div lines retain their outer margins and close the internal gaps", () => {
+    const state = select(stateFor('<div style="margin: 1em 0;">First<br>Second<br>Third</div>'), "Second");
+    const rendered = document.createElement("div");
+    rendered.innerHTML = html(run(state, setAlignment("center")));
+    const [first, middle, last] = rendered.children;
+    assert.equal(first.style.marginTop, "1em");
+    assert.equal(first.style.marginBottom, "0px");
+    assert.equal(middle.style.marginTop, "0px");
+    assert.equal(middle.style.marginBottom, "0px");
+    assert.equal(last.style.marginTop, "0px");
+    assert.equal(last.style.marginBottom, "1em");
+});
+
 for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
     test(`a ${tag} list uses the selected hard-break lines and restores them with one undo`, () => {
         const source = '<p>Intro<br><strong>First</strong><br>Second<br>End<br>Postscript</p>';

@@ -17197,7 +17197,7 @@ var DWEditor = (() => {
     const rest = declarations.filter(([name]) => name != property);
     return { ...extra, style: formatStyle([...rest, [property, value]]) };
   }
-  function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
+  function splitSelectedLines(state, $end, { listRange, tr = null, comment = false, needsSplit = () => true } = {}) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection || selectsInlineNode(selection)))
@@ -17222,6 +17222,8 @@ var DWEditor = (() => {
         if (offset >= first && offset + node.nodeSize == block.content.size)
           return;
         const lineBreak = { node, offset };
+        if (crossesInlineBox(block, lineBreak))
+          return;
         if (offset < first)
           before = lineBreak;
         else if (offset < last) {
@@ -17234,13 +17236,20 @@ var DWEditor = (() => {
         breaks.unshift(before);
       if (after)
         breaks.push(after);
-      if (!breaks.length || breaks.some((lineBreak) => crossesInlineBox(block, lineBreak)))
+      if (!breaks.length)
         continue;
       tr = tr || closeHistory(state.tr);
-      const compact = !listRange && block.type == schema2.nodes.paragraph;
+      const paragraph = block.type == schema2.nodes.paragraph;
+      const useDiv = comment && paragraph;
+      const type = useDiv ? schema2.nodes.html_textblock : block.type;
+      let rightType = block.type;
       const extra = { ...block.attrs.extra };
-      if (compact)
-        tr.setNodeMarkup(start - 1, null, { ...block.attrs, extra: withoutMargin(extra, "bottom") });
+      const compact = !listRange && !comment && (paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name)));
+      if (compact || useDiv)
+        tr.setNodeMarkup(start - 1, type, {
+          ...block.attrs,
+          extra: compact ? withoutMargin(extra, "bottom") : block.attrs.extra
+        });
       delete extra.id;
       const continuation = compact ? withoutMargin(extra, "top") : extra;
       let attrs = { ...block.attrs, extra: Object.keys(continuation).length ? continuation : null };
@@ -17248,12 +17257,16 @@ var DWEditor = (() => {
       const inline = isInlineDisplay(display) || display == "contents";
       for (const { node, offset } of breaks.reverse()) {
         const pos = start + offset;
-        tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+        tr.split(pos + 1, 1, [{ type: rightType, attrs }]);
+        rightType = type;
         if (compact)
           attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
         if (node.marks.length)
           continuations.push({ node, start: pos + 3, step: tr.steps.length });
-        if (!inline && !node.attrs.extra && !node.marks.length)
+        const authoredMark = node.marks.some(
+          ({ type: type2 }) => ["link", "html_mark", "html_mark_inner"].includes(type2.name)
+        );
+        if (!inline && !node.attrs.extra && !authoredMark)
           tr.delete(pos, pos + 1);
       }
     }
@@ -17522,7 +17535,7 @@ var DWEditor = (() => {
       return true;
     return isFloated(extra);
   }
-  function setAlignment(value) {
+  function setAlignment(value, comment = false) {
     return (state, dispatch) => {
       if (!styledBlocks(state).some(({ node }) => supportsAlignment(node)))
         return false;
@@ -17531,6 +17544,7 @@ var DWEditor = (() => {
       const $end = endOfSelectedLines(state);
       const needsAlignment = (doc3, node, pos) => supportsAlignment(node) && effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
+        comment,
         needsSplit: (node, pos) => {
           var _a;
           return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && !isFloated(node.attrs.extra) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
@@ -20237,7 +20251,7 @@ var DWEditor = (() => {
         items: alignments.map((a) => ({
           label: a.label,
           icon: a.icon,
-          command: setAlignment(a.value),
+          command: setAlignment(a.value, comment),
           checked: (state) => blockAlignment(state) == a.value
         }))
       });
