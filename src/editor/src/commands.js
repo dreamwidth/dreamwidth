@@ -21,7 +21,7 @@ import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prose
 import { Fragment, Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
 import { shareElement, splitOffMark } from "./schema.js";
-import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
+import { extraWithStyle, styleOfExtra, getStyleProp, parseStyle } from "./style.js";
 
 // Blocks alignment and indent apply to: anything holding a line of text.
 const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
@@ -330,13 +330,21 @@ function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
 // alignment, even though the toolbar offers only physical alignments.
 const ALIGNMENTS = ["left", "center", "right", "justify"];
 
+const CSS_PRIORITY = /\s*!\s*important$/i;
+
 function cssKeyword(value) {
-    return String(value || "").replace(/\s*!\s*important$/i, "").toLowerCase();
+    return String(value || "").replace(CSS_PRIORITY, "").toLowerCase();
+}
+
+function alignmentStyle(extra, property) {
+    const declarations = styleOfExtra(extra);
+    const important = declarations.filter(([, value]) => CSS_PRIORITY.test(value));
+    return getStyleProp(important, property) || getStyleProp(declarations, property);
 }
 
 function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const style = getStyleProp(styleOfExtra(extra), "text-align");
+    const style = alignmentStyle(extra, "text-align");
     if (style) {
         const align = cssKeyword(style);
         return align == "inherit" || align == "unset" ? null : align;
@@ -360,7 +368,7 @@ function inheritedAlignment(doc, pos) {
 // Text direction sets the default edge only when no alignment applies.
 function directionAlignment(doc, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
-        const direction = getStyleProp(styleOfExtra(extra), "direction") || extra?.dir;
+        const direction = alignmentStyle(extra, "direction") || extra?.dir;
         return cssKeyword(direction);
     };
     let direction = directionOf(node);
@@ -393,8 +401,8 @@ export function blockAlignment(state) {
 }
 
 // value: left, center, right or justify. Left is the default, so it removes
-// the setting -- unless the block would then inherit another alignment, when
-// it's set explicitly. An old align="..." attribute is replaced either way.
+// the setting unless the block would still align differently. An old
+// align="..." attribute is dropped when the alignment changes.
 export function setAlignment(value) {
     return (state, dispatch) => {
         if (!styledBlocks(state).length) return false;
@@ -403,7 +411,8 @@ export function setAlignment(value) {
         const needsAlignment = (doc, node, pos) =>
             effectiveAlignment(doc, node, pos) != value;
         const split = splitSelectedLines(state, $end, {
-            needsSplit: (node, pos) => needsAlignment(state.doc, node, pos),
+            needsSplit: (node, pos) =>
+                needsAlignment(state.doc, node, pos) && parseStyle(node.attrs.extra?.style) !== null,
         });
         const tr = split ? split.tr : state.tr;
         if (!split && $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
@@ -415,7 +424,9 @@ export function setAlignment(value) {
                 if (!needsAlignment(tr.doc, node, pos)) return undefined;
                 if (value != "left") return value;
                 // Left is the default unless something says otherwise.
-                return defaultAlignment(tr.doc, node, pos) != "left" ? "left" : null;
+                return node.attrs.tag == "center" || defaultAlignment(tr.doc, node, pos) != "left"
+                    ? "left"
+                    : null;
             },
             ["align"],
         );

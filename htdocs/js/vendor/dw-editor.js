@@ -17393,12 +17393,18 @@ var DWEditor = (() => {
     return true;
   }
   var ALIGNMENTS = ["left", "center", "right", "justify"];
+  var CSS_PRIORITY = /\s*!\s*important$/i;
   function cssKeyword(value) {
-    return String(value || "").replace(/\s*!\s*important$/i, "").toLowerCase();
+    return String(value || "").replace(CSS_PRIORITY, "").toLowerCase();
+  }
+  function alignmentStyle(extra, property) {
+    const declarations = styleOfExtra(extra);
+    const important = declarations.filter(([, value]) => CSS_PRIORITY.test(value));
+    return getStyleProp(important, property) || getStyleProp(declarations, property);
   }
   function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const style = getStyleProp(styleOfExtra(extra), "text-align");
+    const style = alignmentStyle(extra, "text-align");
     if (style) {
       const align = cssKeyword(style);
       return align == "inherit" || align == "unset" ? null : align;
@@ -17421,7 +17427,7 @@ var DWEditor = (() => {
   }
   function directionAlignment(doc3, node, pos) {
     const directionOf = ({ attrs: { extra } }) => {
-      const direction2 = getStyleProp(styleOfExtra(extra), "direction") || (extra == null ? void 0 : extra.dir);
+      const direction2 = alignmentStyle(extra, "direction") || (extra == null ? void 0 : extra.dir);
       return cssKeyword(direction2);
     };
     let direction = directionOf(node);
@@ -17458,7 +17464,10 @@ var DWEditor = (() => {
       const $end = endOfSelectedLines(state);
       const needsAlignment = (doc3, node, pos) => effectiveAlignment(doc3, node, pos) != value;
       const split2 = splitSelectedLines(state, $end, {
-        needsSplit: (node, pos) => needsAlignment(state.doc, node, pos)
+        needsSplit: (node, pos) => {
+          var _a;
+          return needsAlignment(state.doc, node, pos) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
+        }
       });
       const tr = split2 ? split2.tr : state.tr;
       if (!split2 && $end != state.selection.$to)
@@ -17472,7 +17481,7 @@ var DWEditor = (() => {
             return void 0;
           if (value != "left")
             return value;
-          return defaultAlignment(tr.doc, node, pos) != "left" ? "left" : null;
+          return node.attrs.tag == "center" || defaultAlignment(tr.doc, node, pos) != "left" ? "left" : null;
         },
         ["align"]
       );

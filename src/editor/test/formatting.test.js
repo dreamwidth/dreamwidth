@@ -853,6 +853,38 @@ test("the checked alignment leaves a logically aligned line alone", () => {
     assert.ok(run(state, setAlignment("left")).doc.eq(state.doc));
 });
 
+test("align left overrides a center tag on the selected line only", () => {
+    const state = select(stateFor("<center>First<br>Second</center>"), "Second");
+    assert.equal(html(run(state, setAlignment("left"))), normalized(
+        '<center>First</center><center style="text-align: left;">Second</center>',
+    ));
+});
+
+test("alignment respects priority before deciding a line already matches", () => {
+    const source = '<p style="text-align: right !important; text-align: center;">First<br>Second</p>';
+    const state = select(stateFor(source), "Second");
+    const result = run(state, setAlignment("center"));
+    assert.equal(result.doc.childCount, 2);
+    assert.equal(result.doc.firstChild.textContent, "First");
+    assert.deepEqual(result.doc.firstChild.attrs, state.doc.firstChild.attrs);
+    assert.equal(result.doc.lastChild.textContent, "Second");
+    assert.equal(result.doc.lastChild.attrs.extra.style, "text-align: center;");
+});
+
+test("alignment leaves a block intact when its style cannot be rewritten", () => {
+    const source = '<p style="/* layout */ color: red;">First<br>Keep</p><p>Center<br>Last</p>';
+    const initial = stateFor(source);
+    const state = initial.apply(initial.tr.setSelection(TextSelection.create(
+        initial.doc, select(initial, "Keep").selection.from, select(initial, "Center").selection.to,
+    )));
+    const result = run(state, setAlignment("center"));
+    assert.equal(result.doc.childCount, 3);
+    assert.ok(result.doc.firstChild.eq(initial.doc.firstChild));
+    assert.equal(result.doc.child(1).textContent, "Center");
+    assert.equal(result.doc.child(1).attrs.extra.style, "text-align: center;");
+    assert.equal(result.doc.lastChild.textContent, "Last");
+});
+
 test("align left inside a centered block sets left explicitly", () => {
     let state = select(stateFor('<div style="text-align: center;"><p>X</p></div>'), "X");
     assert.equal(blockAlignment(state), "center");
