@@ -41,7 +41,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
-import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS, distinguishInlineMark } from "./schema.js";
+import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
 import { textStyleFromCSS } from "./style.js";
 
 // Block-level markup we preserve as literal HTML rather than parse lossily.
@@ -580,11 +580,10 @@ function hasModeledDescendant(el) {
     return Array.from(el.querySelectorAll("*")).some(isModeledMark);
 }
 
-function toPlaceholder(el, placeholderTag, inner, distinct = false) {
+function toPlaceholder(el, placeholderTag, inner) {
     const placeholder = el.ownerDocument.createElement(placeholderTag);
     placeholder.setAttribute("data-dw-tag", el.localName);
     if (inner) placeholder.setAttribute("data-dw-inner", "1");
-    if (distinct) distinguishInlineMark(placeholder);
     const extra = allAttrs(el);
     if (Object.keys(extra).length) placeholder.setAttribute("data-dw-x", JSON.stringify(extra));
     while (el.firstChild) placeholder.appendChild(el.firstChild);
@@ -667,11 +666,11 @@ function styleText(el) {
     }
 }
 
-function keepsWhitespace(element) {
+function keepsWhitespace(table) {
     const around = [];
-    for (let node = element.parentNode; node && node.nodeType == 1; node = node.parentNode)
+    for (let node = table.parentNode; node && node.nodeType == 1; node = node.parentNode)
         around.push(node);
-    return [element, ...element.querySelectorAll("*"), ...around].some((el) =>
+    return [table, ...table.querySelectorAll("*"), ...around].some((el) =>
         KEEPS_WHITESPACE.test(styleText(el))
     );
 }
@@ -733,22 +732,6 @@ function visitTable(table) {
             walk(cell);
         });
     });
-}
-
-function isSimpleInlineLeaf(node) {
-    return node.nodeType == 3
-        ? !/^ | $| {2}|[\t\n\f\r]/.test(node.data)
-        : node.localName == "br";
-}
-
-function isSimpleInlineChild(node) {
-    if (isSimpleInlineLeaf(node)) return true;
-    // A single modeled mark with its export tag preserves the text and mark
-    // order. Adjacent identical marks would merge on export.
-    return ["em", "strong", "u", "s", "code", "sub", "sup"].includes(node.localName) &&
-        !node.attributes.length && !!node.textContent &&
-        node.previousSibling?.localName != node.localName &&
-        Array.from(node.childNodes).every(isSimpleInlineLeaf);
 }
 
 function visit(el) {
@@ -827,14 +810,8 @@ function visit(el) {
             walk(placeholder);
             return;
         }
-        const distinct = nestsInEqual(el, inside);
-        // Keep nested wrappers editable when each line can round-trip without
-        // losing markup or whitespace at a break.
-        if (distinct && (
-            !el.textContent || keepsWhitespace(el) ||
-            !Array.from(el.childNodes).every(isSimpleInlineChild)
-        )) return replaceRaw(el);
-        toPlaceholder(el, "dw-inline", inside, distinct);
+        if (nestsInEqual(el, inside)) return replaceRaw(el);
+        toPlaceholder(el, "dw-inline", inside);
         return;
     }
 

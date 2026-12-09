@@ -275,12 +275,6 @@ img.ProseMirror-separator {
     height: 12em;
 }
 
-/* A saved blank div needs its break, but ProseMirror already supplies a break
- * for the caret. Show only the caret break in the editor. */
-.dw-editor-comment .ProseMirror div[data-dw-blank-line] > br:first-child {
-    display: none;
-}
-
 .dw-editor-comment .ProseMirror img {
     max-width: 100%;
 }

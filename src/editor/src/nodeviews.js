@@ -18,7 +18,6 @@ import { Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { DOMSerializer } from "prosemirror-model";
 import { safeForView, schema } from "./schema.js";
-import { isCommentProfile } from "./pastefilter.js";
 
 // <cut>: a bordered region whose header holds the cut's link text, editable
 // in place.
@@ -375,19 +374,6 @@ function drawWithoutLoads(item, inline) {
     return drawn;
 }
 
-function blankCommentLines({ doc }) {
-    const decorations = [];
-    doc.descendants((node, pos) => {
-        if (node.type != schema.nodes.html_textblock || node.attrs.tag != "div") return true;
-        const child = node.firstChild;
-        if (node.childCount == 1 && child.type == schema.nodes.hard_break &&
-            !child.attrs.extra && !child.marks.length)
-            decorations.push(Decoration.node(pos, pos + node.nodeSize, { "data-dw-blank-line": "" }));
-        return false;
-    });
-    return DecorationSet.create(doc, decorations);
-}
-
 // The view's nodeViews and markViews for a profile.
 export function buildViews(options) {
     const strings = options.strings;
@@ -409,11 +395,7 @@ export function buildViews(options) {
             markViews[type.name] = (mark, view, inline) => drawWithoutLoads(mark, inline);
         });
     }
-    return {
-        nodeViews,
-        markViews,
-        decorations: isCommentProfile(options.profile) ? blankCommentLines : null,
-    };
+    return { nodeViews, markViews };
 }
 
 // A cut that starts partway through a paragraph: its link text goes where the

@@ -20,7 +20,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DOMSerializer } from "prosemirror-model";
-import { EditorState } from "prosemirror-state";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
 
 function assertSurvives(html, message) {
@@ -213,44 +212,6 @@ test("nested identical generic elements are not merged into one", () => {
     // Different attributes aren't equal, so they stay editable.
     const out = roundTrip('<p><span class="x">a <span class="y">b</span></span></p>');
     assert.equal(normalized(out), normalized('<p><span class="x">a <span class="y">b</span></span></p>'));
-});
-
-test("an edit elsewhere preserves whitespace in identical nested wrappers", () => {
-    const source = '<p><span style="white-space: pre-wrap;"><span style="white-space: pre-wrap;">' +
-        'a  b\nc</span></span></p><p>Elsewhere</p>';
-    let state = EditorState.create({ doc: importHTML(schema, source) });
-    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
-    const saved = exportHTML(schema, state.doc);
-    assert.ok(saved.includes("a  b\nc"), "the repeated spaces and line break survive");
-    assert.match(saved, /<p>Elsewhere!<\/p>/);
-});
-
-test("an edit elsewhere preserves a comment in identical nested wrappers", () => {
-    const nested = "<p><small><small><!-- draft note -->Text</small></small></p>";
-    let state = EditorState.create({ doc: importHTML(schema, nested + "<p>Elsewhere</p>") });
-    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
-    assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
-});
-
-test("an edit elsewhere preserves padding on a whitespace-only nested wrapper", () => {
-    const nested = '<p><span style="padding: 1em;">A <span style="padding: 1em;"> </span>B</span></p>';
-    let state = EditorState.create({ doc: importHTML(schema, nested + "<p>Elsewhere</p>") });
-    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
-    assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
-});
-
-test("an edit elsewhere preserves whitespace that a stylesheet may make significant", () => {
-    const nested = '<p><span class="preserve"><span class="preserve">a  b</span></span></p>';
-    let state = EditorState.create({ doc: importHTML(schema, nested + "<p>Elsewhere</p>") });
-    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
-    assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
-});
-
-test("an edit elsewhere preserves a space after a break in nested wrappers", () => {
-    const nested = '<p><span class="keep"><span class="keep">A<br> B</span></span></p>';
-    let state = EditorState.create({ doc: importHTML(schema, nested + "<p>Elsewhere</p>") });
-    state = state.apply(state.tr.insertText("!", state.doc.content.size - 1));
-    assert.equal(normalized(exportHTML(schema, state.doc)), normalized(nested + "<p>Elsewhere!</p>"));
 });
 
 test("nested equal generic elements are detected whatever the attribute order", () => {

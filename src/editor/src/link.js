@@ -14,8 +14,21 @@
 
 import { Mark } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
-import { LinkMarksStep, addEdit, hasAnchor } from "./linkstep.js";
-import { isAnchor, newMarkIdentity, shareElement, splitOffMark } from "./schema.js";
+import { LinkMarksStep, addEdit, hasAnchor, isAnchor } from "./linkstep.js";
+import { newLinkIdentity } from "./schema.js";
+
+// Whether neighbouring content a and b is saved inside one element for mark.
+// The element stays open only while the marks down to and including it are the
+// same: formatting inside it may change, but not what is wrapped around it.
+function shareElement(a, b, mark) {
+    const through = (node) => {
+        const at = node.marks.findIndex((m) => m.eq(mark));
+        return at < 0 ? null : node.marks.slice(0, at + 1);
+    };
+    const first = through(a);
+    const second = through(b);
+    return !!first && !!second && Mark.sameSet(first, second);
+}
 
 // The bounds of the saved element for mark that holds the content at pos.
 function elementBounds(doc, pos, mark) {
@@ -163,7 +176,7 @@ export function selectedLinks(state) {
 // anchor it goes just after the anchor instead, which would otherwise be split
 // into two with the same name.
 export function insertLink(state, href) {
-    const mark = state.schema.marks.link.create({ href, identity: newMarkIdentity() });
+    const mark = state.schema.marks.link.create({ href, identity: newLinkIdentity() });
     const node = state.schema.text(href, [mark]);
     const { from, $from } = state.selection;
     const { nodeBefore, nodeAfter } = $from;
@@ -180,6 +193,20 @@ export function insertLink(state, href) {
     const tr = state.tr.insert(after, node);
     tr.setSelection(TextSelection.create(tr.doc, after + node.nodeSize));
     return tr.scrollIntoView();
+}
+
+// A piece split off a link: a link of its own from then on. An id or name must
+// stay unique, so it doesn't take those along.
+function splitOff(mark) {
+    const extra = Object.assign({}, mark.attrs.extra);
+    delete extra.id;
+    delete extra.name;
+    return mark.type.create(
+        Object.assign({}, mark.attrs, {
+            extra: Object.keys(extra).length ? extra : null,
+            identity: newLinkIdentity(),
+        })
+    );
 }
 
 // The changes to one saved link, given as the pieces it is made of, for giving
@@ -200,7 +227,7 @@ function changeOne(pieces, mark, href, edit) {
         else parts.push({ from, to, mark: next });
     });
     parts.forEach((part, i) => {
-        const after = i ? splitOffMark(part.mark) : part.mark;
+        const after = i ? splitOff(part.mark) : part.mark;
         if (after !== mark) edit(part.from, part.to, mark, after);
     });
 }
@@ -238,7 +265,7 @@ function planLinks(doc, type, ranges, href) {
             const outer = marks.slice(0, marks.indexOf(probe));
             // What's wrapped around a link ends one <a> and starts another.
             if (!added || added.to !== from || !Mark.sameSet(added.outer, outer))
-                added = { outer, mark: type.create({ href, identity: newMarkIdentity() }) };
+                added = { outer, mark: type.create({ href, identity: newLinkIdentity() }) };
             added.to = to;
             edit(from, to, null, added.mark);
         });

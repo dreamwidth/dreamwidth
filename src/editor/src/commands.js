@@ -17,11 +17,10 @@
 import { lift, wrapIn } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
-import { AllSelection, NodeSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
-import { Fragment, Mark } from "prosemirror-model";
+import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
+import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
-import { shareElement, splitOffMark } from "./schema.js";
-import { extraWithStyle, formatStyle, styleOfExtra, getStyleProp, parseStyle } from "./style.js";
+import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
 
 // Blocks alignment and indent apply to: anything holding a line of text.
 const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
@@ -30,17 +29,11 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 const INDENT_STEP = 40;
 
 function canSplitLines(node, schema) {
-    // Keep a single direction context for the lines of an auto-direction block.
-    return cssKeyword(node.attrs.extra?.dir) != "auto" && !keepsBoxTogether(node.attrs.extra) &&
-        (node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock);
-}
-
-function selectsInlineNode(selection) {
-    return selection instanceof NodeSelection && selection.node.isInline;
+    return node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock;
 }
 
 function endOfSelectedLines(state, forList) {
-    const { doc, selection } = state;
+    const { doc, schema, selection } = state;
     const { $from, $to } = selection;
     if (
         selection instanceof TextSelection && !selection.empty &&
@@ -51,84 +44,38 @@ function endOfSelectedLines(state, forList) {
         let depth = $to.depth;
         while (depth > 1 && $to.index(depth - 1) == 0) depth--;
         const $boundary = doc.resolve($to.before(depth));
-        if (forList && !$boundary.nodeBefore?.isTextblock) {
-            // Descend only into containers that also hold the start. This keeps
-            // a quote-local range intact and still includes selected rules.
-            let $end = $boundary;
-            let preceding = $end.nodeBefore;
-            while (preceding && !preceding.isTextblock && $from.pos > $end.pos - preceding.nodeSize) {
-                $end = doc.resolve($end.pos - 1);
-                preceding = $end.nodeBefore;
-            }
-            return $end;
-        }
+        // Keep selected block nodes such as rules that have no text position.
+        if (forList && !$boundary.nodeBefore?.isTextblock) return $boundary;
         const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
+    }
+    // Match a text selection ending before the final break's empty line.
+    if (forList && selection instanceof AllSelection && canSplitLines(doc.lastChild, schema)) {
+        const last = doc.lastChild.lastChild;
+        if (last && last.type == schema.nodes.hard_break && !last.attrs.extra)
+            return doc.resolve($to.pos - 2);
     }
     return $to;
 }
 
-function splitInlineIdentifiers(tr, lineBreak, start) {
-    let marks = lineBreak.marks
-        .filter(({ attrs: { extra } }) => extra && (extra.id != null || extra.name != null))
-        .map((before) => ({ before, after: splitOffMark(before) }))
-        .filter(({ before, after }) => !after.eq(before));
-    if (!marks.length) return;
-
-    const parent = tr.doc.resolve(start).parent;
-    const continuation = [];
-    for (let i = 0; i < parent.childCount; i++) {
-        const node = parent.child(i);
-        marks = marks.filter(({ before }) => shareElement(lineBreak, node, before));
-        if (!marks.length) break;
-        continuation.push(node.mark(node.marks.map((mark) => {
-            const change = marks.find(({ before }) => before.eq(mark));
-            return change ? change.after : mark;
-        })));
-    }
-    // Replace the prefix with its ordered marks intact, even if two of the
-    // wrappers now have identical attributes.
-    const content = Fragment.fromArray(continuation);
-    if (content.size) tr.replaceWith(start, start + content.size, content);
-}
-
-function isInsideInlineBox(node) {
-    return node.marks.some(({ attrs: { extra } }) => {
-        const display = cssKeyword(preferredStyle(extra, "display"));
-        return isFloated(extra) || (isInlineDisplay(display) && !isPlainInlineDisplay(display));
-    });
-}
-
-function withoutMargin(extra, side) {
-    const property = "margin-" + side;
-    const declarations = styleOfExtra(extra);
-    const value = declarations.some(([name, value]) =>
-        (name == "margin" || name == property) && CSS_PRIORITY.test(value)
-    ) ? "0px !important" : "0px";
-    const rest = declarations.filter(([name]) => name != property);
-    return { ...extra, style: formatStyle([...rest, [property, value]]) };
-}
-
 // Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, $end, { listRange, tr = null, comment = false, needsSplit = () => true } = {}) {
+function splitSelectedLines(state, $end, listRange) {
     const { selection, schema } = state;
-    const $from = listRange?.$from || selection.$from;
-    if (!(selection instanceof TextSelection || selection instanceof AllSelection ||
-        selectsInlineNode(selection))) return null;
+    const { $from } = selection;
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
 
     const blocks = [];
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
         // A list wraps its range's blocks as a whole, including any containers.
         if (!node.isTextblock) return !listRange || parent != listRange.parent;
-        if (canSplitLines(node, schema) && needsSplit(node, pos)) blocks.push({ node, start: pos + 1 });
+        if (canSplitLines(node, schema)) blocks.push({ node, start: pos + 1 });
         return false;
     });
 
-    const continuations = [];
+    let tr = null;
     // Work backwards so splits in later blocks don't move these offsets.
-    for (const { node: block, start: originalStart } of blocks.reverse()) {
-        let start = originalStart;
+    for (const { node: block, start } of blocks.reverse()) {
         const first = Math.max(0, $from.pos - start);
         // Ending at the start of a line doesn't include that line.
         const last = Math.max(first, $end.pos - start - 1);
@@ -136,11 +83,10 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
         let before, after;
         block.forEach((node, offset) => {
             if (node.type != schema.nodes.hard_break) return;
-            // A trailing break belongs with the line before it unless the
-            // selection starts on the empty line that follows it.
+            // The final break belongs to the preceding line, unless the
+            // selection starts in the empty line after it.
             if (offset >= first && offset + node.nodeSize == block.content.size) return;
             const lineBreak = { node, offset };
-            if (isInsideInlineBox(node)) return;
             if (offset < first) before = lineBreak;
             else if (offset < last) {
                 if (listRange) breaks.push(lineBreak);
@@ -150,79 +96,24 @@ function splitSelectedLines(state, $end, { listRange, tr = null, comment = false
         if (after) breaks.push(after);
         if (!breaks.length) continue;
 
-        const boxed = !listRange && block.type == schema.nodes.html_textblock &&
-            styleOfExtra(block.attrs.extra).some(([name]) => /^(border|padding)(?:-|$)/.test(name));
-        const container = schema.nodes.html_container;
-        const range = boxed && (tr?.doc || state.doc).resolve(start).blockRange();
-        if (boxed && !range.parent.canReplaceWith(range.startIndex, range.endIndex, container)) continue;
-
-        tr = tr || closeHistory(state.tr);
-        // Keep the visual box outside the lines so the border and padding are drawn once.
-        let blockAttrs = block.attrs;
-        if (boxed) {
-            tr.wrap(range, [{ type: container, attrs: blockAttrs }]);
-            start++;
-            blockAttrs = { tag: "div", extra: null };
-            tr.setNodeMarkup(start - 1, block.type, blockAttrs);
-        }
-        const paragraph = block.type == schema.nodes.paragraph;
-        const useDiv = comment && paragraph;
-        const type = useDiv ? schema.nodes.html_textblock : block.type;
-        // The last comment line can keep the original paragraph's outer margin.
-        let rightType = block.type;
-        const extra = { ...blockAttrs.extra };
-        const compact = !listRange && !comment && (
-            paragraph || styleOfExtra(extra).some(([name]) => /^margin(?:$|-(?:top|bottom)$)/.test(name))
-        );
-        // Export rejoins a cut tail only if its paragraph attributes still match.
-        const precedingBlock = state.doc.resolve(originalStart - 1).nodeBefore;
-        const cutTail = precedingBlock?.type == schema.nodes.cut && precedingBlock.attrs.tail;
-        const trimBottom = compact && !cutTail;
-        if (trimBottom || useDiv) tr.setNodeMarkup(start - 1, type, {
-            ...blockAttrs, extra: trimBottom ? withoutMargin(extra, "bottom") : blockAttrs.extra,
-        });
         // Keep the block's anchor on its first piece.
+        const extra = { ...block.attrs.extra };
         delete extra.id;
-        const continuation = compact ? withoutMargin(extra, "top") : extra;
-        let attrs = { ...blockAttrs, extra: Object.keys(continuation).length ? continuation : null };
-        const contents = cssKeyword(preferredStyle(extra, "display")) == "contents";
-        for (let i = breaks.length - 1; i >= 0; i--) {
-            const { node, offset } = breaks[i];
+        const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
+        tr = tr || closeHistory(state.tr);
+        for (const { node, offset } of breaks.reverse()) {
             const pos = start + offset;
-            tr.split(pos + 1, 1, [{ type: rightType, attrs }]);
-            rightType = type;
-            if (compact) attrs = { ...attrs, extra: withoutMargin(continuation, "bottom") };
-            if (node.marks.length) continuations.push({ node, start: pos + 3, step: tr.steps.length });
-            const previous = breaks[i - 1];
-            const lineStart = previous ? previous.offset + previous.node.nodeSize : 0;
-            const preceding = offset > lineStart ? block.childBefore(offset).node : null;
-            // A block boundary replaces a break unless it carries authored
-            // markup that the preceding content cannot keep.
-            const authoredMark = node.marks.some((mark) =>
-                ["link", "html_mark", "html_mark_inner"].includes(mark.type.name) &&
-                (listRange || !preceding || !shareElement(preceding, node, mark))
-            );
-            const blankDiv = comment && type == schema.nodes.html_textblock && offset == lineStart;
-            if (!contents && !node.attrs.extra && !authoredMark && !blankDiv) tr.delete(pos, pos + 1);
+            tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+            // The block boundary replaces a plain break. Keep breaks with
+            // markup of their own, including an anchor mark on a break.
+            if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
         }
     }
-    if (!tr) return null;
-    const mapped = mapSelectedLines(tr, selection, $end, $from);
-    if (!continuations.length) return { tr, ...mapped };
-
-    // Map the selection through the splits first. Replacing the marked text
-    // keeps its length, but a replacement map loses offsets inside it.
-    const bookmark = tr.selection.getBookmark();
-    for (const { node, start, step } of continuations) {
-        splitInlineIdentifiers(tr, node, tr.mapping.slice(step).map(start));
-    }
-    if (tr.doc == mapped.$from.doc) return { tr, ...mapped };
-    tr.setSelection(bookmark.resolve(tr.doc));
-    return { tr, $from: tr.doc.resolve(mapped.$from.pos), $to: tr.doc.resolve(mapped.$to.pos) };
+    return tr;
 }
 
-function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
-    const $from = tr.doc.resolve(tr.mapping.map($start.pos, 1));
+function mapSelectedLines(tr, selection, $end) {
+    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
     const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
     if (selection instanceof TextSelection) {
         const forward = selection.anchor <= selection.head;
@@ -232,8 +123,6 @@ function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
             ? $to
             : tr.doc.resolve(tr.mapping.map(selection.to, -1));
         tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
-    } else if (selectsInlineNode(selection)) {
-        tr.setSelection(NodeSelection.create(tr.doc, $from.pos));
     }
     return { $from, $to };
 }
@@ -244,7 +133,7 @@ function canSplitListStart(state, range) {
     const { schema, selection } = state;
     const { $from } = selection;
     if (
-        !(selection instanceof TextSelection || selectsInlineNode(selection)) || range.startIndex != 0 ||
+        !(selection instanceof TextSelection) || range.startIndex != 0 ||
         range.parent.type != schema.nodes.list_item || range.depth != $from.depth - 1 ||
         !canSplitLines($from.parent, schema)
     ) return false;
@@ -266,64 +155,11 @@ function cutsThroughContainer($pos, depth, atStart) {
     return $pos.parentOffset != edge;
 }
 
-// In a quote-only entry, Select All targets the quoted lines. As on export,
-// trailing empty paragraphs without attributes are only places to type.
-function selectAllQuoteRanges(state) {
-    const { doc, schema, selection } = state;
-    if (!(selection instanceof AllSelection)) return null;
-    let quoteCount = doc.childCount;
-    while (quoteCount > 1) {
-        const last = doc.child(quoteCount - 1);
-        if (last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra) break;
-        quoteCount--;
-    }
-
-    const ranges = [];
-    const addRange = (from, to) => {
-        if (from < to) ranges.push(doc.resolve(from).blockRange(doc.resolve(to)));
-    };
-    const collect = (parent, start) => {
-        let from = start;
-        parent.forEach((node, offset) => {
-            const pos = start + offset;
-            if (node.type == schema.nodes.blockquote) {
-                addRange(from, pos);
-                collect(node, pos + 1);
-                from = pos + node.nodeSize;
-            }
-        });
-        addRange(from, start + parent.content.size);
-    };
-    let offset = 0;
-    for (let i = 0; i < quoteCount; i++) {
-        const quote = doc.child(i);
-        if (quote.type != schema.nodes.blockquote) return null;
-        collect(quote, offset + 1);
-        offset += quote.nodeSize;
-    }
-    return ranges;
-}
-
-function listQuotedLines(state, dispatch, listType, ranges) {
-    if (!ranges.every((range) => wrapRangeInList(null, range, listType))) return false;
-    if (!dispatch) return true;
-
-    const tr = closeHistory(state.tr);
-    // Starting at the end keeps the source offsets valid as we split each range.
-    for (const range of ranges.reverse()) {
-        const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
-        if (!wrapRangeInList(tr, $from.blockRange($to), listType)) return false;
-    }
-    dispatch(tr.scrollIntoView());
-    return true;
-}
-
 export function listSelectedLines(listType) {
     return (state, dispatch) => {
         const { selection } = state;
-        const quotes = selectAllQuoteRanges(state);
-        if (quotes) return listQuotedLines(state, dispatch, listType, quotes);
-        const originalRange = selection.$from.blockRange(endOfSelectedLines(state, true));
+        const $end = endOfSelectedLines(state, true);
+        const originalRange = selection.$from.blockRange($end);
         if (!originalRange) return false;
         const { $from, $to, depth: originalDepth } = originalRange;
         if (cutsThroughContainer($from, originalDepth, true) ||
@@ -332,10 +168,11 @@ export function listSelectedLines(listType) {
         if (!canWrap && !canSplitListStart(state, originalRange)) return false;
         if (canWrap && !dispatch) return true;
 
-        const split = splitSelectedLines(state, $to, { listRange: originalRange });
+        const split = splitSelectedLines(state, $end, originalRange);
         if (!split && !canWrap) return false;
-        const tr = split ? split.tr : state.tr;
-        const range = split ? split.$from.blockRange(split.$to) : originalRange;
+        const tr = split || state.tr;
+        const mapped = split && mapSelectedLines(tr, selection, $end);
+        const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
         if (!range) return false;
         if (!dispatch) return wrapRangeInList(null, range, listType);
         const { depth, parent, startIndex, endIndex } = range;
@@ -398,32 +235,20 @@ function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
 // A node's own alignment: text-align in its style, an old align="..."
 // attribute (which on a table places the table rather than its text), or
 // <center>.
-// Keep explicit CSS values such as start and end distinct from inherited
-// alignment, even though the toolbar offers only physical alignments.
+// Only the four the toolbar sets count; anything else (inherit, start, ...)
+// leaves it to what's around. Right-to-left text starts on the right.
 const ALIGNMENTS = ["left", "center", "right", "justify"];
-
-const CSS_PRIORITY = /\s*!\s*important$/i;
-
-function cssKeyword(value) {
-    return String(value || "").replace(CSS_PRIORITY, "").toLowerCase();
-}
-
-function preferredStyle(extra, property) {
-    const declarations = styleOfExtra(extra);
-    const important = declarations.filter(([, value]) => CSS_PRIORITY.test(value));
-    return getStyleProp(important, property) || getStyleProp(declarations, property);
-}
 
 function ownAlignment(node) {
     const extra = node.attrs.extra;
-    const style = preferredStyle(extra, "text-align");
-    if (style) {
-        const align = cssKeyword(style);
-        return align == "inherit" || align == "unset" ? null : align;
+    const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
+    if (extra && node.type.name != "table") candidates.push(extra.align);
+    if (node.attrs.tag == "center") candidates.push("center");
+    for (const value of candidates) {
+        const align = String(value || "").toLowerCase();
+        if (ALIGNMENTS.indexOf(align) >= 0) return align;
     }
-    const legacy = extra && node.type.name != "table" ? String(extra.align || "").toLowerCase() : "";
-    if (ALIGNMENTS.includes(legacy)) return legacy;
-    if (node.attrs.tag == "center") return "center";
+    if (extra && String(extra.dir || "").toLowerCase() == "rtl") return "right";
     return null;
 }
 
@@ -431,111 +256,40 @@ function ownAlignment(node) {
 function inheritedAlignment(doc, pos) {
     const $pos = doc.resolve(pos);
     for (let d = $pos.depth; d > 0; d--) {
-        const node = $pos.node(d);
-        const value = ownAlignment(node);
+        const value = ownAlignment($pos.node(d));
         if (value) return value;
-        // A header can have its own browser alignment even when no style was
-        // authored. null means unknown; undefined means no inherited setting.
-        if (node.type.spec.tableRole == "header_cell") return null;
     }
-    return undefined;
-}
-
-// Text direction sets the default edge only when no alignment applies.
-function directionAlignment(doc, node, pos) {
-    const directionOf = ({ attrs: { extra } }) => {
-        const direction = preferredStyle(extra, "direction") || extra?.dir;
-        const value = cssKeyword(direction);
-        return value == "initial" ? "ltr" : value;
-    };
-    let direction = directionOf(node);
-    const $pos = doc.resolve(pos);
-    for (let d = $pos.depth; d > 0 && !["ltr", "rtl", "auto"].includes(direction); d--)
-        direction = directionOf($pos.node(d));
-    if (direction == "auto") return null;
-    return direction == "rtl" ? "right" : "left";
-}
-
-function physicalAlignment(align, doc, node, pos) {
-    if (align === null) return null;
-    if (align && align != "initial" && align != "start" && align != "end") return align;
-    const start = directionAlignment(doc, node, pos);
-    if (!start) return null;
-    return align == "end" ? (start == "left" ? "right" : "left") : start;
-}
-
-function defaultAlignment(doc, node, pos) {
-    return physicalAlignment(inheritedAlignment(doc, pos), doc, node, pos);
-}
-
-function effectiveAlignment(doc, node, pos) {
-    const align = ownAlignment(node) || inheritedAlignment(doc, pos);
-    return physicalAlignment(align, doc, node, pos);
+    return "left";
 }
 
 // The alignment of the block the cursor is in.
 export function blockAlignment(state) {
     const { $from } = state.selection;
     if (TEXT_BLOCKS.indexOf($from.parent.type.name) < 0) return null;
-    return effectiveAlignment(state.doc, $from.parent, $from.before());
-}
-
-function isInlineDisplay(display) {
-    return /\binline\b/.test(display);
-}
-
-function isFloated(extra) {
-    const float = cssKeyword(preferredStyle(extra, "float"));
-    return ["left", "right", "inline-start", "inline-end"].includes(float);
-}
-
-function keepsBoxTogether(extra) {
-    const display = cssKeyword(preferredStyle(extra, "display"));
-    return isInlineDisplay(display) || isFloated(extra);
-}
-
-function isPlainInlineDisplay(display) {
-    return ["inline", "inline flow", "flow inline"].includes(display);
-}
-
-function supportsAlignment(node) {
-    const { extra } = node.attrs;
-    const display = cssKeyword(preferredStyle(extra, "display"));
-    if (display == "contents") return false;
-    if (!isPlainInlineDisplay(display)) return true;
-    // Floating an inline element gives it a block box that can align text.
-    return isFloated(extra);
+    return ownAlignment($from.parent) || inheritedAlignment(state.doc, $from.before());
 }
 
 // value: left, center, right or justify. Left is the default, so it removes
-// the setting unless the block would still align differently. An old
-// align="..." attribute is dropped when the alignment changes.
-export function setAlignment(value, comment = false) {
+// the setting -- unless the block would then inherit another alignment, when
+// it's set explicitly. An old align="..." attribute is replaced either way.
+export function setAlignment(value) {
     return (state, dispatch) => {
-        if (!styledBlocks(state).some(({ node }) => supportsAlignment(node))) return false;
+        if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
-        const needsAlignment = (doc, node, pos) =>
-            supportsAlignment(node) && effectiveAlignment(doc, node, pos) != value;
-        const split = splitSelectedLines(state, $end, {
-            comment,
-            needsSplit: (node, pos) =>
-                needsAlignment(state.doc, node, pos) &&
-                parseStyle(node.attrs.extra?.style) !== null,
-        });
-        const tr = split ? split.tr : state.tr;
-        if (!split && $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
+        const split = splitSelectedLines(state, $end);
+        const tr = split || state.tr;
+        if (split || $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
         updateBlockStyle(
             tr,
             dispatch,
             "text-align",
             (current, node, pos) => {
-                if (!needsAlignment(tr.doc, node, pos)) return undefined;
                 if (value != "left") return value;
                 // Left is the default unless something says otherwise.
-                return node.attrs.tag == "center" || defaultAlignment(tr.doc, node, pos) != "left"
-                    ? "left"
-                    : null;
+                const extra = node.attrs.extra;
+                const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
+                return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
             },
             ["align"],
         );
@@ -646,7 +400,7 @@ function withoutOldSettings(marks, schema, changes) {
         if (extra === undefined || JSON.stringify(extra) == JSON.stringify(mark.attrs.extra))
             return out.push(mark);
         const tag = mark.attrs.tag;
-        if (extra || (tag != "span" && tag != "font")) out.push(mark.type.create({ ...mark.attrs, extra }));
+        if (extra || (tag != "span" && tag != "font")) out.push(mark.type.create({ tag, extra }));
     });
     return out;
 }
