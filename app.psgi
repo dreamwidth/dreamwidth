@@ -267,6 +267,28 @@ builder {
     # transfer encoding when the app doesn't set it itself
     enable 'ContentLength';
 
+    # Deflater 0.14 picks gzip before deflate without checking quality values.
+    # Leave refused codings out of the list it negotiates.
+    enable sub {
+        my $app = shift;
+        return sub {
+            my ($env) = @_;
+            if ( defined $env->{HTTP_ACCEPT_ENCODING} ) {
+                $env->{HTTP_ACCEPT_ENCODING} = join ',', grep {
+                    !/\A\s*(?:gzip|deflate)\s*;\s*q\s*=\s*0(?:\.0*)?\s*\z/i
+                } split /,/, $env->{HTTP_ACCEPT_ENCODING};
+            }
+            return $app->($env);
+        };
+    };
+
+    # Encode the final response from ConcatRes, Static, or the application.
+    enable 'Deflater', content_type => [qw(
+        text/html application/xhtml+xml text/css text/javascript application/javascript
+        application/json text/xml application/xml application/rss+xml application/atom+xml
+        application/atomcat+xml application/atomsvc+xml
+    )];
+
     # Concatenated static resources (CSS/JS combo handler)
     enable 'DW::ConcatRes';
 

@@ -876,6 +876,7 @@ sub s2_context {
             # 304 return; unload non-public layers
             LJ::S2::cleanup_layers(@layers);
             $r->status_line('304 Not Modified');
+            $r->header_out_add( 'Vary', 'Accept-Encoding' );
             return undef;
         }
         else {

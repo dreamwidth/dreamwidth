@@ -19,6 +19,7 @@ use strict;
 use warnings;
 use v5.10;
 
+use Compress::Zlib qw(memGunzip);
 use Test::More;
 use HTTP::Request::Common;
 use Plack::Test;
@@ -31,7 +32,7 @@ BEGIN {
     };
 }
 
-plan tests => 10;
+plan tests => 11;
 
 # Load the Plack app
 my $app_file = "$ENV{LJHOME}/app.psgi";
@@ -118,4 +119,59 @@ test_psgi $app, sub {
     my $res = $cb->( GET "/stc/css/skins/??nonexistent_abc123.css" );
 
     is( $res->code, 404, "Missing file in concat returns 404" );
+};
+
+subtest 'Static and concatenated responses negotiate gzip' => sub {
+    test_psgi $app, sub {
+        my $cb = shift;
+        for my $path (
+            '/stc/lj_base.css', '/stc/css/skins/??celerity.css,lynx.css',
+            '/js/html5.js',     '/js/??browserdetect.js,html5.js',
+            )
+        {
+            my $plain = $cb->( GET $path );
+            my $gzip  = $cb->( GET $path, 'Accept-Encoding' => 'gzip, deflate;q=0' );
+            is( $gzip->code,                       200,    "$path responds successfully" );
+            is( $gzip->header('Content-Encoding'), 'gzip', "$path negotiates gzip" );
+            ok( !defined $plain->header('Content-Encoding'), "$path defaults to identity" );
+            for my $res ( $plain, $gzip ) {
+                like(
+                    $res->header('Vary') // '',
+                    qr/\bAccept-Encoding\b/i,
+                    "$path varies by encoding"
+                );
+            }
+            my $decoded = memGunzip( $gzip->content );
+            ok( defined $decoded && $decoded eq $plain->content, "$path gzip decodes to identity" );
+            if ( defined( my $length = $gzip->header('Content-Length') ) ) {
+                is( $length, length( $gzip->content ), "$path GET length counts compressed bytes" );
+            }
+
+            my $head = $cb->( HEAD $path, 'Accept-Encoding' => 'gzip' );
+            is( $head->code,    200, "$path HEAD responds successfully" );
+            is( $head->content, '',  "$path HEAD has no body" );
+            if ( defined( my $length = $head->header('Content-Length') ) ) {
+                is( $length, length( $gzip->content ), "$path HEAD length matches gzip GET" );
+            }
+        }
+
+        for my $refusal ( 'gzip;q=0.000, identity', 'deflate; q=0' ) {
+            my $res = $cb->( GET '/stc/lj_base.css', 'Accept-Encoding' => $refusal );
+            ok( !defined $res->header('Content-Encoding'), "$refusal uses identity" );
+            like( $res->header('Vary') // '',
+                qr/\bAccept-Encoding\b/i, 'Identity fallback still varies by encoding' );
+        }
+
+        my $deflate =
+            $cb->( GET '/stc/lj_base.css', 'Accept-Encoding' => 'gzip;q=0, deflate, identity;q=0' );
+        is( $deflate->header('Content-Encoding'),
+            'deflate', 'Deflate is used when gzip is refused' );
+
+        my $image = '/img/CloseButton.gif';
+        my $plain = $cb->( GET $image );
+        my $gzip  = $cb->( GET $image, 'Accept-Encoding' => 'gzip' );
+        is( $gzip->code, 200, 'Image responds successfully' );
+        ok( !defined $gzip->header('Content-Encoding'), 'Image keeps its original encoding' );
+        is( $gzip->content, $plain->content, 'Image bytes are unchanged' );
+    };
 };
