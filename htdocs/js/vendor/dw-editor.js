@@ -15625,6 +15625,15 @@ var DWEditor = (() => {
       });
     });
   }
+  function isSimpleInlineLeaf(node) {
+    return node.nodeType == 3 ? !/^ | $| {2}|[\t\n\f\r]/.test(node.data) : node.localName == "br";
+  }
+  function isSimpleInlineChild(node) {
+    var _a;
+    if (isSimpleInlineLeaf(node))
+      return true;
+    return ["em", "strong", "u", "s", "code", "sub", "sup"].includes(node.localName) && !node.attributes.length && !!node.textContent && ((_a = node.previousSibling) == null ? void 0 : _a.localName) != node.localName && Array.from(node.childNodes).every(isSimpleInlineLeaf);
+  }
   function visit(el) {
     const tag = el.localName;
     if (tag == "dw-user")
@@ -15698,7 +15707,7 @@ var DWEditor = (() => {
         return;
       }
       const distinct = nestsInEqual(el, inside);
-      if (distinct && (!el.textContent || keepsWhitespace(el) || Array.from(el.childNodes).some((node) => node.nodeType == 3 ? /^ | $| {2}|[\t\n\f\r]/.test(node.data) : node.localName != "br")))
+      if (distinct && (!el.textContent || keepsWhitespace(el) || !Array.from(el.childNodes).every(isSimpleInlineChild)))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17470,6 +17479,10 @@ var DWEditor = (() => {
   function isInlineDisplay(display) {
     return /\binline\b/.test(display);
   }
+  function isFloated(extra) {
+    const float = cssKeyword(preferredStyle(extra, "float"));
+    return ["left", "right", "inline-start", "inline-end"].includes(float);
+  }
   function supportsAlignment(node) {
     const { extra } = node.attrs;
     const display = cssKeyword(preferredStyle(extra, "display"));
@@ -17477,8 +17490,7 @@ var DWEditor = (() => {
       return false;
     if (!["inline", "inline flow", "flow inline"].includes(display))
       return true;
-    const float = cssKeyword(preferredStyle(extra, "float"));
-    return ["left", "right", "inline-start", "inline-end"].includes(float);
+    return isFloated(extra);
   }
   function setAlignment(value) {
     return (state, dispatch) => {
@@ -17491,7 +17503,7 @@ var DWEditor = (() => {
       const split2 = splitSelectedLines(state, $end, {
         needsSplit: (node, pos) => {
           var _a;
-          return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
+          return needsAlignment(state.doc, node, pos) && !isInlineDisplay(cssKeyword(preferredStyle(node.attrs.extra, "display"))) && !isFloated(node.attrs.extra) && parseStyle((_a = node.attrs.extra) == null ? void 0 : _a.style) !== null;
         }
       });
       const tr = split2 ? split2.tr : state.tr;

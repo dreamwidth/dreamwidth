@@ -735,6 +735,22 @@ function visitTable(table) {
     });
 }
 
+function isSimpleInlineLeaf(node) {
+    return node.nodeType == 3
+        ? !/^ | $| {2}|[\t\n\f\r]/.test(node.data)
+        : node.localName == "br";
+}
+
+function isSimpleInlineChild(node) {
+    if (isSimpleInlineLeaf(node)) return true;
+    // A single modeled mark with its export tag preserves the text and mark
+    // order. Adjacent identical marks would merge on export.
+    return ["em", "strong", "u", "s", "code", "sub", "sup"].includes(node.localName) &&
+        !node.attributes.length && !!node.textContent &&
+        node.previousSibling?.localName != node.localName &&
+        Array.from(node.childNodes).every(isSimpleInlineLeaf);
+}
+
 function visit(el) {
     const tag = el.localName;
 
@@ -816,9 +832,7 @@ function visit(el) {
         // losing markup or whitespace at a break.
         if (distinct && (
             !el.textContent || keepsWhitespace(el) ||
-            Array.from(el.childNodes).some((node) => node.nodeType == 3
-                ? /^ | $| {2}|[\t\n\f\r]/.test(node.data)
-                : node.localName != "br")
+            !Array.from(el.childNodes).every(isSimpleInlineChild)
         )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;

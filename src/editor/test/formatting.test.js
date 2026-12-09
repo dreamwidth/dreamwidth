@@ -427,6 +427,17 @@ test("a middle line split inside identical wrappers stays editable after reopeni
     assert.equal(html(reopenedBoth), centered);
 });
 
+test("an emphasized split line in identical wrappers stays editable after reopening", () => {
+    const source = '<p><small id="outer"><small id="inner">One<br><em>Two</em></small></small></p>';
+    const state = select(stateFor(source), "Two");
+    const saved = html(run(state, setAlignment("center")));
+    const reopened = stateFor(saved);
+    const line = reopened.doc.child(1);
+    assert.equal(line.textContent, "Two");
+    assert.ok(line.firstChild.marks.some((mark) => mark.type == schema.marks.em));
+    assert.equal(html(reopened), saved);
+});
+
 test("numbering includes a selected horizontal rule before the next paragraph", () => {
     const source = '<p>Intro<br>Chosen</p><hr class="rule"><p>Next<br>Also next</p>';
     let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
@@ -957,13 +968,14 @@ test("alignment keeps an inline-block and its line breaks together", () => {
 });
 
 test("alignment keeps a floated box and its line breaks together", () => {
-    const style = "display: inline; float: left; width: 12em;";
-    const state = select(stateFor(`<div style="${style}">One<br>Two</div>`), "Two");
-    const center = setAlignment("center");
-    assert.equal(center(state), true);
-    assert.equal(html(run(state, center)), normalized(
-        `<div style="${style} text-align: center;">One<br>Two</div>`,
-    ));
+    for (const style of ["display: inline; float: left; width: 12em;", "float: left; width: 12em;"]) {
+        const state = select(stateFor(`<div style="${style}">One<br>Two</div>`), "Two");
+        const center = setAlignment("center");
+        assert.equal(center(state), true);
+        assert.equal(html(run(state, center)), normalized(
+            `<div style="${style} text-align: center;">One<br>Two</div>`,
+        ));
+    }
 });
 
 test("direction initial resets the alignment default inside an RTL container", () => {
