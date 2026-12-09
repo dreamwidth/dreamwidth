@@ -607,6 +607,22 @@ for (const [kind, content] of [
     });
 }
 
+test("numbering after Select All stays inside sibling quotes", () => {
+    const source = "<blockquote><p>First<br>Second</p></blockquote>" +
+        "<blockquote><p>Third<br>Fourth</p></blockquote>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history(), trailingNode()] });
+    state = state.apply(appendTrailingParagraph(state).setMeta("addToHistory", false));
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized(
+        "<blockquote><ol><li>First</li><li>Second</li></ol></blockquote>" +
+        "<blockquote><ol><li>Third</li><li>Fourth</li></ol></blockquote>",
+    ));
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
 test("numbering after Select All includes a blank line between consecutive breaks", () => {
     const initial = stateFor("<p>First<br><br></p>");
     const state = initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
@@ -785,6 +801,19 @@ test("unindent never lifts text out of a cut tag", () => {
         outdent(schema)(state, () => assert.fail("dispatched")),
         false,
     );
+});
+
+test("left alignment does not split a block that is already left aligned", () => {
+    const initial = stateFor('<p>First<br>Already</p><p align="center">Change<br>Last</p>');
+    const already = select(initial, "Already");
+    assert.ok(run(already, setAlignment("left")).doc.eq(initial.doc));
+
+    const mixed = initial.apply(initial.tr.setSelection(TextSelection.create(
+        initial.doc, already.selection.from, select(initial, "Change").selection.to,
+    )));
+    assert.equal(html(run(mixed, setAlignment("left"))), normalized(
+        '<p>First<br>Already</p><p>Change</p><p align="center">Last</p>',
+    ));
 });
 
 test("align left inside a centered block sets left explicitly", () => {

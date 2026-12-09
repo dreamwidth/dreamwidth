@@ -812,7 +812,9 @@ function visit(el) {
             return;
         }
         const distinct = nestsInEqual(el, inside);
-        if (distinct && keepsWhitespace(el)) return replaceRaw(el);
+        if (distinct && (
+            keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()
+        )) return replaceRaw(el);
         toPlaceholder(el, "dw-inline", inside, distinct);
         return;
     }

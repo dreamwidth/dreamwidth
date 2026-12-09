@@ -88,7 +88,7 @@ function splitInlineIdentifiers(tr, lineBreak, start) {
 
 // Isolate the affected lines in each selected text block. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, $end, listRange, tr = null) {
+function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
     const { selection, schema } = state;
     const $from = listRange?.$from || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
@@ -97,7 +97,7 @@ function splitSelectedLines(state, $end, listRange, tr = null) {
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
         // A list wraps its range's blocks as a whole, including any containers.
         if (!node.isTextblock) return !listRange || parent != listRange.parent;
-        if (canSplitLines(node, schema)) blocks.push({ node, start: pos + 1 });
+        if (canSplitLines(node, schema) && needsSplit(node, pos)) blocks.push({ node, start: pos + 1 });
         return false;
     });
 
@@ -200,12 +200,11 @@ function cutsThroughContainer($pos, depth, atStart) {
 // paragraph the editor adds after the quote is only a place to type.
 function selectAllQuoteRanges(state) {
     const { doc, schema, selection } = state;
-    const quote = doc.firstChild;
-    if (!(selection instanceof AllSelection) || quote.type != schema.nodes.blockquote) return null;
+    if (!(selection instanceof AllSelection)) return null;
     const last = doc.lastChild;
-    if (doc.childCount != 1 && (
-        doc.childCount != 2 || last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra
-    )) return null;
+    const trailing = last.type == schema.nodes.paragraph && !last.content.size && !last.attrs.extra;
+    const quoteCount = doc.childCount - Number(trailing);
+    if (!quoteCount) return null;
 
     const ranges = [];
     const addRange = (from, to) => {
@@ -223,7 +222,13 @@ function selectAllQuoteRanges(state) {
         });
         addRange(from, start + parent.content.size);
     };
-    collect(quote, 1);
+    let offset = 0;
+    for (let i = 0; i < quoteCount; i++) {
+        const quote = doc.child(i);
+        if (quote.type != schema.nodes.blockquote) return null;
+        collect(quote, offset + 1);
+        offset += quote.nodeSize;
+    }
     return ranges;
 }
 
@@ -234,7 +239,7 @@ function listQuotedLines(state, dispatch, listType, ranges) {
     const tr = closeHistory(state.tr);
     // Starting at the end keeps the source offsets valid as we split each range.
     for (const range of ranges.reverse()) {
-        const { $from, $to } = splitSelectedLines(state, range.$to, range, tr);
+        const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
         if (!wrapRangeInList(tr, $from.blockRange($to), listType)) return false;
     }
     dispatch(tr.scrollIntoView());
@@ -255,7 +260,7 @@ export function listSelectedLines(listType) {
         if (!canWrap && !canSplitListStart(state, originalRange)) return false;
         if (canWrap && !dispatch) return true;
 
-        const split = splitSelectedLines(state, $to, originalRange);
+        const split = splitSelectedLines(state, $to, { listRange: originalRange });
         if (!split && !canWrap) return false;
         const tr = split ? split.tr : state.tr;
         const range = split ? split.$from.blockRange(split.$to) : originalRange;
@@ -363,7 +368,11 @@ export function setAlignment(value) {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
         const $end = endOfSelectedLines(state);
-        const split = splitSelectedLines(state, $end);
+        const needsAlignment = (doc, node, pos) =>
+            (ownAlignment(node) || inheritedAlignment(doc, pos)) != value;
+        const split = splitSelectedLines(state, $end, {
+            needsSplit: (node, pos) => needsAlignment(state.doc, node, pos),
+        });
         const tr = split ? split.tr : state.tr;
         if (!split && $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
         updateBlockStyle(
@@ -371,6 +380,7 @@ export function setAlignment(value) {
             dispatch,
             "text-align",
             (current, node, pos) => {
+                if (!needsAlignment(tr.doc, node, pos)) return undefined;
                 if (value != "left") return value;
                 // Left is the default unless something says otherwise.
                 const extra = node.attrs.extra;

@@ -15698,7 +15698,7 @@ var DWEditor = (() => {
         return;
       }
       const distinct = nestsInEqual(el, inside);
-      if (distinct && keepsWhitespace(el))
+      if (distinct && (keepsWhitespace(el) || el.ownerDocument.createTreeWalker(el, window.NodeFilter.SHOW_COMMENT).nextNode()))
         return replaceRaw(el);
       toPlaceholder(el, "dw-inline", inside, distinct);
       return;
@@ -17167,7 +17167,7 @@ var DWEditor = (() => {
     if (content.size)
       tr.replaceWith(start, start + content.size, content);
   }
-  function splitSelectedLines(state, $end, listRange, tr = null) {
+  function splitSelectedLines(state, $end, { listRange, tr = null, needsSplit = () => true } = {}) {
     const { selection, schema: schema2 } = state;
     const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
@@ -17176,7 +17176,7 @@ var DWEditor = (() => {
     state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
       if (!node.isTextblock)
         return !listRange || parent != listRange.parent;
-      if (canSplitLines(node, schema2))
+      if (canSplitLines(node, schema2) && needsSplit(node, pos))
         blocks.push({ node, start: pos + 1 });
       return false;
     });
@@ -17267,11 +17267,12 @@ var DWEditor = (() => {
   }
   function selectAllQuoteRanges(state) {
     const { doc: doc3, schema: schema2, selection } = state;
-    const quote = doc3.firstChild;
-    if (!(selection instanceof AllSelection) || quote.type != schema2.nodes.blockquote)
+    if (!(selection instanceof AllSelection))
       return null;
     const last = doc3.lastChild;
-    if (doc3.childCount != 1 && (doc3.childCount != 2 || last.type != schema2.nodes.paragraph || last.content.size || last.attrs.extra))
+    const trailing = last.type == schema2.nodes.paragraph && !last.content.size && !last.attrs.extra;
+    const quoteCount = doc3.childCount - Number(trailing);
+    if (!quoteCount)
       return null;
     const ranges = [];
     const addRange2 = (from2, to) => {
@@ -17280,8 +17281,8 @@ var DWEditor = (() => {
     };
     const collect = (parent, start) => {
       let from2 = start;
-      parent.forEach((node, offset) => {
-        const pos = start + offset;
+      parent.forEach((node, offset2) => {
+        const pos = start + offset2;
         if (node.type == schema2.nodes.blockquote) {
           addRange2(from2, pos);
           collect(node, pos + 1);
@@ -17290,7 +17291,14 @@ var DWEditor = (() => {
       });
       addRange2(from2, start + parent.content.size);
     };
-    collect(quote, 1);
+    let offset = 0;
+    for (let i = 0; i < quoteCount; i++) {
+      const quote = doc3.child(i);
+      if (quote.type != schema2.nodes.blockquote)
+        return null;
+      collect(quote, offset + 1);
+      offset += quote.nodeSize;
+    }
     return ranges;
   }
   function listQuotedLines(state, dispatch, listType, ranges) {
@@ -17300,7 +17308,7 @@ var DWEditor = (() => {
       return true;
     const tr = closeHistory(state.tr);
     for (const range of ranges.reverse()) {
-      const { $from, $to } = splitSelectedLines(state, range.$to, range, tr);
+      const { $from, $to } = splitSelectedLines(state, range.$to, { listRange: range, tr });
       if (!wrapRangeInList(tr, $from.blockRange($to), listType))
         return false;
     }
@@ -17324,7 +17332,7 @@ var DWEditor = (() => {
         return false;
       if (canWrap && !dispatch)
         return true;
-      const split2 = splitSelectedLines(state, $to, originalRange);
+      const split2 = splitSelectedLines(state, $to, { listRange: originalRange });
       if (!split2 && !canWrap)
         return false;
       const tr = split2 ? split2.tr : state.tr;
@@ -17422,7 +17430,10 @@ var DWEditor = (() => {
       if (!dispatch)
         return true;
       const $end = endOfSelectedLines(state);
-      const split2 = splitSelectedLines(state, $end);
+      const needsAlignment = (doc3, node, pos) => (ownAlignment(node) || inheritedAlignment(doc3, pos)) != value;
+      const split2 = splitSelectedLines(state, $end, {
+        needsSplit: (node, pos) => needsAlignment(state.doc, node, pos)
+      });
       const tr = split2 ? split2.tr : state.tr;
       if (!split2 && $end != state.selection.$to)
         mapSelectedLines(tr, state.selection, $end);
@@ -17431,6 +17442,8 @@ var DWEditor = (() => {
         dispatch,
         "text-align",
         (current, node, pos) => {
+          if (!needsAlignment(tr.doc, node, pos))
+            return void 0;
           if (value != "left")
             return value;
           const extra = node.attrs.extra;
