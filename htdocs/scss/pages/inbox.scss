@@ -365,6 +365,12 @@
 
 .inbox_item_row {
   border-width: 1px 0 0 0;
+
+  // Keep selection visible around expanded notifications with their own background.
+  &.selected-msg {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
 }
 
 .inbox_item_row:first-of-type{
