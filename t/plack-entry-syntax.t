@@ -100,7 +100,7 @@ test_psgi $app, sub {
         $form->value( editor => $format );
         $form->value( lj_form_auth => $opts{auth} ) if defined $opts{auth};
         $box->value( $tick ? 1 : undef ) if $box;
-        my $req = $form->click('action:post');
+        my $req = $form->click( $opts{action} // 'action:post' );
 
         if ( !defined $tick ) {
             my @sent = grep { $_->[0] ne 'syntax_highlight' } fields($req);
@@ -199,6 +199,14 @@ test_psgi $app, sub {
             $send_form->( $edit_path->('advanced'), 'html_raw0', undef );
             is( stored($owner), $remembered, "an edit, remembered $remembered" );
         }
+    };
+
+    subtest 'deleting an HTML entry leaves the preference alone' => sub {
+        $owner->entryform_syntax_highlight(1);
+        $send_form->( $edit_path->('advanced'), 'html_raw0', 0, action => 'action:delete' );
+        LJ::Entry::reset_singletons();
+        ok( !LJ::Entry->new( $owner, ditemid => $ditemid )->valid, 'entry was deleted' );
+        is( stored($owner), 1, 'Delete did not remember the unchecked box' );
     };
 
     subtest 'only a post that was accepted stores it' => sub {

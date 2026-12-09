@@ -1322,7 +1322,7 @@ sub _do_edit {
     my $deleted = $form_req->{event} ? 0 : 1;
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $remote, $form_req, 1 );
+    _persist_props( $remote, $form_req, 1 ) unless $deleted;
 
     my $poststatus_ml;
     my $render_ret;
