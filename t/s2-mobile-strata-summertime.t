@@ -64,13 +64,17 @@ sub stylesheet {
 
 sub mobile_rules {
     my ($css) = @_;
+    my ( $spacing_query, $spacing ) =
+        $$css =~ s{^/\*[^\n]*\*/\n\@media ([^\n]+ and \(max-width: 64em\)) \{\n(.*?)^\}\n\n}{}ms
+        ? ( $1, $2 )
+        : ( '', '' );
     while ( $$css =~ /\n^\@media ([^\n]+) \{\n(.*?)^\}\n/msg ) {
         my ( $query, $rules, $block ) = ( $1, $2, $& );
         next unless $rules =~ /overflow-x:\s*auto/ && $rules =~ /\.comment-wrapper/;
         $$css =~ s/\Q$block\E//;
-        return ( $query, $rules );
+        return ( $query, $spacing . $rules, $spacing_query );
     }
-    return ( '', '' );
+    return ( '', '', '' );
 }
 
 sub declarations {
@@ -107,7 +111,12 @@ for my $layout (qw(strata summertime)) {
             qr/^\@media only screen and \(min-width: $breakpoints{$layout}\)/m,
             'Core2 switches to columns at the layout breakpoint'
         );
-        my ( $query, $mobile ) = mobile_rules( \$css );
+        my ( $query, $mobile, $spacing_query ) = mobile_rules( \$css );
+        is(
+            $spacing_query,
+            "only screen and (max-width: $breakpoints{$layout}) and (max-width: 64em)",
+            'mobile gutters stop at the default large-screen breakpoint'
+        );
         is(
             $query,
             "only screen and (max-width: $breakpoints{$layout})",
@@ -197,6 +206,17 @@ for my $layout (qw(strata summertime)) {
             sha256_hex( join "\0", @desktop ),
             $desktop_sha256{$layout},
             'desktop CSS matches the baseline across all built-in themes'
+        );
+
+        load_layer( $compiler, ++$id, 'user',
+            'layerinfo type = "user"; set layout_type = "one-column"; set sidebar_width = "35em";'
+        );
+        my $wide_css = stylesheet( 1, 2, $id );
+        my ( undef, undef, $wide_spacing_query ) = mobile_rules( \$wide_css );
+        is(
+            $wide_spacing_query,
+            'only screen and (max-width: 105em) and (max-width: 64em)',
+            'wide sidebars cannot make the mobile gutters apply on desktop'
         );
     };
 }

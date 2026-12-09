@@ -30,6 +30,7 @@ use DW::Routing;
 use DW::Template;
 use DW::FormErrors;
 use LJ::BetaFeatures;
+use LJ::Feed;
 
 DW::Routing->register_string( '/misc/feedping',           \&feedping_handler,         app  => 1 );
 DW::Routing->register_string( '/misc/get_domain_session', \&domain_session_handler,   app  => 1 );
@@ -138,9 +139,10 @@ sub feedping_handler {
     my $updated = 0;
     my $dbh     = LJ::get_db_writer();
     foreach my $url (@feeds) {
+        my $feed = LJ::Feed::synrow_for_url( $url, $dbh ) or next;
         $updated = 1
-            if $dbh->do( "UPDATE syndicated SET checknext=NOW(), failcount=0 WHERE synurl=?",
-            undef, $url ) > 0;
+            if $dbh->do( "UPDATE syndicated SET checknext=NOW(), failcount=0 WHERE userid=?",
+            undef, $feed->{userid} ) > 0;
     }
 
     return $out->("Thanks! We'll get to it soon.")

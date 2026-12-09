@@ -105,8 +105,22 @@ var postForm = (function($) {
     }
 
     var initCurrents = function($form, moodpics) {
+        if ( ! moodpics ) return;
+
         var $moodSelect = $("#js-current-mood");
         var $customMood = $("#js-current-mood-other");
+        var $moodPreview = $form.find("#js-moodpreview");
+        var inlinePreview = $moodPreview.length > 0;
+
+        if ( ! inlinePreview ) {
+            $moodPreview = $("<div id='js-moodpreview' class='moodpreview'>"
+                + "<div class='moodpreview-text'></div>"
+                + "<div class='moodpreview-image'></div>"
+                + "</div>").insertAfter($moodSelect.closest(".columns"));
+        }
+
+        var $moodImage = $moodPreview.find(".moodpreview-image");
+        var $moodText = $moodPreview.find(".moodpreview-text");
 
         function _mood() {
             var selectedMood = $moodSelect.val();
@@ -114,26 +128,19 @@ var postForm = (function($) {
         }
 
         var updatePreview = function() {
-            if ( ! moodpics ) return;
-
-            $("#js-moodpreview .moodpreview-image").fadeOut("fast", function() {
-                var $this = $(this);
-                $this.empty();
-
-                $("#js-moodpreview")
-                    .removeClass("columns medium-4")
-                    .prev()
-                        .removeClass("medium-8");
-
+            $moodImage.fadeOut("fast", function() {
+                $moodImage.empty();
                 var mood = _mood();
-                if ( mood[1] !== "" ) {
-                    $this.append($("<img />",{ src: mood[1], width: mood[2], height: mood[3]}))
-                         .fadeIn();
+                var hasImage = mood[1] !== "";
 
-                    $("#js-moodpreview")
-                        .addClass("columns medium-4")
-                        .prev()
-                            .addClass("columns medium-8");
+                if ( ! inlinePreview ) {
+                    $moodPreview.toggleClass("columns medium-4", hasImage)
+                        .prev().toggleClass("medium-8", hasImage);
+                }
+
+                if ( hasImage ) {
+                    $moodImage.append($("<img />", { src: mood[1], width: mood[2], height: mood[3] }))
+                        .fadeIn();
                 }
             });
         }
@@ -144,26 +151,14 @@ var postForm = (function($) {
                 var mood = _mood();
                 customMoodText = mood[0];
             }
-            $("#js-moodpreview .moodpreview-text").text( customMoodText );
-
+            $moodText.text( customMoodText );
         }
 
-        // initialize...
-        if( moodpics ) {
-            $moodSelect
-                .change(updatePreview)
-                .change(updatePreviewText)
-                .closest(".columns")
-                    .after("<div id='js-moodpreview' class='moodpreview'>"
-                        + "<div class='moodpreview-text'></div>"
-                        + "<div class='moodpreview-image'></div>"
-                        + "</div>");
+        $moodSelect.change(updatePreview).change(updatePreviewText);
+        $customMood.change(updatePreviewText);
 
-            $customMood.change(updatePreviewText);
-
-            updatePreview();
-            updatePreviewText();
-        }
+        updatePreview();
+        updatePreviewText();
     };
 
     var initSecurity = function($form, security_options, opts) {

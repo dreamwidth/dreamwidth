@@ -20,6 +20,7 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use Carp qw/ confess /;
 use LJ::DB;
+use LJ::Feed;
 use LJ::Identity;
 
 use DW::Pay;
@@ -287,14 +288,49 @@ sub create_syndicated {
     my $u = LJ::User->create(%opts) or return;
 
     my $dbh = LJ::get_db_writer();
-    $dbh->do( "INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())",
-        undef, $u->id, $opts{feedurl} );
-    die $dbh->errstr if $dbh->err;
+    unless (
+        $dbh->do(
+            'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
+            undef, $u->id, $opts{feedurl}
+        )
+        )
+    {
+        my $error  = $dbh->errstr;
+        my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
+        die $error unless $winner && $winner->{userid} != $u->id;
+
+        $u->_rollback_feed_creation($dbh);
+        return wantarray ? ( undef, $winner ) : undef;
+    }
 
     my $remote = LJ::get_remote();
     LJ::statushistory_add( $u, $remote, "synd_create", "acct: " . $u->user );
 
     return $u;
+}
+
+sub _rollback_feed_creation {
+    my ( $u, $dbh ) = @_;
+    my ( $userid, $username ) = ( $u->id, $u->user );
+
+    my $dbcm = LJ::get_cluster_master($u) or die 'No cluster writer for feed rollback';
+    for my $table (qw(userlog userproplite2 userpropblob)) {
+        $dbcm->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbcm->errstr;
+    }
+    for my $table (
+        qw(userusage email password password2 userprop userproplite statushistory useridmap))
+    {
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    }
+
+    # The user row reserves the username until initialization records are gone.
+    $dbh->do( "DELETE FROM user WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    LJ::MemCache::delete("uidof:$username");
+    LJ::memcache_kill( $userid, 'userid' );
+    DW::Cache->request->remove( 'user_name', $username );
+    DW::Cache->request->remove( 'user_id',   $userid );
+    delete $LJ::CACHE_USERID{$username};
+    delete $LJ::CACHE_USERNAME{$userid};
 }
 
 sub delete_and_purge_completely {

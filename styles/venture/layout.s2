@@ -2709,10 +2709,21 @@ div.ContextualPopup .Relation div {
 
 $userpic_css
 
-@media $small_media_query {
+/* Use the journal's margins on large screens even when the columns stack. */
+@media only screen and (min-width: 64em) {
+    .has-navstrip #header_navwrapper, #header_navwrapper, #header_titlewrapper, #footer, #content {
+        padding-inline: $*margins_size$*margins_unit;
+    }
+}
+
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
     #canvas { margin: 0; }
     #content { padding: 8px; }
     #header_titlewrapper, #footer { padding-inline: 8px; }
+}
+
+@media $small_media_query {
     .column-right #content { min-width: 0; }
 
     .entry .header, .comment .header,
