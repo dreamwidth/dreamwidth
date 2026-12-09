@@ -4,7 +4,8 @@ Some readers still use browsers built on old engines, such as Waterfox Classic (
 SeaMonkey. These lack features the site's JavaScript may assume (`<dialog>` arrived in Firefox 98) and have
 defaults modern Firefox dropped (table resize handles and row/column buttons in editable areas, off since Firefox
 63). This page sets one up in the devcontainer, next to the Chrome that `bin/dev/screenshot` uses (see
-[SCREENSHOTS.md](SCREENSHOTS.md)).
+[SCREENSHOTS.md](SCREENSHOTS.md)). Which browsers we support, and what has to work in them, is set out in
+[BROWSER-SUPPORT.md](BROWSER-SUPPORT.md).
 
 From the checkout root on the host, open a shell in the devcontainer:
 
