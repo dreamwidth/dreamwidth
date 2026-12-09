@@ -35,7 +35,8 @@ my $class = $reg->item('lj_entries')->{class};
 
 # a queue database of its own, made the way the fake queue is
 sub make_queue_db {
-    my ($name) = @_;
+    my ( $name, $prefix ) = @_;
+    $prefix //= '';
     my $file = "$LJ::HOME/t-queue-$name-$$.sqlite";
     unlink $file;
 
@@ -43,6 +44,7 @@ sub make_queue_db {
         DBI->connect( "dbi:SQLite:dbname=$file", '', '', { RaiseError => 1, PrintError => 0 } );
     open my $fh, '<', "$LJ::HOME/t/data/schema-sqlite.sql" or die $!;
     my $sql = do { local $/; <$fh> };
+    $sql =~ s/\bCREATE TABLE (\w+)/CREATE TABLE ${prefix}$1/g if length $prefix;
     $dbh->do($_) foreach grep { /\S/ } split /;\s*/, $sql;
     $dbh->disconnect;
     return $file;
@@ -52,8 +54,16 @@ my @files;
 END { unlink @files }
 
 sub queue {
-    my (@dsns) = @_;
-    return TheSchwartz->new( databases => [ map { { dsn => $_, user => '', pass => '' } } @dsns ] );
+    my (@specs) = @_;
+    return TheSchwartz->new(
+        databases => [
+            map {
+                ref $_ eq 'HASH'
+                    ? { user => '', pass => '', %$_ }
+                    : { dsn => $_, user => '', pass => '' }
+            } @specs
+        ]
+    );
 }
 
 sub add_job {
@@ -218,6 +228,109 @@ sub recover {
     my $u = temp_user();
     is( in_queue( undef, sub { DW::Importer::Queue->job_count( $u, 'lj_entries' ) } ),
         undef, 'no queue client: unknown' );
+}
+
+# prefixed queue tables (like the stock global schema) alongside an empty-prefix database
+{
+    my $prefixed   = make_queue_db( 'prefixed', 'sch_' );
+    my $unprefixed = make_queue_db('empty_prefix');
+    push @files, $prefixed, $unprefixed;
+
+    my $prefixed_spec   = { dsn => "dbi:SQLite:dbname=$prefixed",   prefix => 'sch_' };
+    my $unprefixed_spec = { dsn => "dbi:SQLite:dbname=$unprefixed", prefix => '' };
+    my $client = queue( $prefixed_spec, $unprefixed_spec );
+
+    my $u = temp_user();
+    is(
+        in_queue(
+            $client, sub { DW::Importer::Queue->job_count( $u, 'lj_entries', import_data_id => 1 ) }
+        ),
+        0,
+        'an empty prefixed and empty-prefix queue returns 0, not unknown'
+    );
+
+    my $prefixed_client   = queue($prefixed_spec);
+    my $unprefixed_client = queue($unprefixed_spec);
+
+    my $idle_handle = $prefixed_client->insert(
+        TheSchwartz::Job->new(
+            funcname => $class,
+            uniqkey  => 'lj_entries-' . $u->id,
+            arg      => { userid => $u->id, import_data_id => 1 },
+        )
+    ) or die 'could not add prefixed idle job';
+
+    my $comments_class = $reg->item('lj_comments')->{class};
+    my $running_handle = $prefixed_client->insert(
+        TheSchwartz::Job->new(
+            funcname => $comments_class,
+            uniqkey  => 'lj_comments-' . $u->id,
+            arg      => { userid => $u->id, import_data_id => 1 },
+        )
+    ) or die 'could not add prefixed running job';
+
+    my $tags_class = $reg->item('lj_tags')->{class};
+    $unprefixed_client->insert(
+        TheSchwartz::Job->new(
+            funcname => $tags_class,
+            uniqkey  => 'lj_tags-' . $u->id,
+            arg      => { userid => $u->id, import_data_id => 1 },
+        )
+    ) or die 'could not add empty-prefix job';
+
+    my $h = DBI->connect( "dbi:SQLite:dbname=$prefixed", '', '', { RaiseError => 1 } );
+    $h->do( 'INSERT INTO sch_error (error_time, jobid, message, funcid) VALUES (?, ?, ?, 1)',
+        undef, time(), $idle_handle->jobid, 'temporary failure' );
+    $h->do(
+        'UPDATE sch_job SET grabbed_until = ? WHERE jobid = ?',
+        undef, time() + 3600,
+        $running_handle->jobid
+    );
+    $h->disconnect;
+
+    is(
+        in_queue(
+            $client, sub { DW::Importer::Queue->job_count( $u, 'lj_entries', import_data_id => 1 ) }
+        ),
+        1,
+        'job_count finds a job in a prefixed queue table'
+    );
+
+    my ( $jobs, $complete ) =
+        in_queue( $client, sub { DW::Importer::Queue->jobs_for_import( $u, 1 ) } );
+    ok( $complete, 'jobs_for_import reads prefixed and empty-prefix databases completely' );
+    is_deeply(
+        [ sort keys %$jobs ],
+        [qw( lj_comments lj_entries lj_tags )],
+        'jobs_for_import finds jobs across both prefixed and empty-prefix databases'
+    );
+    is( $jobs->{lj_entries}->[0]->{failures},
+        1, 'failure count is read from the prefixed error table' );
+    is_deeply( $jobs->{lj_entries}->[0]->{errors},
+        ['temporary failure'], 'error messages are read from the prefixed error table' );
+    ok( $jobs->{lj_comments}->[0]->{running}, 'running status is preserved for prefixed jobs' );
+
+    my $removed = in_queue( $client, sub { DW::Importer::Queue->remove_idle_jobs( $u, 1 ) } );
+    is_deeply(
+        $removed,
+        { removed => 2, running => 1, errors => 0, complete => 1 },
+        'remove_idle_jobs deletes idle jobs from both prefixed and empty-prefix tables'
+    );
+    is(
+        in_queue(
+            $client, sub { DW::Importer::Queue->job_count( $u, 'lj_entries', import_data_id => 1 ) }
+        ),
+        0,
+        'the idle prefixed job is gone'
+    );
+    is(
+        in_queue(
+            $client,
+            sub { DW::Importer::Queue->job_count( $u, 'lj_comments', import_data_id => 1 ) }
+        ),
+        1,
+        'the running prefixed job remains'
+    );
 }
 
 done_testing();
