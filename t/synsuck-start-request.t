@@ -37,14 +37,16 @@ my ( $status, $body ) = ( 200, '' );
 
     package FakeUA;
     sub new { bless {}, shift }
-    sub agent { }
+    sub agent       { }
+    sub ssl_opts    { }
+    sub add_handler { }
 
     sub request {
-        my ( $self, $req, $cb ) = @_;
+        my ( $self, $req ) = @_;
         my $res = HTTP::Response->new($status);
         $res->header( 'Content-Type' => 'application/rss+xml' );
         $res->request($req);
-        $cb->($body) if $status == 200;
+        $res->content($body) if $status == 200;
         return $res;
     }
 }

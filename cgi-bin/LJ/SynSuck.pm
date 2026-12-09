@@ -13,15 +13,24 @@
 
 package LJ::SynSuck;
 use strict;
+use bytes ();
+use HTTP::Message;
+use HTTP::Request;
 use HTTP::Status;
+use IO::Socket::SSL qw(SSL_VERIFY_PEER);
 use Log::Log4perl;
+use LWP::Protocol::http ();
+use Net::HTTP::Methods  ();
+use URI;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use LJ::Utils;
+use LJ::Feed;
 use LJ::Protocol;
 use LJ::ParseFeed;
 use LJ::CleanHTML;
 use DW::FeedCanonicalizer;
+use DW::Importer::Proxy;
 use DW::Stats;
 
 sub update_feed {
@@ -119,6 +128,7 @@ sub delay {
     my $backoff = $opts->{backoff} // 'escalate';
 
     my $token = defined $synurl ? DW::FeedCanonicalizer::canonicalize($synurl) : undef;
+    $token = undef unless LJ::Feed::syndicated_text_fits($token);
 
     my $dbh = LJ::get_db_writer();
 
@@ -180,6 +190,123 @@ sub max_size {
     return 1024 * $max_size;                                # in bytes
 }
 
+sub feed_useragent {
+    my $ua = LJ::get_useragent(@_);
+    DW::Importer::Proxy->install($ua);
+    $ua->add_handler(
+        response_header => sub {
+
+            # Strip wire headers before LWP attaches its local read diagnostics.
+            $_[0]->remove_header( 'Client-Aborted', 'X-Died' );
+            return;
+        }
+    );
+    return $ua;
+}
+
+sub fetch_feed {
+    my ( $ua, $req ) = @_;
+    $req->header( 'Accept-Encoding', scalar HTTP::Message::decodable );
+
+    # Capture LWP's own diagnostics after collection, before HTTP appends trailers.
+    my $collect = LWP::Protocol::http->can('collect');
+    local *LWP::Protocol::http::collect = sub {
+        my ( undef, undef, $res ) = @_;
+        my $length = $res->header('Content-Length');
+        $res                    = $collect->(@_);
+        $res->{feed_abort}      = $res->header('Client-Aborted');
+        $res->{feed_read_error} = $res->header('X-Died');
+        $res->{feed_short_body} =
+               defined $length
+            && $length =~ /\A[0-9]+\z/
+            && bytes::length( $res->content ) < $length;
+        return $res;
+    };
+
+    my $https = LJ::Feed::https_feed_url( $req->uri );
+    return ( $ua->request($req) ) unless $https;
+
+    my $probe = $req->clone;
+    $probe->uri($https);
+    $probe->remove_header( 'If-Modified-Since', 'If-None-Match' );
+
+    my ( $res, $error );
+    {
+        # Keep the guard and proxy handlers on this agent, and don't reuse an
+        # existing socket or the probe's verification options on later requests.
+        local $ua->{ssl_opts} = { %{ $ua->{ssl_opts} || {} } };
+        local $ua->{conn_cache};
+        $ua->ssl_opts( verify_hostname => 1, SSL_verify_mode => SSL_VERIFY_PEER );
+
+        # Net::HTTP clears this counter on a complete chunked body. EOF with
+        # bytes still due can otherwise look like a successful body read to LWP.
+        my $read = \&Net::HTTP::Methods::read_entity_body;
+        no warnings 'redefine';
+        local *Net::HTTP::Methods::read_entity_body = sub {
+            my ($socket) = @_;
+            my $n = $read->(@_);
+            die "EOF within chunk data\n"
+                if defined $n && $n == 0 && ( ${*$socket}{http_chunked} // 0 ) > 0;
+            return $n;
+        };
+        $res   = eval { $ua->request($probe) };
+        $error = $@;
+    }
+    die $error if $error && $error !~ /^Client timed out request\b/;
+
+    if ( $error || _transport_failed($res) ) {
+
+        # The proxy would turn a fallback to this host into another HTTPS request.
+        return ( $ua->request($req) ) unless DW::Importer::Proxy->proxy_for( $req->uri );
+        die $error if $error;
+        if ( $res->is_success ) {
+            $res->code(RC_BAD_GATEWAY);
+            $res->message('Incomplete HTTPS feed response');
+        }
+        return ($res);
+    }
+
+    return ( $res, scalar _confirmed_https_url( $res, $https ), 1 );
+}
+
+sub _transport_failed {
+    my ($res) = @_;
+
+    if ( $res->is_success ) {
+        return   if ( $res->{feed_abort} // '' ) eq 'max_size';
+        return 1 if $res->{feed_short_body};
+        my $reason = $res->{feed_read_error} // '';
+        return $reason =~
+            /^(?:(?:Entity body )?read failed:|read timeout\b|Client timed out request\b)/
+            || $reason =~ /^(?:EOF when chunk header expected|EOF within chunk data)\b/
+            || $reason =~ /^Missing newline after chunk data:/;
+    }
+
+    # LWP also labels the private-host guard's 403 as an internal response.
+    return
+           unless $res->code == RC_INTERNAL_SERVER_ERROR
+        && !defined $res->protocol
+        && ( $res->header('Client-Warning') // '' ) eq 'Internal response';
+    return $res->message =~ /^
+        (?: Can't[ ]connect[ ]to[ ] | SSL[ ]upgrade[ ]failed: | Client[ ]timed[ ]out[ ]request\b
+          | read[ ]timeout\b | (?:(?:Status[ ]line|Header|Entity[ ]body)[ ])?read[ ]failed: | write[ ]failed:
+          | Server[ ]closed[ ]connection[ ]without[ ]sending[ ]any[ ]data[ ]back\b )/x;
+}
+
+sub _confirmed_https_url {
+    my ( $res, $https ) = @_;
+    return unless $res->is_success && !$res->{feed_abort} && !$res->{feed_read_error};
+
+    return unless $res->request->uri->scheme eq 'https';
+    for ( my $prev = $res->previous ; $prev ; $prev = $prev->previous ) {
+
+        # Check Location too, since the proxy can upgrade an HTTP redirect.
+        my $target = URI->new_abs( $prev->header('Location'), $prev->base );
+        return unless $target->scheme eq 'https';
+    }
+    return $https;
+}
+
 sub get_content {
     my ($urow) = @_;
 
@@ -196,41 +323,24 @@ sub get_content {
         undef, $userid );
     return if $now_checknext ne $urow->{checknext};
 
-    my $ua          = LJ::get_useragent( role => 'syn_sucker' );
+    my $syn_u       = LJ::load_user($user);
+    my $ua          = feed_useragent( role => 'syn_sucker', max_size => max_size($syn_u) );
     my $reader_info = $readers ? "; $readers readers" : "";
     $ua->agent(
         "$LJ::SITENAME ($LJ::ADMIN_EMAIL; for $LJ::SITEROOT/users/$user/" . $reader_info . ")" );
 
     $log->info("Synsuck: $user ($synurl)");
 
-    my $req        = HTTP::Request->new( "GET", $synurl );
-    my $can_accept = HTTP::Message::decodable;
-    $req->header( 'Accept-Encoding',   $can_accept );
+    my $req = HTTP::Request->new( "GET", $synurl );
     $req->header( 'If-Modified-Since', LJ::time_to_http($lastmod) )
         if $lastmod;
     $req->header( 'If-None-Match', $etag )
         if $etag;
 
-    my ( $content, $too_big );
-    my $syn_u    = LJ::load_user($user);
-    my $max_size = max_size($syn_u);
-    my $res      = eval {
-        $ua->request(
-            $req,
-            sub {
-                if ( length($content) > $max_size ) { $too_big = 1; return; }
-                $content .= $_[0];
-            },
-            4096
-        );
-    };
-    if ($@)       { return delay( $userid, 120, "lwp_death" ); }
-    if ($too_big) { return delay( $userid, 60,  "toobig" ); }
-
-    # Since we are treating content specially above, we have to recreate
-    #   the HTTP::Message with it to get the decoded content.
-    my $message = HTTP::Message->new( $res->headers, $content );
-    $content = $message->decoded_content( charset => 'none' );
+    my ( $res, $https, $used_probe ) = eval { fetch_feed( $ua, $req ) };
+    return delay( $userid, 120, "lwp_death" ) if $@;
+    return delay( $userid, 60,  "toobig" )
+        if $res->is_success && ( $res->{feed_abort} // '' ) eq 'max_size';
 
     if ( $res->is_error() ) {
 
@@ -253,7 +363,7 @@ sub get_content {
             "notmodified", $synurl, { backoff => 'reset' } );
     }
 
-    return [ $res, $content ];
+    return [ $res, scalar $res->decoded_content( charset => 'none' ), $https, $used_probe ];
 }
 
 # helper function which takes feed XML
@@ -274,7 +384,7 @@ sub parse_items_from_feed {
     # and have people bitch at Blogger, but jwz wouldn't stop bugging me)
     # XML::Parser doesn't include Windows-1252, but we put it in cgi-bin/XML/* for it
     # to find.
-    my $encoding;
+    my $encoding = '';
     if ( $content =~ /(<\?xml.+?>)/ && $1 =~ /encoding=([\"\'])(.+?)\1/ ) {
         $encoding = lc($2);
     }
@@ -310,8 +420,13 @@ sub parse_items_from_feed {
     # another sanity check
     return ( 0, { type => "noitems" } ) unless ref $feed->{items} eq "ARRAY";
 
-    my @items = reverse @{ $feed->{items} }
-        or return ( 0, { type => "noitems" } );
+    my @items = reverse @{ $feed->{items} };
+    unless (@items) {
+
+        # The RSS parser can also accept non-feed XML without recognizing a version.
+        my $recognized = $feed->{type} eq 'atom' || $feed->{version};
+        return ( 0, { type => "noitems", feed => $recognized ? $feed : undef } );
+    }
 
     # If the feed appears to be datestamped, resort chronologically,
     # from earliest to latest - oldest entries are posted first, below.
@@ -331,13 +446,35 @@ sub parse_items_from_feed {
 sub process_content {
     my ( $urow, $resp ) = @_;
 
-    my ( $res, $content ) = @$resp;
+    my ( $res, $content, $https, $used_probe ) = @$resp;
     my ( $user, $userid, $synurl, $lastmod, $etag, $readers, $fuzzy_token ) =
         map { $urow->{$_} } qw(user userid synurl lastmod etag numreaders fuzzy_token);
 
     my $dbh = LJ::get_db_writer();
 
     my ( $ok, $rv ) = parse_items_from_feed( $content, 20 );
+    if ( $https && $rv->{feed} && LJ::Feed::syndicated_text_fits($https) ) {
+        my $changed = $dbh->do(
+            'UPDATE syndicated SET synurl=?, lastmod=NULL, etag=NULL '
+                . 'WHERE userid=? AND BINARY synurl=?',
+            undef, "$https", $userid, $synurl
+        );
+        if ( !defined $changed ) {
+            my $error = $dbh->errstr;
+            my $other = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $https );
+            die $error unless $other && $other->{userid} != $userid;
+            $log->warn(
+                      "HTTPS feed URL $https already belongs to $other->{user} ($other->{userid}); "
+                    . "consider merging with $user ($userid)" );
+        }
+        else {
+            return if $changed == 0;    # The source changed while the probe was in flight.
+            LJ::MemCache::delete( [ $userid, "synd:$userid" ] );
+            LJ::MemCache::delete('popsyn');
+            $synurl     = "$https";
+            $used_probe = 0;
+        }
+    }
     unless ($ok) {
         if ( $rv->{type} eq "parseerror" ) {
 
@@ -369,7 +506,8 @@ sub process_content {
     $feed->{final_url} = $final_url->as_string
         if $final_url;
 
-    $fuzzy_token = DW::FeedCanonicalizer::canonicalize( $synurl, $feed );
+    my $new_token = DW::FeedCanonicalizer::canonicalize( $synurl, $feed );
+    $fuzzy_token = $new_token if LJ::Feed::syndicated_text_fits($new_token);
 
     my @items = @{ $rv->{items} };
 
@@ -651,8 +789,9 @@ sub process_content {
 
     }
 
-    my $r_lastmod = LJ::http_to_time( $res->header('Last-Modified') );
-    my $r_etag    = $res->header('ETag');
+    # Keep the HTTP validators when the HTTPS probe did not change the stored URL.
+    my $r_lastmod = $used_probe ? $lastmod : LJ::http_to_time( $res->header('Last-Modified') );
+    my $r_etag    = $used_probe ? $etag    : $res->header('ETag');
 
     # decide when to poll next (in minutes).
     # FIXME: this is super bad.  (use hints in RSS file!)
