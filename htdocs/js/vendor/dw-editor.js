@@ -17089,7 +17089,7 @@ var DWEditor = (() => {
     var _a;
     const { doc: doc3, schema: schema2, selection } = state;
     const { $from, $to } = selection;
-    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && canSplitLines($to.parent, schema2)) {
+    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.isTextblock) {
       let depth = $to.depth;
       while (depth > 1 && $to.index(depth - 1) == 0)
         depth--;
@@ -17109,7 +17109,7 @@ var DWEditor = (() => {
   }
   function splitSelectedLines(state, $end, listRange) {
     const { selection, schema: schema2 } = state;
-    const { $from } = selection;
+    const $from = (listRange == null ? void 0 : listRange.$from) || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
       return null;
     const blocks = [];
@@ -17133,7 +17133,8 @@ var DWEditor = (() => {
         if (offset < first)
           before = lineBreak;
         else if (offset < last) {
-          if (listRange)
+          const trailing = offset + node.nodeSize == block.content.size;
+          if (listRange && (!trailing || node.attrs.extra || node.marks.length))
             breaks.push(lineBreak);
         } else if (!after)
           after = lineBreak;
@@ -17157,8 +17158,8 @@ var DWEditor = (() => {
     }
     return tr;
   }
-  function mapSelectedLines(tr, selection, $end) {
-    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+  function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
+    const $from = tr.doc.resolve(tr.mapping.map($start.pos, 1));
     const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
     if (selection instanceof TextSelection) {
       const forward = selection.anchor <= selection.head;
@@ -17189,11 +17190,28 @@ var DWEditor = (() => {
     const edge = atStart ? 0 : $pos.parent.content.size;
     return $pos.parentOffset != edge;
   }
+  function selectAllQuoteRange(state) {
+    const { doc: doc3, schema: schema2, selection } = state;
+    const quote = doc3.firstChild;
+    if (!(selection instanceof AllSelection) || quote.type != schema2.nodes.blockquote)
+      return null;
+    const last = doc3.lastChild;
+    if (doc3.childCount != 1 && (doc3.childCount != 2 || last.type != schema2.nodes.paragraph || last.content.size || last.attrs.extra))
+      return null;
+    let hasBreak = false;
+    quote.descendants((node) => {
+      if (node.type == schema2.nodes.hard_break)
+        hasBreak = true;
+      return !hasBreak && canSplitLines(node, schema2);
+    });
+    if (!hasBreak)
+      return null;
+    return doc3.resolve(1).blockRange(doc3.resolve(quote.nodeSize - 1));
+  }
   function listSelectedLines(listType) {
     return (state, dispatch) => {
       const { selection } = state;
-      const $end = endOfSelectedLines(state, true);
-      const originalRange = selection.$from.blockRange($end);
+      const originalRange = selectAllQuoteRange(state) || selection.$from.blockRange(endOfSelectedLines(state, true));
       if (!originalRange)
         return false;
       const { $from, $to, depth: originalDepth } = originalRange;
@@ -17204,11 +17222,11 @@ var DWEditor = (() => {
         return false;
       if (canWrap && !dispatch)
         return true;
-      const split2 = splitSelectedLines(state, $end, originalRange);
+      const split2 = splitSelectedLines(state, $to, originalRange);
       if (!split2 && !canWrap)
         return false;
       const tr = split2 || state.tr;
-      const mapped = split2 && mapSelectedLines(tr, selection, $end);
+      const mapped = split2 && mapSelectedLines(tr, selection, $to, $from);
       const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
       if (!range)
         return false;

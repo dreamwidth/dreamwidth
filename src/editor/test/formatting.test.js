@@ -21,6 +21,7 @@ import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
 import { DOMParser as PMDOMParser } from "prosemirror-model";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
+import { appendTrailingParagraph, trailingNode } from "../src/trailingnode.js";
 import {
     setAlignment,
     listSelectedLines,
@@ -273,6 +274,22 @@ test("a selection ending at the start of the next paragraph leaves that paragrap
     }
 });
 
+test("a selection ending at the start of a heading leaves the heading alone", () => {
+    let state = stateFor("<p>Intro<br>Chosen</p><h2>Heading</h2>");
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Heading").selection.from,
+    )));
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Chosen</li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">Chosen</p>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized("<p>Intro</p>" + selected + "<h2>Heading</h2>"));
+    }
+});
+
 test("formatting a line in a modeled HTML text block preserves its tag and attributes", () => {
     const source = '<section id="prompt" class="legacy">Intro<br><em>Chosen</em><br>End</section>';
     const state = select(
@@ -385,6 +402,46 @@ test("numbering after Select All gives each hard-break line its own item", () =>
     const formatted = run(state, listSelectedLines(schema.nodes.ordered_list));
     assert.equal(html(formatted), "<ol><li><strong>First</strong></li><li>Second</li></ol>");
     const restored = run(formatted, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering across paragraphs skips the empty line after a trailing break", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<p>First<br></p><p>Second</p>"),
+        plugins: [history()],
+    });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), "<ol><li>First<br></li><li>Second</li></ol>");
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering after Select All wraps the lines inside a quote-only entry", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<blockquote><p><strong>First</strong><br>Second</p></blockquote>"),
+        plugins: [history(), trailingNode()],
+    });
+    state = state.apply(appendTrailingParagraph(state).setMeta("addToHistory", false));
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    const result = run(state, command);
+    const mouse = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    assert.ok(result.doc.eq(run(mouse, command).doc));
+    assert.equal(html(result), normalized(
+        "<blockquote><ol><li><strong>First</strong></li><li>Second</li></ol></blockquote>",
+    ));
+    const restored = run(result, undo);
     assert.ok(restored.doc.eq(state.doc));
     assert.ok(restored.selection.eq(state.selection));
 });

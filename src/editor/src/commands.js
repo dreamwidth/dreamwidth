@@ -37,7 +37,7 @@ function endOfSelectedLines(state, forList) {
     const { $from, $to } = selection;
     if (
         selection instanceof TextSelection && !selection.empty &&
-        $to.parentOffset == 0 && canSplitLines($to.parent, schema)
+        $to.parentOffset == 0 && $to.parent.isTextblock
     ) {
         // An endpoint in the first character position of a container's first
         // block leaves the entire container outside the selection.
@@ -62,7 +62,7 @@ function endOfSelectedLines(state, forList) {
 // either unselected run alone. Alignment can keep its selected run together.
 function splitSelectedLines(state, $end, listRange) {
     const { selection, schema } = state;
-    const { $from } = selection;
+    const $from = listRange?.$from || selection.$from;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
 
     const blocks = [];
@@ -86,7 +86,10 @@ function splitSelectedLines(state, $end, listRange) {
             const lineBreak = { node, offset };
             if (offset < first) before = lineBreak;
             else if (offset < last) {
-                if (listRange) breaks.push(lineBreak);
+                // A final plain break has no next line in this block.
+                const trailing = offset + node.nodeSize == block.content.size;
+                if (listRange && (!trailing || node.attrs.extra || node.marks.length))
+                    breaks.push(lineBreak);
             } else if (!after) after = lineBreak;
         });
         if (before) breaks.unshift(before);
@@ -109,8 +112,8 @@ function splitSelectedLines(state, $end, listRange) {
     return tr;
 }
 
-function mapSelectedLines(tr, selection, $end) {
-    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+function mapSelectedLines(tr, selection, $end, $start = selection.$from) {
+    const $from = tr.doc.resolve(tr.mapping.map($start.pos, 1));
     const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
     if (selection instanceof TextSelection) {
         const forward = selection.anchor <= selection.head;
@@ -152,11 +155,31 @@ function cutsThroughContainer($pos, depth, atStart) {
     return $pos.parentOffset != edge;
 }
 
+// In a quote-only entry, Select All targets the quoted lines. The empty
+// paragraph the editor adds after the quote is only a place to type.
+function selectAllQuoteRange(state) {
+    const { doc, schema, selection } = state;
+    const quote = doc.firstChild;
+    if (!(selection instanceof AllSelection) || quote.type != schema.nodes.blockquote) return null;
+    const last = doc.lastChild;
+    if (doc.childCount != 1 && (
+        doc.childCount != 2 || last.type != schema.nodes.paragraph || last.content.size || last.attrs.extra
+    )) return null;
+
+    let hasBreak = false;
+    quote.descendants((node) => {
+        if (node.type == schema.nodes.hard_break) hasBreak = true;
+        return !hasBreak && canSplitLines(node, schema);
+    });
+    if (!hasBreak) return null;
+    return doc.resolve(1).blockRange(doc.resolve(quote.nodeSize - 1));
+}
+
 export function listSelectedLines(listType) {
     return (state, dispatch) => {
         const { selection } = state;
-        const $end = endOfSelectedLines(state, true);
-        const originalRange = selection.$from.blockRange($end);
+        const originalRange = selectAllQuoteRange(state) ||
+            selection.$from.blockRange(endOfSelectedLines(state, true));
         if (!originalRange) return false;
         const { $from, $to, depth: originalDepth } = originalRange;
         if (cutsThroughContainer($from, originalDepth, true) ||
@@ -165,10 +188,10 @@ export function listSelectedLines(listType) {
         if (!canWrap && !canSplitListStart(state, originalRange)) return false;
         if (canWrap && !dispatch) return true;
 
-        const split = splitSelectedLines(state, $end, originalRange);
+        const split = splitSelectedLines(state, $to, originalRange);
         if (!split && !canWrap) return false;
         const tr = split || state.tr;
-        const mapped = split && mapSelectedLines(tr, selection, $end);
+        const mapped = split && mapSelectedLines(tr, selection, $to, $from);
         const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
         if (!range) return false;
         if (!dispatch) return wrapRangeInList(null, range, listType);
