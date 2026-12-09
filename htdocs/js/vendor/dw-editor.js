@@ -17082,13 +17082,28 @@ var DWEditor = (() => {
   // src/commands.js
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
-  function splitSelectedLines(state, listRange) {
-    const { selection, schema: schema2 } = state;
+  function endOfSelectedLines(state, forList) {
+    const { doc: doc3, schema: schema2, selection } = state;
     const { $from, $to } = selection;
+    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.type == schema2.nodes.paragraph) {
+      const previous = Selection.findFrom(doc3.resolve($to.before()), -1, true);
+      if (previous && previous.to >= $from.pos)
+        return previous.$to;
+    }
+    if (forList && selection instanceof AllSelection && doc3.lastChild.type == schema2.nodes.paragraph) {
+      const last = doc3.lastChild.lastChild;
+      if (last && last.type == schema2.nodes.hard_break && !last.attrs.extra)
+        return doc3.resolve($to.pos - 2);
+    }
+    return $to;
+  }
+  function splitSelectedLines(state, $end, listRange) {
+    const { selection, schema: schema2 } = state;
+    const { $from } = selection;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection))
       return null;
     const paragraphs = [];
-    state.doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+    state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
       if (!node.isTextblock)
         return !listRange || parent != listRange.parent;
       if (node.type == schema2.nodes.paragraph)
@@ -17098,7 +17113,7 @@ var DWEditor = (() => {
     let tr = null;
     for (const { node: paragraph, start } of paragraphs.reverse()) {
       const first = Math.max(0, $from.pos - start);
-      const last = Math.max(first, $to.pos - start - 1);
+      const last = Math.max(first, $end.pos - start - 1);
       const breaks = [];
       let before, after;
       paragraph.forEach((node, offset) => {
@@ -17130,29 +17145,50 @@ var DWEditor = (() => {
           tr.delete(pos, pos + 1);
       }
     }
-    if (!tr || selection instanceof AllSelection)
-      return tr;
-    const from2 = tr.mapping.map($from.pos, 1);
-    const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
-    return tr.setSelection(TextSelection.create(
-      tr.doc,
-      selection.anchor <= selection.head ? from2 : to,
-      selection.anchor <= selection.head ? to : from2
-    ));
+    return tr;
+  }
+  function mapSelectedLines(tr, selection, $end) {
+    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+    const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
+    if (selection instanceof TextSelection) {
+      const forward = selection.anchor <= selection.head;
+      tr.setSelection(new TextSelection(forward ? $from : $to, forward ? $to : $from));
+    }
+    return { $from, $to };
+  }
+  function canSplitListStart(state, range) {
+    const { schema: schema2, selection } = state;
+    const { $from } = selection;
+    if (!(selection instanceof TextSelection) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || $from.parent.type != schema2.nodes.paragraph)
+      return false;
+    for (let i = 0; i < $from.index(); i++) {
+      if ($from.parent.child(i).type == schema2.nodes.hard_break)
+        return true;
+    }
+    return false;
   }
   function listSelectedLines(listType) {
     return (state, dispatch) => {
-      const { $from, $to } = state.selection;
-      const originalRange = $from.blockRange($to);
-      if (!originalRange || !wrapRangeInList(null, originalRange, listType))
+      const { selection } = state;
+      const $end = endOfSelectedLines(state, true);
+      const originalRange = selection.$from.blockRange($end);
+      if (!originalRange)
         return false;
-      if (!dispatch)
+      const canWrap = wrapRangeInList(null, originalRange, listType);
+      if (!canWrap && !canSplitListStart(state, originalRange))
+        return false;
+      if (canWrap && !dispatch)
         return true;
-      const split2 = splitSelectedLines(state, originalRange);
+      const split2 = splitSelectedLines(state, $end, originalRange);
+      if (!split2 && !canWrap)
+        return false;
       const tr = split2 || state.tr;
-      const range = split2 ? tr.selection.$from.blockRange(tr.selection.$to) : originalRange;
+      const mapped = split2 && mapSelectedLines(tr, selection, $end);
+      const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
       if (!range)
         return false;
+      if (!dispatch)
+        return wrapRangeInList(null, range, listType);
       const { depth, parent, startIndex, endIndex } = range;
       if (split2 && startIndex == 0 && endIndex < parent.childCount && depth >= 2 && range.$from.node(depth - 1).type.compatibleContent(listType)) {
         tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
@@ -17241,7 +17277,11 @@ var DWEditor = (() => {
         return false;
       if (!dispatch)
         return true;
-      const tr = splitSelectedLines(state) || state.tr;
+      const $end = endOfSelectedLines(state);
+      const split2 = splitSelectedLines(state, $end);
+      const tr = split2 || state.tr;
+      if (split2 || $end != state.selection.$to)
+        mapSelectedLines(tr, state.selection, $end);
       updateBlockStyle(
         tr,
         dispatch,

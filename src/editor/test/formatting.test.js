@@ -253,6 +253,26 @@ for (const [format, command, expected] of [
     });
 }
 
+test("a selection ending at the start of the next paragraph leaves that paragraph alone", () => {
+    const source = "<p>Intro<br>Chosen</p><p>Next<br>Also next</p>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Next").selection.from,
+    )));
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Chosen</li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">Chosen</p>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized("<p>Intro</p>" + selected + "<p>Next<br>Also next</p>"));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
 test("numbering after Select All gives each hard-break line its own item", () => {
     let state = EditorState.create({
         doc: importHTML(schema, "<p><strong>First</strong><br>Second</p>"),
@@ -264,6 +284,44 @@ test("numbering after Select All gives each hard-break line its own item", () =>
     const restored = run(formatted, undo);
     assert.ok(restored.doc.eq(state.doc));
     assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering after Select All skips the empty line after a trailing hard break", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<p>First<br>Second<br></p>"),
+        plugins: [history()],
+    });
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    const result = run(state, command);
+    let mouse = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    mouse = run(mouse, command);
+    assert.ok(result.doc.eq(mouse.doc));
+    assert.equal(result.doc.firstChild.childCount, 2);
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("list wrapping is available on the second hard-break line of the first list item", () => {
+    const source = "<ul><li>First<br><strong>Second</strong></li><li>Third</li></ul>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = select(state, "Second");
+    for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+        const command = listSelectedLines(schema.nodes[type]);
+        assert.equal(command(state), true);
+        const result = run(state, command);
+        assert.equal(html(result), normalized(
+            `<ul><li>First<${tag}><li><strong>Second</strong></li></${tag}></li><li>Third</li></ul>`,
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
 });
 
 test("a nested list keeps unselected hard-break lines in their original item", () => {

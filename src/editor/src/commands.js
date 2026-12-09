@@ -28,15 +28,34 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
 
+function endOfSelectedLines(state, forList) {
+    const { doc, schema, selection } = state;
+    const { $from, $to } = selection;
+    if (
+        selection instanceof TextSelection && !selection.empty &&
+        $to.parentOffset == 0 && $to.parent.type == schema.nodes.paragraph
+    ) {
+        const previous = Selection.findFrom(doc.resolve($to.before()), -1, true);
+        if (previous && previous.to >= $from.pos) return previous.$to;
+    }
+    // Match a text selection ending before the final break's empty line.
+    if (forList && selection instanceof AllSelection && doc.lastChild.type == schema.nodes.paragraph) {
+        const last = doc.lastChild.lastChild;
+        if (last && last.type == schema.nodes.hard_break && !last.attrs.extra)
+            return doc.resolve($to.pos - 2);
+    }
+    return $to;
+}
+
 // Isolate the affected lines in each selected paragraph. Leave the breaks within
 // either unselected run alone. Alignment can keep its selected run together.
-function splitSelectedLines(state, listRange) {
+function splitSelectedLines(state, $end, listRange) {
     const { selection, schema } = state;
-    const { $from, $to } = selection;
+    const { $from } = selection;
     if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
 
     const paragraphs = [];
-    state.doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+    state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
         // A list wraps its range's blocks as a whole, including any containers.
         if (!node.isTextblock) return !listRange || parent != listRange.parent;
         if (node.type == schema.nodes.paragraph) paragraphs.push({ node, start: pos + 1 });
@@ -48,7 +67,7 @@ function splitSelectedLines(state, listRange) {
     for (const { node: paragraph, start } of paragraphs.reverse()) {
         const first = Math.max(0, $from.pos - start);
         // Ending at the start of a line doesn't include that line.
-        const last = Math.max(first, $to.pos - start - 1);
+        const last = Math.max(first, $end.pos - start - 1);
         const breaks = [];
         let before, after;
         paragraph.forEach((node, offset) => {
@@ -76,27 +95,52 @@ function splitSelectedLines(state, listRange) {
             if (!node.attrs.extra) tr.delete(pos, pos + 1);
         }
     }
-    if (!tr || selection instanceof AllSelection) return tr;
-    const from = tr.mapping.map($from.pos, 1);
-    const to = tr.mapping.map($to.pos, selection.empty ? 1 : -1);
-    return tr.setSelection(TextSelection.create(
-        tr.doc,
-        selection.anchor <= selection.head ? from : to,
-        selection.anchor <= selection.head ? to : from,
-    ));
+    return tr;
+}
+
+function mapSelectedLines(tr, selection, $end) {
+    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+    const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
+    if (selection instanceof TextSelection) {
+        const forward = selection.anchor <= selection.head;
+        tr.setSelection(new TextSelection(forward ? $from : $to, forward ? $to : $from));
+    }
+    return { $from, $to };
+}
+
+// ProseMirror won't nest the first block of the first list item. A break
+// before the selection lets us wrap a later block within that same item.
+function canSplitListStart(state, range) {
+    const { schema, selection } = state;
+    const { $from } = selection;
+    if (
+        !(selection instanceof TextSelection) || range.startIndex != 0 ||
+        range.parent.type != schema.nodes.list_item || range.depth != $from.depth - 1 ||
+        $from.parent.type != schema.nodes.paragraph
+    ) return false;
+    for (let i = 0; i < $from.index(); i++) {
+        if ($from.parent.child(i).type == schema.nodes.hard_break) return true;
+    }
+    return false;
 }
 
 export function listSelectedLines(listType) {
     return (state, dispatch) => {
-        const { $from, $to } = state.selection;
-        const originalRange = $from.blockRange($to);
-        if (!originalRange || !wrapRangeInList(null, originalRange, listType)) return false;
-        if (!dispatch) return true;
+        const { selection } = state;
+        const $end = endOfSelectedLines(state, true);
+        const originalRange = selection.$from.blockRange($end);
+        if (!originalRange) return false;
+        const canWrap = wrapRangeInList(null, originalRange, listType);
+        if (!canWrap && !canSplitListStart(state, originalRange)) return false;
+        if (canWrap && !dispatch) return true;
 
-        const split = splitSelectedLines(state, originalRange);
+        const split = splitSelectedLines(state, $end, originalRange);
+        if (!split && !canWrap) return false;
         const tr = split || state.tr;
-        const range = split ? tr.selection.$from.blockRange(tr.selection.$to) : originalRange;
+        const mapped = split && mapSelectedLines(tr, selection, $end);
+        const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
         if (!range) return false;
+        if (!dispatch) return wrapRangeInList(null, range, listType);
         const { depth, parent, startIndex, endIndex } = range;
         // ProseMirror's join to the previous list item would also move the
         // blocks after this range. Nest here when those blocks must stay put.
@@ -198,7 +242,10 @@ export function setAlignment(value) {
     return (state, dispatch) => {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
-        const tr = splitSelectedLines(state) || state.tr;
+        const $end = endOfSelectedLines(state);
+        const split = splitSelectedLines(state, $end);
+        const tr = split || state.tr;
+        if (split || $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
         updateBlockStyle(
             tr,
             dispatch,
