@@ -193,7 +193,7 @@ sub index_handler {
                 return error_ml('/feeds/index.tt.invalid.notrss.text')
                     unless $content =~ m/<(\w+:)?(?:rss|feed|RDF)/;
 
-                if ($https) {
+                if ( $https && LJ::Feed::syndicated_text_fits($https) ) {
                     my ( undef, $parsed ) = LJ::SynSuck::parse_items_from_feed( $content, 1 );
                     $syn_url = $https if $parsed->{feed};
                 }
@@ -206,16 +206,12 @@ sub index_handler {
                 }
 
                 # create the feed account
-                my $synfeed = LJ::User->create_syndicated(
+                my ( $synfeed, $winner ) = LJ::User->create_syndicated(
                     user    => $acct,
                     feedurl => $syn_url
                 );
 
-                # we made sure the name was OK, not sure why we failed
-                return error_ml('/feeds/index.tt.error.unknown')
-                    unless $synfeed;
-
-                $su = LJ::Feed::synrow_select( userid => $synfeed->id );
+                $su = $winner || ( $synfeed && LJ::Feed::synrow_select( userid => $synfeed->id ) );
             }
 
         }

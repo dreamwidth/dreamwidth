@@ -772,6 +772,21 @@ sub create_view_comments {
 
 # refactored from feeds/index
 
+sub syndicated_text_fits {
+
+    # syndicated.synurl and syndicated.fuzzy_token are VARCHAR(255).
+    return !defined $_[0] || length( $_[0] ) <= 255;
+}
+
+sub synurl_owner {
+    my ( $dbh, $url ) = @_;
+
+    # A new account claims its feed URL before publishing its useridmap row.
+    return $dbh->selectrow_hashref(
+        'SELECT userid, user FROM syndicated JOIN user USING (userid) WHERE synurl=?',
+        undef, "$url" );
+}
+
 sub synrow_select {
     my %opts = @_;    # a single key => val pair
     my ( $q, $x );    # what we're looking for

@@ -32,8 +32,9 @@ my $during_fetch;    # runs while the fake request is in flight
 
     package FakeUA;
     sub new { bless {}, shift }
-    sub agent    { }
-    sub ssl_opts { }
+    sub agent       { }
+    sub ssl_opts    { }
+    sub add_handler { }
 
     sub request {
         my ( $self, $req ) = @_;

@@ -16,6 +16,7 @@ use warnings;
 use HTTP::Request::Common qw(GET POST);
 use HTTP::Response;
 use IO::Socket::INET;
+use POSIX ();
 use Plack::Test;
 use Test::More;
 
@@ -127,6 +128,17 @@ subtest 'only a local transport failure falls back to HTTP' => sub {
     };
     check_feed($feed);
     is_deeply( \@attempts, [$https], 'server HTTP error did not trigger fallback' );
+
+    local $LJ::IMPORTER_PROXY{'127.0.0.2'} = $proxy;
+    $serve = sub {
+        return HTTP::Response->new(
+            500,
+            "Can't connect to 127.0.0.2:$port",
+            [ 'Client-Warning' => 'Internal response' ]
+        );
+    };
+    check_feed($feed);
+    is_deeply( \@attempts, [$https], 'did not retry HTTPS through the proxy with HTTP validators' );
 };
 
 subtest 'private-host denial stays in force' => sub {
@@ -140,14 +152,97 @@ subtest 'private-host denial stays in force' => sub {
     is_deeply( \@sent, [], 'guard blocked the transport' );
 };
 
+subtest 'only local body-read failures trigger an HTTP retry' => sub {
+    my $listener = IO::Socket::INET->new( LocalAddr => '127.0.0.2', LocalPort => 0, Listen => 1 )
+        or die "listen: $!";
+    my $port    = $listener->sockport;
+    my @replies = (
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n<rss\r\n",
+        "HTTP/1.1 200 OK\r\nClient-Aborted: die\r\nX-Died: read timeout\r\nContent-Length: "
+            . length($rss)
+            . "\r\n\r\n"
+            . $rss,
+        "HTTP/1.1 200 OK\r\nContent-Length: 1500\r\n\r\n" . ( 'x' x 1500 ),
+    );
+    my $pid = fork // die "fork: $!";
+    unless ($pid) {
+        for my $reply (@replies) {
+            my $client = $listener->accept or POSIX::_exit(1);
+            while ( defined( my $line = <$client> ) ) { last if $line eq "\r\n"; }
+            print $client $reply;
+            close $client;
+        }
+        POSIX::_exit(0);
+    }
+    close $listener;
+
+    # Exercise LWP's real body collector against the local plain HTTP fixture.
+    my $https_protocol = LWP::Protocol::implementor('https');
+    LWP::Protocol::implementor( https => 'LWP::Protocol::http' );
+    $serve = sub { return $_[0]->uri->scheme eq 'http' ? response( 304, '' ) : undef; };
+    local $LJ::SYNSUCK_MAX_SIZE = 1;
+    my ( $feed, $http ) = seed_feed( "127.0.0.2:$port", 'http', '/body' );
+    my $https = "https://127.0.0.2:$port/body";
+    is( check_feed($feed)->{laststatus},
+        'notmodified', 'HTTP response used after the chunk read failed' );
+    is_deeply( \@attempts, [ $https, $http ], 'read failure retried exactly once' );
+    is( check_feed($feed)->{synurl},
+        $https, 'server-supplied diagnostic headers did not prevent the upgrade' );
+    is_deeply( \@attempts, [$https], 'server-supplied diagnostic headers did not trigger a retry' );
+    LJ::get_db_writer()
+        ->do( 'UPDATE syndicated SET synurl=? WHERE userid=?', undef, $http, $feed->id );
+    is( check_feed($feed)->{laststatus}, 'toobig', 'the size limit still applies' );
+    is_deeply( \@attempts, [$https], 'size abort did not trigger a retry' );
+    LWP::Protocol::implementor( https => $https_protocol );
+    kill 'TERM', $pid;
+    waitpid $pid, 0;
+};
+
+subtest 'upgraded URLs respect the storage width' => sub {
+    $serve = sub { response( 200, $rss, ETag => '"https"' ) };
+    for my $length ( 255, 254 ) {
+        my $prefix = 'http://127.0.0.3/';
+        my ( $feed, $http ) =
+            seed_feed( '127.0.0.3', 'http', '/' . ( 'a' x ( $length - length($prefix) ) ) );
+        ( my $https = $http ) =~ s/^http:/https:/;
+        my $row = eval { check_feed($feed) };
+        ok( $row, 'completed the check' ) or do { diag($@); next; };
+        is_deeply( \@attempts, [$https], 'checked HTTPS regardless of storage width' );
+        is( $row->{laststatus}, 'ok', 'processed valid HTTPS entries' );
+        is( $row->{synurl}, $length == 254 ? $https : $http, 'wrote HTTPS only when it fit' );
+        is(
+            $row->{etag},
+            $length == 254 ? '"https"' : '"http"',
+            'kept validators for the stored scheme'
+        );
+    }
+};
+
 subtest 'URL upgrades require a valid HTTPS feed and a free URL' => sub {
     my ( $http_feed, $http ) = seed_feed( '127.0.0.3', 'http' );
-    seed_feed( '127.0.0.3', 'https', '/' . $http_feed->user );
+    my ($winner) = seed_feed( '127.0.0.3', 'https' );
+    ( my $claimed_url = $http ) =~ s/^http:/https:/;
     $serve = sub { response( 200, $rss, ETag => '"https"' ) };
-    my $row = check_feed($http_feed);
-    is( $row->{laststatus}, 'ok',     'the HTTP account still received feed entries' );
-    is( $row->{synurl},     $http,    'the HTTP account kept its URL' );
-    is( $row->{etag},       '"http"', 'the HTTP account kept its validator' );
+    my $row;
+    {
+        # Let another account claim the URL immediately before the worker's write.
+        my $db_do = \&DBI::db::do;
+        local *DBI::db::do = sub {
+            my ( $dbh, $sql ) = @_;
+            $db_do->(
+                $dbh, 'UPDATE syndicated SET synurl=? WHERE userid=?',
+                undef, $claimed_url, $winner->id
+            ) if $sql =~ /SET synurl=\?, lastmod=NULL/;
+            goto &$db_do;
+        };
+        $row = eval { check_feed($http_feed) };
+        ok( $row, 'the losing worker completed the check' ) or diag($@);
+    }
+    is( LJ::Feed::synrow_select( userid => $winner->id )->{synurl},
+        $claimed_url, 'winner kept the claimed URL' );
+    is( $row && $row->{laststatus}, 'ok',     'the HTTP account still received feed entries' );
+    is( $row && $row->{synurl},     $http,    'the HTTP account kept its URL' );
+    is( $row && $row->{etag},       '"http"', 'the HTTP account kept its validator' );
 
     my ( $feed, $url ) = seed_feed( '127.0.0.3', 'http' );
     my $target = 'http://127.0.0.3/downgraded';
@@ -168,6 +263,17 @@ subtest 'URL upgrades require a valid HTTPS feed and a free URL' => sub {
     };
     $url =~ s/^http:/https:/;
     is( check_feed($feed)->{synurl}, $url, 'an HTTPS redirect upgrades the original URL' );
+
+    my ($edited) = seed_feed( '127.0.0.3', 'http' );
+    my $replacement = 'https://127.0.0.3/replacement-' . $edited->user;
+    $serve = sub {
+        LJ::get_db_writer()->do( 'UPDATE syndicated SET synurl=? WHERE userid=?',
+            undef, $replacement, $edited->id );
+        return response( 200, $rss );
+    };
+    my $after_edit = check_feed($edited);
+    is( $after_edit->{synurl}, $replacement, 'a stale probe did not replace an edited URL' );
+    is( $after_edit->{etag},   '"http"',     'a stale probe did not overwrite polling metadata' );
 };
 
 subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub {
@@ -179,7 +285,7 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
     my $user = temp_user();
     my ( $http_feed, $http ) = seed_feed( '127.0.0.3', 'http' );
     seed_feed( '127.0.0.3', 'https', '/' . $http_feed->user );
-    my ( $https_feed, $https ) = seed_feed( '127.0.0.3', 'https' );
+    my ( $https_feed, $https ) = seed_feed( '127.0.0.3', 'https', '/' . $user->user . '#posts' );
     ( my $discovered = $https ) =~ s/^https:/http:/;
     my $page_path = '/page-' . $user->user;
     my $page_url  = "http://127.0.0.3$page_path";
@@ -250,6 +356,54 @@ subtest 'feed creation reuses direct matches and discovered HTTPS feeds' => sub 
         is( LJ::Feed::synrow_select( userid => $new->id )->{synurl},
             $new_https, 'creation stored the validated HTTPS feed URL' );
         $new->delete_and_purge_completely;
+
+        $acct = $user->user . 'y';
+        my $long_prefix = 'http://127.0.0.3/long-' . $user->user;
+        $discovered = $long_prefix . ( 'x' x ( 255 - length($long_prefix) ) );
+        $add->();
+        my $long_feed = LJ::load_user("${acct}_feed");
+        ok( $long_feed, 'created account using the HTTPS response for a maximum-width HTTP URL' );
+        if ($long_feed) {
+            my $saved = LJ::Feed::synrow_select( userid => $long_feed->id );
+            is( $saved && $saved->{synurl},
+                $discovered, 'creation kept the maximum-width HTTP URL' );
+            $long_feed->delete_and_purge_completely;
+        }
+
+        $acct = $user->user . 'z';
+        my ($winner) = seed_feed( '127.0.0.3', 'https' );
+        my $race_path = '/race-' . $user->user;
+        $discovered = "http://127.0.0.3$race_path";
+        my $page_response = $serve;
+        $serve = sub {
+            if ( $_[0]->uri->path eq $race_path ) {
+                LJ::get_db_writer()->do( 'UPDATE syndicated SET synurl=? WHERE userid=?',
+                    undef, "https://127.0.0.3$race_path", $winner->id );
+            }
+            return $page_response->(@_);
+        };
+        my $lost        = $add->();
+        my $winner_user = $winner->user;
+        like(
+            $lost->header('Location') // '',
+            qr{/circle/\Q$winner_user\E/edit},
+            'creation redirects to the account that claimed the URL during the fetch'
+        );
+        ok( !LJ::load_user("${acct}_feed"), 'the losing account released its username' );
+        $discovered = 'http://127.0.0.3/another-' . $user->user;
+        $add->();
+        my $retried = LJ::load_user("${acct}_feed");
+
+        if ($retried) {
+            my $saved = LJ::Feed::synrow_select( userid => $retried->id );
+            ( my $retried_url = $discovered ) =~ s/^http:/https:/;
+            is( $saved && $saved->{synurl},
+                $retried_url, 'the released name can create a feed for another URL' );
+            $retried->delete_and_purge_completely;
+        }
+        else {
+            fail('the released name can create a feed for another URL');
+        }
     };
 };
 

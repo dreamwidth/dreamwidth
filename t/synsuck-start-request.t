@@ -37,8 +37,9 @@ my ( $status, $body ) = ( 200, '' );
 
     package FakeUA;
     sub new { bless {}, shift }
-    sub agent    { }
-    sub ssl_opts { }
+    sub agent       { }
+    sub ssl_opts    { }
+    sub add_handler { }
 
     sub request {
         my ( $self, $req ) = @_;

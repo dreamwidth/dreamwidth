@@ -21,6 +21,7 @@ use URI;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use LJ::Utils;
+use LJ::Feed;
 use LJ::Protocol;
 use LJ::ParseFeed;
 use LJ::CleanHTML;
@@ -123,6 +124,7 @@ sub delay {
     my $backoff = $opts->{backoff} // 'escalate';
 
     my $token = defined $synurl ? DW::FeedCanonicalizer::canonicalize($synurl) : undef;
+    $token = undef unless LJ::Feed::syndicated_text_fits($token);
 
     my $dbh = LJ::get_db_writer();
 
@@ -187,6 +189,14 @@ sub max_size {
 sub feed_useragent {
     my $ua = LJ::get_useragent(@_);
     DW::Importer::Proxy->install($ua);
+    $ua->add_handler(
+        response_header => sub {
+
+            # Strip wire headers before LWP attaches its local read diagnostics.
+            $_[0]->remove_header( 'Client-Aborted', 'X-Died' );
+            return;
+        }
+    );
     return $ua;
 }
 
@@ -194,7 +204,9 @@ sub https_feed_url {
     my ($url) = @_;
     my $uri = URI->new($url);
     return unless ( $uri->scheme // '' ) eq 'http' && $uri->host;
-    return URI->new( 'https:' . $uri->canonical->opaque )->canonical;
+    my $https = $uri->canonical->clone;
+    $https->scheme('https');
+    return $https->canonical;
 }
 
 sub fetch_feed {
@@ -211,13 +223,24 @@ sub fetch_feed {
     my $error = $@;
     die $error if $error && $error !~ /^Client timed out request\b/;
 
-    return ( $ua->request($req) ) if $error || _transport_failed($res);
+    if ( $error || _transport_failed($res) ) {
+
+        # The proxy would turn a fallback to this host into another HTTPS request.
+        return ( $ua->request($req) ) unless DW::Importer::Proxy->proxy_for( $req->uri );
+        die $error if $error;
+    }
 
     return ( $res, scalar _confirmed_https_url( $res, $https ), 1 );
 }
 
 sub _transport_failed {
     my ($res) = @_;
+
+    if ( $res->is_success && ( $res->header('Client-Aborted') // '' ) eq 'die' ) {
+        my $reason = $res->header('X-Died') // '';
+        return $reason =~ /^(?:read failed:|read timeout\b|Client timed out request\b)/
+            || $reason =~ /^EOF when chunk header expected\b/;
+    }
 
     # LWP also labels the private-host guard's 403 as an internal response.
     return
@@ -390,19 +413,24 @@ sub process_content {
     my $dbh = LJ::get_db_writer();
 
     my ( $ok, $rv ) = parse_items_from_feed( $content, 20 );
-    if ( $https && $rv->{feed} ) {
-        my $other = $dbh->selectrow_hashref(
-            'SELECT userid, user FROM syndicated JOIN useridmap USING (userid) WHERE synurl=?',
-            undef, "$https" );
-        if ($other) {
+    if ( $https && $rv->{feed} && LJ::Feed::syndicated_text_fits($https) ) {
+        my $changed = $dbh->do(
+            'UPDATE syndicated SET synurl=?, lastmod=NULL, etag=NULL '
+                . 'WHERE userid=? AND BINARY synurl=?',
+            undef, "$https", $userid, $synurl
+        );
+        if ( !defined $changed ) {
+            my $error = $dbh->errstr;
+            my $other = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $https );
+            die $error unless $other && $other->{userid} != $userid;
             $log->warn(
                       "HTTPS feed URL $https already belongs to $other->{user} ($other->{userid}); "
                     . "consider merging with $user ($userid)" );
         }
         else {
-            $dbh->do( 'UPDATE syndicated SET synurl=?, lastmod=NULL, etag=NULL WHERE userid=?',
-                undef, "$https", $userid )
-                or die $dbh->errstr;
+            return if $changed == 0;    # The source changed while the probe was in flight.
+            LJ::MemCache::delete( [ $userid, "synd:$userid" ] );
+            LJ::MemCache::delete('popsyn');
             $synurl     = "$https";
             $used_probe = 0;
         }
@@ -438,7 +466,8 @@ sub process_content {
     $feed->{final_url} = $final_url->as_string
         if $final_url;
 
-    $fuzzy_token = DW::FeedCanonicalizer::canonicalize( $synurl, $feed );
+    my $new_token = DW::FeedCanonicalizer::canonicalize( $synurl, $feed );
+    $fuzzy_token = $new_token if LJ::Feed::syndicated_text_fits($new_token);
 
     my @items = @{ $rv->{items} };
 

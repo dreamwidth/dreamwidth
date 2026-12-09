@@ -20,6 +20,7 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use Carp qw/ confess /;
 use LJ::DB;
+use LJ::Feed;
 use LJ::Identity;
 
 use DW::Pay;
@@ -84,6 +85,26 @@ sub create {
 
     my $userid = $dbh->{'mysql_insertid'};
     return $err->('Failed to get userid') unless $userid;
+
+    if ( $journaltype eq 'Y' && $opts{feedurl} ) {
+
+        # Claim the URL before initializing or caching the account. A losing
+        # claim has only the username reservation to undo.
+        my $claimed =
+            $dbh->do( 'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
+            undef, $userid, $opts{feedurl} );
+        unless ($claimed) {
+            my $error  = $dbh->errstr;
+            my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
+            die $error unless $winner && $winner->{userid} != $userid;
+
+            $dbh->do( 'DELETE FROM user WHERE userid=? AND user=?', undef, $userid, $username )
+                or die $dbh->errstr;
+            LJ::MemCache::delete("uidof:$username");
+            LJ::MemCache::delete( [ $userid, "userid:$userid" ] );
+            return wantarray ? ( undef, $winner ) : undef;
+        }
+    }
 
     $dbh->do( 'INSERT INTO useridmap (userid, user) VALUES (?, ?)', undef, $userid, $username );
     return $err->( 'Database error: ', $dbh->errstr ) if $dbh->err;
@@ -284,12 +305,8 @@ sub create_syndicated {
     $opts{cluster}     = LJ::DB::new_account_cluster();
     $opts{journaltype} = "Y";
 
-    my $u = LJ::User->create(%opts) or return;
-
-    my $dbh = LJ::get_db_writer();
-    $dbh->do( "INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())",
-        undef, $u->id, $opts{feedurl} );
-    die $dbh->errstr if $dbh->err;
+    my ( $u, $winner ) = LJ::User->create(%opts);
+    return wantarray ? ( undef, $winner ) : undef unless $u;
 
     my $remote = LJ::get_remote();
     LJ::statushistory_add( $u, $remote, "synd_create", "acct: " . $u->user );
