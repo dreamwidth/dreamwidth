@@ -1526,14 +1526,17 @@ table.month td.day-has-entries p:hover { border: 1px solid; }
     padding: 2px;
     }
 
-@media $small_media_query {
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
     #canvas { margin: 0 8px; }
     #content, #secondary-container, #tertiary-container { margin: 0; }
     #header-canvas { margin: 0 8px; }
     h2#subtitle { margin-left: 8px; }
     h2#pagetitle { margin-left: 16px; }
     #footer .module-wrapper { margin-right: 8px; }
+}
 
+@media $small_media_query {
     .entry, .comment { padding: 12px; }
     .comment-wrapper { min-width: 0; }
 

@@ -219,7 +219,9 @@ body {
     }
 
 #canvas { position: relative; 
- float: left; width: 100%; /*asinine IE7 hack to keep left sidebar from sliding under #primary when #canvas is relative*/  }
+    float: left;
+    width: calc(100% - 2 * $*margins_size$*margins_unit);
+}
 
 
 /* header */
@@ -515,12 +517,15 @@ $navlinks_css
 
 $userpic_css
 
-@media $small_media_query {
-    #canvas { margin-inline: 0; }
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
+    #canvas { margin-inline: 0; width: 100%; }
     #content { padding-inline: .5em; }
-    #primary { width: auto; margin-inline: 0; }
     #header #journaltitles-container { margin: .75em .5em 1em; }
+}
 
+@media $small_media_query {
+    #primary { width: auto; margin-inline: 0; }
     .has-userpic .entry .contents .userpic,
     .has-userpic .comment .contents .userpic { margin-top: 0; }
 

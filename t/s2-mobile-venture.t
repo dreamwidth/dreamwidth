@@ -70,7 +70,8 @@ sub stylesheet {
 sub extract_narrow_rules {
     my ( $css, $breakpoint ) = @_;
     my $query = qr{
-        ^\@media\ only\ screen\ and\ \(max-width:\ \Q$breakpoint\E\)\s*\{
+        ^\@media\ only\ screen\ and\ \(max-width:\ \Q$breakpoint\E\)
+        (?:\ and\ \(max-width:\ 64em\))?\s*\{
             ((?:[^{}]*\{[^{}]*\})*)
         \s*\}\n
     }mx;
@@ -91,8 +92,8 @@ my $venture = read_style('venture/layout.s2');
 load_style_layer( 2, 'layout', $venture );
 
 my %desktop_sha = (
-    'layout defaults'     => 'c0076e6cba871c2fc4fd7ac24ddc49e505acd97c57196496e1e1bc7518c1fe87',
-    'venture/radiantaqua' => '44647800600e869b647088abaeff6081981d7e9d66dad8618fa165fb3b1595d6',
+    'layout defaults'     => '2f4c48294f003f5d3ae6f640f80947384a64dca4ad18ec2c1f8131733d8f6ffb',
+    'venture/radiantaqua' => '690b21036ceed8beacc3f01d51c7a92aefe702c7726ac0a3f18fea23fcf381be',
 );
 my %themes = ( 'layout defaults' => [] );
 my $id     = 2;
@@ -110,7 +111,7 @@ is_deeply(
 for my $theme ( sort keys %themes ) {
     my $css   = stylesheet( @{ $themes{$theme} } );
     my $rules = extract_narrow_rules( \$css, '54em' );
-    is( sha256_hex($css), $desktop_sha{$theme}, "$theme desktop CSS is unchanged" );
+    is( sha256_hex($css), $desktop_sha{$theme}, "$theme desktop CSS matches the expected output" );
     like( $css, qr/\@media only screen and \(min-width: 54em\)/,
         "$theme retains its medium query" );
     ok( exists $rules->{'#content'}, "$theme has a 54em narrow query" );
@@ -190,6 +191,24 @@ like(
 ok( !exists $rules->{'.comment-thread > .dwexpcomment'}, 'leaves responsive indentation alone' );
 like( $rules->{'.entry .metatime_wrapper'} // '',
     qr/left:\s*auto;/, 'left-side userpic setting does not offset the date out of the header' );
+
+load_style_layer( ++$id, 'user', <<'S2' );
+layerinfo type = "user";
+set sidebar_width = "35em";
+set margins_size = "64";
+set margins_unit = "px";
+S2
+$css = stylesheet($id);
+like(
+    $css,
+    qr/\@media only screen and \(max-width: 105em\) and \(max-width: 64em\) \{\s*#canvas/,
+    'wide sidebars cannot make phone gutters apply on desktop'
+);
+like(
+    $css,
+qr/\@media only screen and \(min-width: 64em\) \{\s*[^{}]+, #content \{\s*padding-inline: 64px;/,
+    'desktop content uses the configured margins while wide sidebars are stacked'
+);
 
 ok( load_style_layer( ++$id, 'layout', read_style('core2base/layout.s2') . $venture ),
     'Venture also compiles with Core2 Base prepended' );

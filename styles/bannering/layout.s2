@@ -435,13 +435,16 @@ $navlinks_css
 #footer { text-align: right;
     padding: .5em 2em; }
 
-@media $small_media_query {
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
     #canvas { margin-inline: 0; }
     #content { margin: 1em 0 0; padding-inline: .5em; }
     #primary > .inner:first-child { padding-inline: 0; }
     #header > .inner:first-child { padding-inline: 0; }
     #header .module-navlinks { margin-bottom: 0; padding-inline: .5em; }
+}
 
+@media $small_media_query {
     .has-userpic .entry .header,
     .has-userpic .comment .header { margin-inline: 0; }
 

@@ -65,13 +65,18 @@ for my $layout (qw(bannering basicboxes)) {
         S2::Builtin::LJ::end_css($context);
     }
 
-    my ($mobile) = $css =~ /\@media\s+only\s+screen\s+and\s+\(max-width:\s*[^)]+\)\s*\{
+    my ( $gutters, $mobile ) = $css =~ /
+        \@media\ only\ screen\ and\ \(max-width:\ [^)]+\)\ and\ \(max-width:\ 64em\)\ \{
+        ([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\s*
+        \@media\ only\ screen\ and\ \(max-width:\ [^)]+\)\ \{
         ([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/x;
-    ok( defined $mobile, "$layout emits a narrow-screen stylesheet" );
+    ok( defined $gutters, "$layout limits narrow-screen gutters to the large breakpoint" );
+    ok( defined $mobile,  "$layout emits a narrow-screen stylesheet" );
     $mobile //= '';
 
     my %rules;
-    while ( $mobile =~ /([^{}]+)\{([^{}]+)\}/g ) {
+    my $narrow_rules = ( $gutters // '' ) . $mobile;
+    while ( $narrow_rules =~ /([^{}]+)\{([^{}]+)\}/g ) {
         my ( $selectors, $declarations ) = ( $1, $2 );
         for my $selector ( split /,/, $selectors ) {
             $selector =~ s/^\s+|\s+$//g;
