@@ -40,13 +40,14 @@ test("More stays open in the editor and closes on toggle, outside interaction or
 
     moreBtn.click();
     assert.equal(panel.hidden, false);
-    // Exercise document capture without invoking ProseMirror's hit-testing in jsdom.
-    view.dom.querySelector("p").dispatchEvent(new window.MouseEvent("mousedown"));
+    view.dom.querySelector("p").dispatchEvent(new window.MouseEvent("click"));
     assert.equal(panel.hidden, false, "clicking in the text keeps the panel open");
     moreBtn.click();
     assert.equal(panel.hidden, true, "the toggle closes the panel");
     moreBtn.click();
     textarea.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+    assert.equal(panel.hidden, false, "pressing outside doesn't move the click target");
+    textarea.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
     assert.equal(panel.hidden, true, "clicking outside the editor closes the panel");
 
     moreBtn.click();

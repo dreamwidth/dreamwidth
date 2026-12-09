@@ -785,7 +785,7 @@ export function buildToolbar(schema, strings, pageOptions) {
     function closeMore() {
         morePanel.hidden = true;
         moreBtn.setAttribute("aria-expanded", "false");
-        document.removeEventListener("mousedown", onOutsideMore, true);
+        document.removeEventListener("click", onOutsideMore, true);
     }
     moreBtn.addEventListener("mousedown", (e) => e.preventDefault());
     moreBtn.addEventListener("click", (e) => {
@@ -793,7 +793,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         if (!morePanel.hidden) return closeMore();
         morePanel.hidden = false;
         moreBtn.setAttribute("aria-expanded", "true");
-        document.addEventListener("mousedown", onOutsideMore, true);
+        document.addEventListener("click", onOutsideMore, true);
     });
     // Completed commands close the panel. Keep it open for menus and
     // dialogs so their controls stay available while they're in use.

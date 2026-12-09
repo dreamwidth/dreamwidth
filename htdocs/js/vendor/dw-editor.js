@@ -19494,7 +19494,7 @@ var DWEditor = (() => {
     function closeMore() {
       morePanel.hidden = true;
       moreBtn.setAttribute("aria-expanded", "false");
-      document.removeEventListener("mousedown", onOutsideMore, true);
+      document.removeEventListener("click", onOutsideMore, true);
     }
     moreBtn.addEventListener("mousedown", (e) => e.preventDefault());
     moreBtn.addEventListener("click", (e) => {
@@ -19503,7 +19503,7 @@ var DWEditor = (() => {
         return closeMore();
       morePanel.hidden = false;
       moreBtn.setAttribute("aria-expanded", "true");
-      document.addEventListener("mousedown", onOutsideMore, true);
+      document.addEventListener("click", onOutsideMore, true);
     });
     morePanel.addEventListener("click", (e) => {
       const button = e.target.closest("button");
