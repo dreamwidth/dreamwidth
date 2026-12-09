@@ -222,9 +222,17 @@ function print_stylesheet () {
 var string medium_media_query = generate_medium_media_query();
 
 var string header_background_height;
+    var string header_background_min_height;
     if ($*image_background_header_height > 0) {
-        $header_background_height = """
-            height: """ + $*image_background_header_height + """px;""";
+        if ($*image_foreground_header_url != "" and
+            ($*image_foreground_header_position == "before" or $*image_foreground_header_position == "after")) {
+            $header_background_min_height = """
+                height: auto;
+                min-height: """ + $*image_background_header_height + """px;""";
+        } else {
+            $header_background_height = """
+                height: """ + $*image_background_header_height + """px;""";
+        }
     }
 
 var string headerimage_area_height;
@@ -380,6 +388,7 @@ body {
 #header {
     padding:0;
     overflow:hidden;
+    $header_background_min_height
     $headerimage_area_height
     }
 

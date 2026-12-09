@@ -184,6 +184,7 @@ function print_stylesheet () {
     
     html body {
         margin-top: 0;
+        margin-inline: 0;
         padding-top: 0;        
     }
 
