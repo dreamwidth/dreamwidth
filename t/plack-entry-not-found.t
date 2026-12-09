@@ -291,6 +291,8 @@ with_fake_memcache {
 
             my $missing = $get->( $public->url . "?$route=$missing_comment" );
             is( $missing->code, 404, "$route: missing comment is unavailable" );
+            like( $missing->header('Cache-Control') // '',
+                qr/\bno-store\b/, "$route: unavailable comment response cannot be stored" );
             like( $missing->content, qr{href="\Q$comments_url\E"},
                 "$route: unavailable comment offers the entry's comments" );
             my $reference = normalized( $missing->content );
@@ -310,8 +312,51 @@ with_fake_memcache {
                 "$route: the visible comment is rendered" );
         }
 
+        my $staff = temp_user();
+        ok( $staff->grant_priv( canview => '*' ), 'staff viewer can use viewall' );
+        my $dbh        = LJ::get_db_writer();
+        my $audit_rows = sub {
+            return $dbh->selectcol_arrayref(
+"SELECT notes FROM statushistory WHERE userid = ? AND adminid = ? AND shtype = 'viewall'",
+                undef, $owner->id, $staff->id
+            );
+        };
+        $elsewhere->delete;
+        my $private_reply    = $elsewhere->reply_url;
+        my $private_comments = $private->url( anchor => 'comments' );
+        for my $viewer ( $stranger, $staff ) {
+            my $viewall = $viewer->equals($staff) ? '' : '&viewall=1';
+            my $res     = $cb->( GET "$private_reply&as=" . $viewer->user . $viewall );
+            is( $res->code, 404, 'unavailable private reply without authorized viewall is 404' );
+            unlike(
+                $res->content,
+                qr{href="\Q$private_comments\E"},
+                'unavailable private reply does not disclose the entry link'
+            );
+        }
+        is_deeply( $audit_rows->(), [], 'ordinary requests produce no privileged view audit' );
+
+        my $res = $cb->( GET "$private_reply&viewall=1&as=" . $staff->user );
+        is( $res->code, 404, 'privileged view of unavailable private reply is 404' );
+        like(
+            $res->content,
+            qr{href="\Q$private_comments\E"},
+            'privileged viewer is offered the private entry comments link'
+        );
+        my $audit_note =
+              'entry: '
+            . $owner->user
+            . ', itemid: '
+            . $private->jitemid
+            . ', statusvis: '
+            . $owner->statusvis;
+        is_deeply( $audit_rows->(), [$audit_note],
+            'privileged reply records the entry access in statushistory' );
+        $dbh->do( 'DELETE FROM statushistory WHERE userid = ? AND adminid = ?',
+            undef, $owner->id, $staff->id );
+
         $public->set_prop( opt_nocomments => 1 );
-        my $res = $get->( $deleted->thread_url );
+        $res = $get->( $deleted->thread_url );
         is( $res->code, 404, 'deleted thread is unavailable after comments are disabled' );
         like( $res->content, qr{href="\Q$comments_url\E"},
             'offer the entry even with comments disabled' );

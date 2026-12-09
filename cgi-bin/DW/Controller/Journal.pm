@@ -223,7 +223,9 @@ sub entry_not_found {
 sub comment_unavailable {
     my ( $class, $entry ) = @_;
 
-    DW::Request->get->status(404);
+    my $r = DW::Request->get;
+    $r->no_cache;
+    $r->status(404);
     return DW::Template->render_template( 'error/comment-unavailable.tt',
         { comments_url => $entry->url( anchor => 'comments' ) } );
 }
@@ -314,17 +316,17 @@ sub render {
     }
 
     # Runs before the adult interstitial, which is itself a sign that an entry exists.
-    my $reply_unavailable;
     if ( ( $mode eq 'entry' || $mode eq 'reply' ) && !$u->is_inactive ) {
         return $class->entry_not_found($u) unless $ljentry && $ljentry->correct_anum;
 
         my $canview = $GET{viewall} && $remote && $remote->has_priv('canview');
         if ( $ljentry->visible_to( $remote, $canview ) ) {
-            return $class->entry_not_found($u)
-                if $GET{edit} && !$ljentry->visible_comment( $GET{edit}, $remote );
-            $reply_unavailable =
-                $GET{replyto} && !$ljentry->visible_comment( $GET{replyto}, $remote );
-            return $class->entry_not_found($u) if $GET{edit} && $reply_unavailable;
+            if ( $GET{edit} ) {
+                for my $dtalkid ( grep { $_ } @GET{qw( edit replyto )} ) {
+                    return $class->entry_not_found($u)
+                        unless $ljentry->visible_comment( $dtalkid, $remote );
+                }
+            }
         }
         elsif ( $ljentry->security ne 'public' ) {
 
@@ -341,7 +343,6 @@ sub render {
             entry   => $ljentry
         );
         if ($type) {
-            return $class->entry_not_found($u) if $reply_unavailable;
             LJ::set_active_journal($u);
             $r->pnote( user  => $u );
             $r->pnote( entry => $ljentry ) if $ljentry;
@@ -350,8 +351,6 @@ sub render {
                 uri => DW::Logic::AdultContent->adult_interstitial_path( type => $type ) );
         }
     }
-
-    return $class->comment_unavailable($ljentry) if $reply_unavailable;
 
     # Journal rendering shares the native request with the controller.
     my $handle_with_siteviews = 0;

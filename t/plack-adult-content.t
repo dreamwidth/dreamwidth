@@ -32,6 +32,9 @@ $date =~ s!-!/!g;
 my $name       = $owner->user;
 my $eid        = $entry->ditemid;
 my $reply_to   = $entry->t_enter_comment( u => $owner )->dtalkid;
+my $deleted    = $entry->t_enter_comment( u => $owner );
+my $deleted_id = $deleted->dtalkid;
+$deleted->delete;
 my $base       = "http://localhost/users/$name";
 my $logic      = 'DW::Logic::AdultContent';
 my $comm       = temp_comm();
@@ -62,9 +65,10 @@ with_fake_memcache {
             unlike( $res->content, qr/JOURNAL_RENDERED/, 'maintainer rating is enforced' );
         }
         for my $path (
-            "/$eid.html",                   "/$eid.html?style=site",
-            "/$eid.html?format=light",      "/$eid.html?mode=reply",
-            "/$eid.html?replyto=$reply_to", "/$date/age-restriction-test.html"
+            "/$eid.html",                    "/$eid.html?style=site",
+            "/$eid.html?format=light",       "/$eid.html?mode=reply",
+            "/$eid.html?replyto=$reply_to",  "/$date/age-restriction-test.html",
+            "/$eid.html?thread=$deleted_id", "/$eid.html?replyto=$deleted_id",
             )
         {
             my $before = $renders;

@@ -83,7 +83,6 @@ sub ReplyPage {
     my $replyto = $s2entry;
     my $editid  = $get->{edit} ? $get->{edit} : 0;
     my $parpost;
-    my $parentcomment;
 
     my $comment;
     my %comment_values;
@@ -127,7 +126,15 @@ sub ReplyPage {
     }
 
     if ($replytoid) {
-        my $re_talkid = int( $replytoid >> 8 );
+        my $parentcomment = $entry->visible_comment( $replytoid, $remote );
+        unless ($parentcomment) {
+            return LJ::S2::EntryPage_not_found( $u, $opts ) if $editid;
+            $opts->{comment_unavailable} = 1;
+            $opts->{handler_return}      = 404;
+            return;
+        }
+
+        my $re_talkid = $parentcomment->jtalkid;
         my $dtalkid   = $re_talkid * 256 + $entry->anum;
 
         # FIXME: Why are we loading the comment manually when we do LJ::Comment->new below
@@ -142,9 +149,7 @@ sub ReplyPage {
             $parpost = $db->selectrow_hashref($sql);
             last if $parpost;
         }
-        my $parentcomment = LJ::Comment->new( $u, jtalkid => $re_talkid );
-        return LJ::S2::EntryPage_not_found( $u, $opts )
-            unless $parpost && $entry->visible_comment( $replytoid, $remote );
+        return LJ::S2::EntryPage_not_found( $u, $opts ) unless $parpost;
 
         if ( $parpost->{'state'} eq 'F' ) {
 
