@@ -19424,12 +19424,15 @@ var DWEditor = (() => {
     dom.className = "dw-editor-toolbar";
     dom.setAttribute("role", "toolbar");
     dom.setAttribute("aria-label", strings.toolbarLabel);
+    const row = document.createElement("div");
+    row.className = "dw-editor-toolbar-row";
+    dom.appendChild(row);
     const updaters = [];
     let currentView = null;
     function addGroup() {
       const group2 = document.createElement("span");
       group2.className = "dw-editor-toolbar-group";
-      dom.appendChild(group2);
+      row.appendChild(group2);
       return group2;
     }
     function addButton(group2, spec) {
@@ -19901,20 +19904,19 @@ var DWEditor = (() => {
     moreBtn.className = "dw-editor-button dw-editor-more-button";
     moreBtn.title = strings.more;
     moreBtn.setAttribute("aria-label", strings.more);
-    moreBtn.setAttribute("aria-haspopup", "true");
     moreBtn.setAttribute("aria-expanded", "false");
     moreBtn.innerHTML = "&#8943;";
     more.appendChild(moreBtn);
-    dom.appendChild(more);
+    row.appendChild(more);
     const morePanel = document.createElement("div");
     morePanel.className = "dw-editor-more-panel";
     morePanel.hidden = true;
     dom.appendChild(morePanel);
-    const groups = Array.from(dom.children).filter(
+    const groups = Array.from(row.children).filter(
       (el) => el.classList.contains("dw-editor-toolbar-group")
     );
     function onOutsideMore(e) {
-      if (more.contains(e.target) || morePanel.contains(e.target))
+      if (dom.contains(e.target) || currentView && currentView.dom.contains(e.target))
         return;
       if (e.target.closest && e.target.closest("dialog, [role=dialog], .dw-editor-dialog-backdrop, .reveal-modal-bg"))
         return;
@@ -19923,7 +19925,7 @@ var DWEditor = (() => {
     function closeMore() {
       morePanel.hidden = true;
       moreBtn.setAttribute("aria-expanded", "false");
-      document.removeEventListener("mousedown", onOutsideMore, true);
+      document.removeEventListener("click", onOutsideMore, true);
     }
     moreBtn.addEventListener("mousedown", (e) => e.preventDefault());
     moreBtn.addEventListener("click", (e) => {
@@ -19932,7 +19934,7 @@ var DWEditor = (() => {
         return closeMore();
       morePanel.hidden = false;
       moreBtn.setAttribute("aria-expanded", "true");
-      document.addEventListener("mousedown", onOutsideMore, true);
+      document.addEventListener("click", onOutsideMore, true);
     });
     morePanel.addEventListener("click", (e) => {
       const button = e.target.closest("button");
@@ -19949,19 +19951,18 @@ var DWEditor = (() => {
       moreBtn.focus();
     });
     function overflows() {
-      const inBar = groups.filter((g) => g.parentNode == dom);
+      const inBar = groups.filter((g) => g.parentNode == row);
       if (!inBar.length)
         return false;
-      const box = dom.getBoundingClientRect();
-      const pad = parseFloat(window.getComputedStyle(dom).paddingRight) || 0;
+      const box = row.getBoundingClientRect();
       const moreWidth = more.hidden ? 0 : more.getBoundingClientRect().width + 2;
-      return inBar[inBar.length - 1].getBoundingClientRect().right > box.right - pad - moreWidth + 0.5;
+      return inBar[inBar.length - 1].getBoundingClientRect().right > box.right - moreWidth + 0.5;
     }
     function layout() {
-      groups.forEach((g) => dom.insertBefore(g, more));
+      groups.forEach((g) => row.insertBefore(g, more));
       more.hidden = true;
       const wrap2 = !!(wide && wide.matches);
-      dom.classList.toggle("dw-editor-toolbar-wrap", wrap2);
+      row.classList.toggle("dw-editor-toolbar-wrap", wrap2);
       if (wrap2 || !overflows())
         return closeMore();
       more.hidden = false;
@@ -19969,7 +19970,7 @@ var DWEditor = (() => {
         morePanel.insertBefore(groups[i], morePanel.firstChild);
     }
     if (typeof ResizeObserver == "function") {
-      new ResizeObserver(() => layout()).observe(dom);
+      new ResizeObserver(() => layout()).observe(row);
     } else {
       const onResize = () => {
         if (!document.contains(dom))

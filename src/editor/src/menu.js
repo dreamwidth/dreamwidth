@@ -251,13 +251,17 @@ export function buildToolbar(schema, strings, pageOptions) {
     dom.setAttribute("role", "toolbar");
     dom.setAttribute("aria-label", strings.toolbarLabel);
 
+    const row = document.createElement("div");
+    row.className = "dw-editor-toolbar-row";
+    dom.appendChild(row);
+
     const updaters = [];
     let currentView = null;
 
     function addGroup() {
         const group = document.createElement("span");
         group.className = "dw-editor-toolbar-group";
-        dom.appendChild(group);
+        row.appendChild(group);
         return group;
     }
 
@@ -762,26 +766,23 @@ export function buildToolbar(schema, strings, pageOptions) {
     moreBtn.className = "dw-editor-button dw-editor-more-button";
     moreBtn.title = strings.more;
     moreBtn.setAttribute("aria-label", strings.more);
-    moreBtn.setAttribute("aria-haspopup", "true");
     moreBtn.setAttribute("aria-expanded", "false");
     moreBtn.innerHTML = "&#8943;";
     more.appendChild(moreBtn);
-    dom.appendChild(more);
-    // The panel hangs from the toolbar itself, not the button, so it's
-    // never wider than the editor.
+    row.appendChild(more);
     const morePanel = document.createElement("div");
     morePanel.className = "dw-editor-more-panel";
     morePanel.hidden = true;
     dom.appendChild(morePanel);
 
-    const groups = Array.from(dom.children).filter((el) =>
+    const groups = Array.from(row.children).filter((el) =>
         el.classList.contains("dw-editor-toolbar-group")
     );
 
     // A click in a dialog (the editor's own, or the page's image modal)
     // doesn't close the panel: a dialog opened from it comes back to it.
     function onOutsideMore(e) {
-        if (more.contains(e.target) || morePanel.contains(e.target)) return;
+        if (dom.contains(e.target) || (currentView && currentView.dom.contains(e.target))) return;
         if (
             e.target.closest &&
             e.target.closest("dialog, [role=dialog], .dw-editor-dialog-backdrop, .reveal-modal-bg")
@@ -792,7 +793,7 @@ export function buildToolbar(schema, strings, pageOptions) {
     function closeMore() {
         morePanel.hidden = true;
         moreBtn.setAttribute("aria-expanded", "false");
-        document.removeEventListener("mousedown", onOutsideMore, true);
+        document.removeEventListener("click", onOutsideMore, true);
     }
     moreBtn.addEventListener("mousedown", (e) => e.preventDefault());
     moreBtn.addEventListener("click", (e) => {
@@ -800,12 +801,10 @@ export function buildToolbar(schema, strings, pageOptions) {
         if (!morePanel.hidden) return closeMore();
         morePanel.hidden = false;
         moreBtn.setAttribute("aria-expanded", "true");
-        document.addEventListener("mousedown", onOutsideMore, true);
+        document.addEventListener("click", onOutsideMore, true);
     });
-    // A button used from the panel closes it, so it doesn't sit over the
-    // text; one that opens a menu (alignment, tables) leaves it open for
-    // that menu, whose items close it in turn. One that opens a dialog
-    // leaves it open too, for when the dialog is done.
+    // Completed commands close the panel. Keep it open for menus and
+    // dialogs so their controls stay available while they're in use.
     morePanel.addEventListener("click", (e) => {
         const button = e.target.closest("button");
         if (!button || button.classList.contains("dw-editor-dropdown-button")) return;
@@ -821,25 +820,24 @@ export function buildToolbar(schema, strings, pageOptions) {
     // Measured from the groups themselves: an open menu hanging past the
     // edge mustn't count.
     function overflows() {
-        const inBar = groups.filter((g) => g.parentNode == dom);
+        const inBar = groups.filter((g) => g.parentNode == row);
         if (!inBar.length) return false;
-        const box = dom.getBoundingClientRect();
-        const pad = parseFloat(window.getComputedStyle(dom).paddingRight) || 0;
+        const box = row.getBoundingClientRect();
         const moreWidth = more.hidden ? 0 : more.getBoundingClientRect().width + 2;
-        return inBar[inBar.length - 1].getBoundingClientRect().right > box.right - pad - moreWidth + 0.5;
+        return inBar[inBar.length - 1].getBoundingClientRect().right > box.right - moreWidth + 0.5;
     }
     function layout() {
-        groups.forEach((g) => dom.insertBefore(g, more));
+        groups.forEach((g) => row.insertBefore(g, more));
         more.hidden = true;
         const wrap = !!(wide && wide.matches);
-        dom.classList.toggle("dw-editor-toolbar-wrap", wrap);
+        row.classList.toggle("dw-editor-toolbar-wrap", wrap);
         if (wrap || !overflows()) return closeMore();
         more.hidden = false;
         for (let i = groups.length - 1; i > 1 && overflows(); i--)
             morePanel.insertBefore(groups[i], morePanel.firstChild);
     }
     if (typeof ResizeObserver == "function") {
-        new ResizeObserver(() => layout()).observe(dom);
+        new ResizeObserver(() => layout()).observe(row);
     } else {
         // Older browsers: lay out once the toolbar is on the page, and again
         // when the window changes size, until the editor is gone.
