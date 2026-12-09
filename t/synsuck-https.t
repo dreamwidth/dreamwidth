@@ -130,6 +130,21 @@ subtest 'only a local transport failure falls back to HTTP' => sub {
     is( $row->{laststatus}, 'notmodified', 'fallback response completed the check' );
     is( $row->{synurl},     $http,         'stored URL stayed HTTP' );
 
+    for my $error ( 'Header read failed: Connection reset',
+        'Entity body read failed: Connection reset' )
+    {
+        $serve = sub {
+            return response( 304, '' ) if $_[0]->uri->scheme eq 'http';
+            return HTTP::Response->new( 500, $error, [ 'Client-Warning' => 'Internal response' ] )
+                if $error =~ /^Header/;
+            my $res = response( 200, '' );
+            $res->{feed_read_error} = $error;
+            return $res;
+        };
+        is( check_feed($feed)->{laststatus}, 'notmodified', "$error used the HTTP response" );
+        is_deeply( \@attempts, [ $https, $http ], "$error retried once" );
+    }
+
     $serve = sub {
         my $res = response( 500, 'Server error', 'Client-Warning' => 'Internal response' );
         $res->message("Can't connect to 127.0.0.2:$port");

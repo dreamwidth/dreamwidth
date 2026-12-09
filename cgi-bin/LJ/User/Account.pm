@@ -316,7 +316,7 @@ sub delete_and_purge_completely {
     # FIXME: delete from global tables
     my $dbh = LJ::get_db_writer();
 
-    my @tables = qw(user useridmap userusage reluser priv_map infohistory email password);
+    my @tables = qw(useridmap userusage reluser priv_map infohistory email password);
     foreach my $table (@tables) {
         $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $u->id ) or die $dbh->errstr;
     }
@@ -332,6 +332,9 @@ sub delete_and_purge_completely {
         if $u->is_syndicated;
 
     my ( $userid, $username ) = ( $u->id, $u->user );
+
+    # Keep the name reserved until cleanup of its other records is done.
+    $dbh->do( "DELETE FROM user WHERE userid=?", undef, $userid ) or die $dbh->errstr;
     LJ::MemCache::delete("uidof:$username");
     LJ::memcache_kill( $userid, 'userid' );
     DW::Cache->request->remove( 'user_name', $username );

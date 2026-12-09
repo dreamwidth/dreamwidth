@@ -141,8 +141,8 @@ sub feedping_handler {
     foreach my $url (@feeds) {
         my $feed = LJ::Feed::synrow_for_url( $url, $dbh ) or next;
         $updated = 1
-            if $dbh->do( "UPDATE syndicated SET checknext=NOW(), failcount=0 WHERE synurl=?",
-            undef, $feed->{synurl} ) > 0;
+            if $dbh->do( "UPDATE syndicated SET checknext=NOW(), failcount=0 WHERE userid=?",
+            undef, $feed->{userid} ) > 0;
     }
 
     return $out->("Thanks! We'll get to it soon.")

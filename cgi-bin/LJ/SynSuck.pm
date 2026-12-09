@@ -263,7 +263,8 @@ sub _transport_failed {
         return   if ( $res->{feed_abort} // '' ) eq 'max_size';
         return 1 if $res->{feed_short_body};
         my $reason = $res->{feed_read_error} // '';
-        return $reason =~ /^(?:read failed:|read timeout\b|Client timed out request\b)/
+        return $reason =~
+            /^(?:(?:Entity body )?read failed:|read timeout\b|Client timed out request\b)/
             || $reason =~ /^EOF when chunk header expected\b/;
     }
 
@@ -274,7 +275,7 @@ sub _transport_failed {
         && ( $res->header('Client-Warning') // '' ) eq 'Internal response';
     return $res->message =~ /^
         (?: Can't[ ]connect[ ]to[ ] | SSL[ ]upgrade[ ]failed: | Client[ ]timed[ ]out[ ]request\b
-          | read[ ]timeout\b | (?:Status[ ]line[ ])?read[ ]failed: | write[ ]failed:
+          | read[ ]timeout\b | (?:(?:Status[ ]line|Header|Entity[ ]body)[ ])?read[ ]failed: | write[ ]failed:
           | Server[ ]closed[ ]connection[ ]without[ ]sending[ ]any[ ]data[ ]back\b )/x;
 }
 
