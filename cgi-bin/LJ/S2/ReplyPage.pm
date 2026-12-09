@@ -35,6 +35,21 @@ sub ReplyPage {
         return;
     }
 
+    return unless $entry;
+    return if $opts->{'handler_return'} || $opts->{'redir'} || $opts->{internal_redir};
+
+    my $replytoid = $get->{replyto} || 0;
+    my $editid    = $get->{edit}    || 0;
+    my $parentcomment;
+    if ( $replytoid && !$editid ) {
+        $parentcomment = $entry->visible_comment( $replytoid, $remote );
+        unless ($parentcomment) {
+            $opts->{comment_unavailable} = 1;
+            $opts->{handler_return}      = 404;
+            return;
+        }
+    }
+
     # read-only users can't comment anywhere
     if ( $remote && $remote->is_readonly ) {
         $opts->{readonlyremote} = 1;
@@ -47,12 +62,7 @@ sub ReplyPage {
         return;
     }
 
-    return if $opts->{'handler_return'};
-    return if $opts->{'redir'};
-    return if $opts->{internal_redir};
-
-    my $ditemid   = $entry->ditemid;
-    my $replytoid = $get->{replyto} ? $get->{replyto} : 0;
+    my $ditemid = $entry->ditemid;
 
     # canonical link to the entry or comment thread
     $p->{head_content} .= LJ::canonical_link( $entry->url, $replytoid );
@@ -81,7 +91,6 @@ sub ReplyPage {
 
     # setup the replying item
     my $replyto = $s2entry;
-    my $editid  = $get->{edit} ? $get->{edit} : 0;
     my $parpost;
 
     my $comment;
@@ -126,13 +135,8 @@ sub ReplyPage {
     }
 
     if ($replytoid) {
-        my $parentcomment = $entry->visible_comment( $replytoid, $remote );
-        unless ($parentcomment) {
-            return LJ::S2::EntryPage_not_found( $u, $opts ) if $editid;
-            $opts->{comment_unavailable} = 1;
-            $opts->{handler_return}      = 404;
-            return;
-        }
+        $parentcomment ||= $entry->visible_comment( $replytoid, $remote );
+        return LJ::S2::EntryPage_not_found( $u, $opts ) unless $parentcomment;
 
         my $re_talkid = $parentcomment->jtalkid;
         my $dtalkid   = $re_talkid * 256 + $entry->anum;

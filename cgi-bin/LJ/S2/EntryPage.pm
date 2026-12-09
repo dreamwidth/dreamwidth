@@ -647,6 +647,8 @@ sub EntryPage_entry {
         return EntryPage_not_found( $u, $opts );
     }
 
+    $opts->{authorized_viewall} = $viewsome;
+
     my $style_args = LJ::viewing_style_args(%$get);
 
     my $userpic_position = S2::get_property_value( $opts->{ctx}, 'userpics_position' );

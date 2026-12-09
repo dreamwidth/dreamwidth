@@ -220,14 +220,16 @@ sub entry_not_found {
     return DW::Routing->call( uri => '/protected' );
 }
 
+# The page builder must have checked entry access before this can disclose its URL.
 sub comment_unavailable {
-    my ( $class, $entry ) = @_;
+    my ( $class, $entry, $authorized_viewall ) = @_;
 
     my $r = DW::Request->get;
     $r->no_cache;
     $r->status(404);
+    my %view_args = $authorized_viewall ? ( viewall => 1 ) : ();
     return DW::Template->render_template( 'error/comment-unavailable.tt',
-        { comments_url => $entry->url( anchor => 'comments' ) } );
+        { comments_url => $entry->url( anchor => 'comments', style_opts => \%view_args ) } );
 }
 
 # render( user => $username, uri => $path, args => $query_string )
@@ -374,7 +376,8 @@ sub render {
 
     my $html = LJ::make_journal( $user, $mode, $remote, $opts );
 
-    return $class->comment_unavailable($ljentry) if $opts->{comment_unavailable};
+    return $class->comment_unavailable( $ljentry, $opts->{authorized_viewall} )
+        if $opts->{comment_unavailable};
 
     # After-journal hooks
     LJ::Hooks::run_hooks( "after_journal_content_created", $opts, \$html )

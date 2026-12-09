@@ -273,7 +273,7 @@ with_fake_memcache {
         }
         my $page = LJ::S2::EntryPage( $u, $remote, $opts );
         return unless $page;
-        return join '', map { $_->{text} } @{ $page->{comments} };
+        return join '', $page->{entry}->{text}, map { $_->{text} } @{ $page->{comments} };
     };
 
     test_psgi $app, sub {
@@ -312,6 +312,21 @@ with_fake_memcache {
                 "$route: the visible comment is rendered" );
         }
 
+        for my $readonly ( $stranger, $owner ) {
+            $readonly->update_self( { statusvis => 'O' } );
+            my $res = $get->( $deleted->reply_url );
+            is( $res->code, 404, 'deleted reply is unavailable even when posting is disabled' );
+            like( $res->content, qr{href="\Q$comments_url\E"},
+                'read-only route offers the entry comments for a deleted reply target' );
+            $res = $get->( $shown->reply_url );
+            is( $res->code, 403, 'live reply still respects the read-only posting restriction' );
+            $readonly->update_self( { statusvis => 'V' } );
+        }
+
+        my $ordinary = $get->( $deleted->reply_url . '&viewall=1' );
+        like( $ordinary->content, qr{href="\Q$comments_url\E"},
+            'an unauthorized viewall argument is omitted from the public fallback' );
+
         my $staff = temp_user();
         ok( $staff->grant_priv( canview => '*' ), 'staff viewer can use viewall' );
         my $dbh        = LJ::get_db_writer();
@@ -336,13 +351,6 @@ with_fake_memcache {
         }
         is_deeply( $audit_rows->(), [], 'ordinary requests produce no privileged view audit' );
 
-        my $res = $cb->( GET "$private_reply&viewall=1&as=" . $staff->user );
-        is( $res->code, 404, 'privileged view of unavailable private reply is 404' );
-        like(
-            $res->content,
-            qr{href="\Q$private_comments\E"},
-            'privileged viewer is offered the private entry comments link'
-        );
         my $audit_note =
               'entry: '
             . $owner->user
@@ -350,13 +358,40 @@ with_fake_memcache {
             . $private->jitemid
             . ', statusvis: '
             . $owner->statusvis;
-        is_deeply( $audit_rows->(), [$audit_note],
-            'privileged reply records the entry access in statushistory' );
+        my @expected_audits;
+        my $private_entry = $private->url;
+        for my $route (qw(thread replyto)) {
+            my $res =
+                $cb->(GET "$private_entry?$route="
+                    . $elsewhere->dtalkid
+                    . '&viewall=1&as='
+                    . $staff->user );
+            is( $res->code, 404, "$route: privileged view of unavailable private comment is 404" );
+            like( $res->header('Cache-Control') // '',
+                qr/\bno-store\b/, "$route: the privileged response cannot be stored" );
+            push @expected_audits, $audit_note;
+            is_deeply( $audit_rows->(), \@expected_audits,
+                "$route: privileged request is audited" );
+
+            my ($fallback) = $res->content =~ m{href="(\Q$private_entry\E[^"#]*)#comments"};
+            is( $fallback, "$private_entry?viewall=1",
+                "$route: fallback keeps authorized viewall" );
+            my $separator = ( $fallback // '' ) =~ /\?/ ? '&' : '?';
+            my $destination_url =
+                ( $fallback // $private_entry ) . $separator . 'as=' . $staff->user;
+            my $destination = $cb->( GET $destination_url );
+            is( $destination->code, 200, "$route: the fallback opens the private entry" );
+            like( $destination->content, qr/PRIVATE_MARKER/,
+                "$route: the private entry is rendered" );
+            push @expected_audits, $audit_note;
+            is_deeply( $audit_rows->(), \@expected_audits,
+                "$route: fallback access is also audited" );
+        }
         $dbh->do( 'DELETE FROM statushistory WHERE userid = ? AND adminid = ?',
             undef, $owner->id, $staff->id );
 
         $public->set_prop( opt_nocomments => 1 );
-        $res = $get->( $deleted->thread_url );
+        my $res = $get->( $deleted->thread_url );
         is( $res->code, 404, 'deleted thread is unavailable after comments are disabled' );
         like( $res->content, qr{href="\Q$comments_url\E"},
             'offer the entry even with comments disabled' );
