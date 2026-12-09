@@ -125,7 +125,7 @@
                 host.classList.remove('dw-editor-busy-host');
                 textarea.readOnly = false;
                 pending = null;
-                // Highlighting can come back, unless the format has moved on.
+                // Make the source editor available again if it is still wanted.
                 if (window.DWSyntax) DWSyntax.update();
                 return true;
             }
@@ -142,6 +142,7 @@
                 }
             };
             cancel.addEventListener('click', pending.cancel);
+            if (window.DWSyntax) DWSyntax.update();
 
             fetch('/__rpc_entry_convert', {
                 method: 'POST',
@@ -155,6 +156,7 @@
                 if (finished) return;   // cancelled or already failed
                 if (typeof data.text != 'string' || textarea.value != sent) throw new Error('stale');
 
+                if (window.DWSyntax) DWSyntax.release();
                 end();
                 textarea.value = data.text;
                 select.value = 'rte1';
@@ -181,15 +183,6 @@
             if (pending) pending.cancel();
             if (format == prev) return;
 
-            // The conversion and the rich editor both read the textarea, and
-            // only one editor may stand in for it at a time. A blur during
-            // teardown still belongs to the old format.
-            if (format == 'rte1' && window.DWSyntax) {
-                select.value = prev;
-                DWSyntax.release();
-                select.value = format;
-            }
-
             // An empty body has no Markdown to lose, so there's nothing to ask.
             var hasText = /\S/.test(document.getElementById(BODY_ID).value);
             if (format == 'rte1' && prev == 'markdown0' && hasText &&
@@ -207,6 +200,13 @@
                 select.value = prev;
                 convertThenMount(prev);
                 return;
+            }
+
+            // A blur during teardown still belongs to the old format.
+            if (format == 'rte1' && window.DWSyntax) {
+                select.value = prev;
+                DWSyntax.release();
+                select.value = format;
             }
 
             lastFormat = format;

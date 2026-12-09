@@ -71,6 +71,10 @@
     function update() {
         if (!textarea) return;
         offer.classList.toggle('display_none', !HTML_FORMATS[select.value]);
+        // Keep undo history while the conversion can still be canceled.
+        var converting = window.DWConvert && DWConvert.busy();
+        if (box) box.inert = !!converting;
+        if (converting) return;
         if (!wanted()) {
             release();
             return;
@@ -106,6 +110,13 @@
 
         box = document.createElement('div');
         box.className = 'dw-syntax';
+        // The textarea accepts dropped text, not the contents of local files.
+        box.addEventListener('drop', function (event) {
+            if (event.dataTransfer && event.dataTransfer.files.length) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
         box.style.fontFamily = style.fontFamily;
         box.style.fontSize = style.fontSize;
         box.style.lineHeight = style.lineHeight;

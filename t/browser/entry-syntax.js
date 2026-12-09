@@ -713,6 +713,18 @@ async function step(name, fn) {
             await waitMounted(page);
             await page.select("#editor", "html_casual1");
             await write(page, "<b>convert me</b>");
+            await sleep(600);
+            await page.keyboard.type("!");
+            const source = "<b>convert me</b>!";
+            const checkUndo = async () => {
+                await page.focus(CODE);
+                await undo(page);
+                assert.equal(await area(page), "<b>convert me</b>", "the last edit is still undoable");
+                await page.keyboard.down("Control");
+                await page.keyboard.press("Y");
+                await page.keyboard.up("Control");
+                assert.equal(await area(page), source);
+            };
             await page.keyboard.down("Shift");
             await page.keyboard.press("Home");
             await page.keyboard.up("Shift");
@@ -720,25 +732,26 @@ async function step(name, fn) {
             const slow = hold(page, CONVERT);
             await page.select("#editor", "rte1");
             await sleep(500);
-            assert.equal(await mounted(page), false, "nothing mounted while converting");
-            assert.equal(await area(page), "<b>convert me</b>");
+            assert.equal(await area(page), source);
             assert.equal(await page.$eval("#editor", el => el.value), "html_casual1");
-            assert.equal(new URLSearchParams(slow.held[0].postData()).get("text"), "<b>convert me</b>");
+            assert.equal(new URLSearchParams(slow.held[0].postData()).get("text"), source);
             await page.click(".dw-editor-busy button");
             await waitMounted(page);
             await slow.release().catch(() => {});
-            assert.equal(await code(page), "<b>convert me</b>");
+            assert.equal(await code(page), source);
             await page.focus(CODE);     // the click on Cancel took focus
             await sleep(200);
-            assert.equal(await page.evaluate(() => getSelection().toString()), "<b>convert me</b>");
+            assert.equal(await page.evaluate(() => getSelection().toString()), source);
+            await checkUndo();
 
             const broken = fail(page, CONVERT);
             await page.select("#editor", "rte1");
             await waitMounted(page);
             await sleep(500);
             assert.equal(page.dialogs.length, 1, "said it failed");
-            assert.equal(await code(page), "<b>convert me</b>");
+            assert.equal(await code(page), source);
             await broken.release();
+            await checkUndo();
 
             await page.select("#editor", "rte1");
             await page.waitForSelector(".ProseMirror", { visible: true });
@@ -753,6 +766,38 @@ async function step(name, fn) {
             await page.select("#editor", "html_raw0");
             await waitMounted(page);
             assert.match(await code(page), /convert me/);
+            await clearDraft(page);
+            await page.close();
+        });
+
+        await step("file drops do not enter the draft, but dropped text does", async () => {
+            const page = await open(context, NEW);
+            await clearDraft(page);
+            await goto(page, NEW);
+            await page.select("#editor", "html_raw0");
+            await waitMounted(page);
+            const previous = await area(page);
+            const drop = (kind, text) => page.$eval(CODE, (el, kind, text) => {
+                const dataTransfer = new DataTransfer();
+                if (kind === "file") dataTransfer.items.add(new File([text], "local.txt", { type: "text/plain" }));
+                else dataTransfer.setData("text/plain", text);
+                const { left, top } = el.querySelector(".cm-line").getBoundingClientRect();
+                el.dispatchEvent(new DragEvent("drop", {
+                    dataTransfer, bubbles: true, cancelable: true, clientX: left + 1, clientY: top + 4,
+                }));
+            }, kind, text);
+
+            const local = "local file content";
+            const dragged = "text dragged into the entry";
+            await drop("file", local);
+            await drop("text", dragged);
+            await page.waitForFunction(text => document.getElementById("entry-body").value.includes(text), {}, dragged);
+            await page.focus("#id-subject-0");
+            await sleep(3500);
+            assert.equal(await area(page), dragged + previous);
+            const drafts = requests(page, DRAFT).map(req => field(req, "saveDraft")).filter(Boolean);
+            assert.ok(drafts.some(text => text.includes(dragged)), "ordinary text was drafted");
+            assert.ok(!drafts.some(text => text.includes(local)), "the file was never drafted");
             await clearDraft(page);
             await page.close();
         });
