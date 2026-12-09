@@ -42,7 +42,7 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-import { Schema } from "prosemirror-model";
+import { DOMSerializer, Schema } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
 import { parseStyle, formatStyle, TEXT_STYLE_PROPS, textStyleFromCSS } from "./style.js";
 
@@ -199,6 +199,20 @@ function blockExtra(dom) {
 }
 
 const EXTRA = { extra: { default: null } };
+
+// A link mark's identity says which saved <a> it is, so that two links alike in
+// every attribute stay two. It is the editor's alone and is never written out:
+// each <a> read from HTML gets a new one.
+let linkIdentities = 0;
+
+export function newLinkIdentity() {
+    return ++linkIdentities;
+}
+
+// The identity behind each <a> drawn for the editor. To paste plain text into a
+// link, ProseMirror draws the link and reads that same element back, and the
+// text has to come out as part of the link it went into.
+const drawnLinks = new WeakMap();
 
 function userAttrs(dom) {
     const name =
@@ -581,7 +595,12 @@ const marks = {
     },
 
     link: {
-        attrs: { href: {}, title: { default: null }, extra: { default: null } },
+        attrs: {
+            href: {},
+            title: { default: null },
+            extra: { default: null },
+            identity: { default: null },
+        },
         inclusive: false,
         parseDOM: [
             {
@@ -591,6 +610,7 @@ const marks = {
                         href: dom.getAttribute("href"),
                         title: dom.getAttribute("title"),
                         extra: readExtra(dom),
+                        identity: drawnLinks.get(dom) || newLinkIdentity(),
                     };
                 },
             },
@@ -598,7 +618,12 @@ const marks = {
         toDOM(mark) {
             const attrs = viewAttr({}, "href", mark.attrs.href);
             if (mark.attrs.title) attrs.title = mark.attrs.title;
-            return ["a", withExtra(attrs, mark.attrs.extra), 0];
+            const spec = ["a", withExtra(attrs, mark.attrs.extra), 0];
+            // Export builds in an inert document of the serializer's own.
+            if (render.raw) return spec;
+            const drawn = DOMSerializer.renderSpec(document, spec);
+            drawnLinks.set(drawn.dom, mark.attrs.identity);
+            return drawn;
         },
     },
 

@@ -133,6 +133,10 @@
 
 .rte.link=Link
 
+.rte.link.edit=Edit link
+
+.rte.link.remove=Remove link
+
 .rte.link.title=Add link
 
 .rte.link.url=URL

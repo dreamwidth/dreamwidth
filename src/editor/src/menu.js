@@ -42,6 +42,7 @@ import {
 import { insertRawBlock } from "./paste.js";
 import { isCommentProfile } from "./pastefilter.js";
 import { newImage, imageSelected, imageEdit } from "./image.js";
+import { selectedLinks, changeLinks, linkSelection, insertLink } from "./link.js";
 import {
     blockAlignment,
     setAlignment,
@@ -93,24 +94,22 @@ function markActive(state, type) {
     return state.doc.rangeHasMark(from, to, type);
 }
 
-// Toggle a link: remove it if the selection has one, otherwise prompt for a
-// URL. With an empty selection, the URL itself is inserted as the link text.
-function makeEditLink(schema, strings) {
+// Add a link, or edit or remove the one at the cursor or selection. With an
+// empty selection outside a link, the URL itself is inserted as the link text.
+function makeEditLink(strings) {
     return function (state, dispatch, view) {
-        const type = schema.marks.link;
-        if (markActive(state, type)) {
-            if (dispatch) toggleMark(type)(state, dispatch);
-            return true;
-        }
-        if (!dispatch) return !state.selection.$from.parent.type.spec.code;
-        linkDialog(strings).then((href) => {
-            if (!href) return;
+        const links = selectedLinks(state);
+        if (!dispatch) return !!links || !state.selection.$from.parent.type.spec.code;
+        linkDialog(strings, links).then((href) => {
+            if (view.isDestroyed) return;
             const current = view.state;
-            if (current.selection.empty) {
-                const node = schema.text(href, [type.create({ href: href })]);
-                view.dispatch(current.tr.replaceSelectionWith(node, false));
-            } else {
-                toggleMark(type, { href: href })(current, view.dispatch);
+            if (links) {
+                // The spans found are only good for the document they came from.
+                if ((href || href === false) && current.doc === state.doc)
+                    view.dispatch(changeLinks(current, links, href));
+            } else if (href) {
+                const empty = current.selection.empty;
+                view.dispatch(empty ? insertLink(current, href) : linkSelection(current, href));
             }
             view.focus();
         });
@@ -241,7 +240,7 @@ export function buildToolbar(schema, strings, pageOptions) {
     const comment = isCommentProfile(options.profile);
     const anon = options.profile == "anon";
     const noMargins = () => comment;
-    const editLink = makeEditLink(schema, strings);
+    const editLink = makeEditLink(strings);
     const insertImage = makeInsertImage(schema, strings, options.onImage);
     // For Enter and double-click, which only ever change an existing image.
     const editImage = (state, dispatch, view) =>
@@ -283,6 +282,14 @@ export function buildToolbar(schema, strings, pageOptions) {
             btn.disabled = !spec.command(view.state, null, view);
             if (spec.active)
                 btn.setAttribute("aria-pressed", spec.active(view.state) ? "true" : "false");
+            // A button that edits what's already there, rather than toggling it:
+            // highlighted and renamed, but not "pressed".
+            if (spec.editing) {
+                const editing = spec.editing(view.state);
+                btn.classList.toggle("dw-editor-button-editing", editing);
+                btn.title = editing ? spec.editTitle : spec.title;
+                btn.setAttribute("aria-label", btn.title);
+            }
         });
     }
 
@@ -616,7 +623,8 @@ export function buildToolbar(schema, strings, pageOptions) {
         title: strings.link,
         html: ICONS.link,
         command: editLink,
-        active: (state) => markActive(state, schema.marks.link),
+        editing: (state) => !!selectedLinks(state),
+        editTitle: strings.linkEditTitle,
         opensDialog: true,
     });
     addButton(group, {

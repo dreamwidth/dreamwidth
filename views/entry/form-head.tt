@@ -175,6 +175,8 @@ postFormInitData.dwEditor = {
     "ok":               [%- ".rte.ok" | ml | js -%],
     "linkTitle":        [%- ".rte.link.title" | ml | js -%],
     "linkUrl":          [%- ".rte.link.url" | ml | js -%],
+    "linkEditTitle":    [%- ".rte.link.edit" | ml | js -%],
+    "linkRemove":       [%- ".rte.link.remove" | ml | js -%],
     "imageTitle":       [%- ".rte.image.title" | ml | js -%],
     "imageUrl":         [%- ".rte.image.url" | ml | js -%],
     "imageAlt":         [%- ".rte.image.alt" | ml | js -%],
