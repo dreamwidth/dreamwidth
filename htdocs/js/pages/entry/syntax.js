@@ -4,6 +4,10 @@
  * the format is one of the HTML ones, a code editor (DWCodeMirror, built from
  * src/codemirror) stands in for the #entry-body textarea.
  *
+ * The checkbox is offered while the format is one of the HTML ones, and keeps
+ * its setting while it is out of sight. It is posted with the entry, which is
+ * where the server stores it (DW::Controller::Entry::_persist_props).
+ *
  * The textarea stays the field the form posts. While the code editor is up it
  * owns the selection, and every edit in it is copied to the textarea at once, so
  * that anything may read the field at any time. That includes the browser, which
@@ -25,7 +29,7 @@
     var conf = (window.postFormInitData && postFormInitData.syntax) || {};
 
     var textarea = null;    // set once the page can offer highlighting
-    var select, checkbox, status;
+    var select, checkbox, offer;
 
     var editor = null;      // the code editor, while it stands in for the textarea
     var box = null;         // and the element holding it
@@ -34,7 +38,6 @@
     var blurSave = false;   // changed since it last lost focus
     var composing = false;  // an input method is composing in the textarea
     var loading = null;     // promise of the bundle
-    var saving = null;      // promise, while the preference is being saved
 
     function wanted() {
         return !!(textarea && checkbox.checked && HTML_FORMATS[select.value] &&
@@ -67,6 +70,7 @@
     // decided by what is true once the bundle is there.
     function update() {
         if (!textarea) return;
+        offer.classList.toggle('display_none', !HTML_FORMATS[select.value]);
         if (!wanted()) {
             release();
             return;
@@ -175,76 +179,30 @@
         update();
     }
 
-    // ---- the preference ----
-
-    function post(enabled) {
-        return fetch('/__rpc_entryformsyntax', {
-            method: 'POST',
-            credentials: 'same-origin',
-            keepalive: true,
-            body: new URLSearchParams({
-                enabled: enabled ? '1' : '0',
-                lj_form_auth: textarea.form.elements.lj_form_auth.value
-            })
-        }).then(function (res) {
-            return res.ok ? res.json() : {};
-        }).then(function (data) {
-            if (data.enabled !== (enabled ? 1 : 0)) throw new Error('not saved');
-        });
-    }
-
-    // One request at a time, so they can't arrive out of order; whatever was
-    // chosen while one was in flight goes next. A request is never given up on
-    // here: the server could still apply it after the one that followed.
-    function send() {
-        var enabled = checkbox.checked;
-        return post(enabled).then(function () {
-            status.textContent = '';
-        }, function () {
-            status.textContent = status.getAttribute('data-save-failed');
-        }).then(function () {
-            if (checkbox.checked !== enabled) return send();
-            saving = null;
-        });
-    }
-
-    function save() {
-        var remote = document.getElementById('js-remote');
-        if (!remote || !remote.value) return;   // logged out: this page only
-        if (!saving) saving = send();
-    }
-
     window.DWSyntax = {
         release: release,
         update: update,
         isActive: function () { return !!editor; },
         insert: function (text) { if (editor) editor.insert(text); },
         focus: function () { if (editor) editor.focus(); },
-        dirty: function () { return edited; },
-        saving: function () { return saving; }
+        dirty: function () { return edited; }
     };
 
     window.addEventListener('DOMContentLoaded', function () {
         var area = document.getElementById('entry-body');
         select = document.getElementById('editor');
         checkbox = document.getElementById('js-syntax-highlight');
-        status = document.getElementById('js-syntax-status');
-        if (!area || !select || !checkbox || !conf.bundle) return;
+        offer = document.getElementById('js-syntax-offer');
+        if (!area || !select || !checkbox || !offer || !conf.bundle) return;
 
         // The control is only offered where it can work.
-        if (!(window.Promise && window.fetch && window.URLSearchParams &&
-              window.MutationObserver && window.getSelection && window.requestAnimationFrame)) {
+        if (!(window.Promise && window.MutationObserver && window.getSelection &&
+              window.requestAnimationFrame)) {
             return;
         }
         textarea = area;
-        Array.prototype.forEach.call(document.querySelectorAll('.js-syntax-offer'), function (el) {
-            el.classList.remove('display_none');
-        });
 
-        checkbox.addEventListener('change', function () {
-            update();
-            save();
-        });
+        checkbox.addEventListener('change', update);
         // editor.js vetoes or converts in the capture phase, so only committed
         // format changes get here.
         select.addEventListener('change', update);

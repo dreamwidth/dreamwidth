@@ -6,7 +6,9 @@
 # the old casual HTML format. Prints the details as JSON.
 #
 #   --latest USER       print the newest entry's stored body and format
-#   --hide-panel USER   hide the Syntax Highlighting panel in the advanced form
+#   --entry USER        add an entry in raw HTML to edit, and print its id
+#   --stored USER       print the stored "Enable HTML syntax highlighting" choice
+#   --syntax USER 0|1   store that choice
 #   --delete USER       purge an account this script created
 #
 # Authors:
@@ -32,8 +34,8 @@ use LJ::Test;
 
 my $PREFIX = 'tbrowser_';
 
-if ( @ARGV == 2 ) {
-    my ( $action, $name ) = @ARGV;
+if ( @ARGV == 2 || @ARGV == 3 ) {
+    my ( $action, $name, $value ) = @ARGV;
 
     # Refuse to touch anything this script didn't create.
     croak "not a fixture account: $name" unless index( $name, $PREFIX ) == 0;
@@ -42,10 +44,17 @@ if ( @ARGV == 2 ) {
     if ( $action eq '--delete' ) {
         $u->delete_and_purge_completely;
     }
-    elsif ( $action eq '--hide-panel' ) {
-        my $panels = $u->entryform_panels;
-        $panels->{show}->{syntax} = 0;
-        $u->entryform_panels($panels);
+    elsif ( $action eq '--entry' ) {
+        my $entry = $u->t_post_fake_entry( subject => 'To edit', event => '<i>edit me</i>' );
+        $entry->set_prop( editor => 'html_raw0' );
+        print to_json( { ditemid => $entry->ditemid } ) . "\n";
+    }
+    elsif ( $action eq '--stored' ) {
+        print to_json( { syntax => $u->entryform_syntax_highlight } ) . "\n";
+    }
+    elsif ( $action eq '--syntax' ) {
+        croak "give 0 or 1" unless defined $value && $value =~ /\A[01]\z/;
+        $u->entryform_syntax_highlight($value);
     }
     elsif ( $action eq '--latest' ) {
         my ($jitemid) =

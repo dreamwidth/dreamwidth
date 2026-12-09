@@ -363,6 +363,10 @@ sub _form_to_backend {
 
     $req->{update_displaydate} = $post->{update_displaydate};
 
+    # the highlighting checkbox: posted with a 0 before it, so that a form which
+    # has the checkbox is told from one that doesn't
+    $req->{syntax_highlight} = $post->{syntax_highlight} unless $is_api;
+
     # crosspost
     $req->{crosspost_entry} = $post->{crosspost_entry} ? 1 : 0;
     if ( $req->{crosspost_entry} ) {

@@ -277,6 +277,8 @@
 
 .subject.placeholder=Subject
 
+.syntax.label=Enable HTML syntax highlighting
+
 .title=Create Entries
 
 .title.edit=Edit Entry

@@ -10,7 +10,7 @@
         if (!form || !$links.length) return;
 
         // Only count changes the poster makes; form setup also fires events.
-        // The highlighting checkbox is a preference, not part of the entry.
+        // The highlighting checkbox is stored when the entry is, not part of it.
         var dirty = false;
         var mark = function (e) {
             if (e.isTrusted && e.target.id !== "js-syntax-highlight") dirty = true;
@@ -51,26 +51,7 @@
             });
         };
 
-        var waiting = false;
-
         $links.on("click", function (e) {
-            // Leaving this tab would lose a highlighting preference that is
-            // still being saved, so wait for it and then follow the link. What
-            // there is to lose is judged then: the poster can type meanwhile.
-            var sameTab = !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0);
-            var saving = sameTab && window.DWSyntax && DWSyntax.saving();
-            if (saving) {
-                var link = this;
-                e.preventDefault();
-                if (waiting) return;    // already going to follow it
-                waiting = true;
-                saving.then(function () {
-                    waiting = false;
-                    link.click();
-                });
-                return;
-            }
-
             if ((dirty || editorDirty()) && !window.confirm($(this).data("confirm"))) {
                 e.preventDefault();
                 return;

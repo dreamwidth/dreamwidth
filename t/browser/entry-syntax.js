@@ -1,8 +1,10 @@
 // t/browser/entry-syntax.js
 //
-// "Enable HTML syntax highlighting" on the entry forms: the code editor stands
-// in for the text box, and everything that reads or writes the entry body
-// (posting, preview, drafts, conversion, image insertion) still sees the text.
+// "Enable HTML syntax highlighting" on the entry forms: the checkbox under the
+// editor, shown for the HTML formats and stored when an entry is posted or saved
+// in one; and the code editor that stands in for the text box, with everything
+// that reads or writes the entry body (posting, preview, drafts, conversion,
+// image insertion) still seeing the text.
 //
 // Authors:
 //      Mark Smith <mark@qq.is>
@@ -26,7 +28,6 @@ const TOGGLE = "#js-syntax-highlight";
 const CODE = ".dw-syntax .cm-content";
 // served through the combo handler, as /js/??vendor/dw-codemirror.js
 const BUNDLE = /vendor\/dw-codemirror\.js/;
-const PREF = /__rpc_entryformsyntax/;
 const DRAFT = /__rpc_draft/;
 const CONVERT = /__rpc_entry_convert/;
 const NEW = "/entry/new?mode=advanced";
@@ -100,6 +101,7 @@ const mounted = page => page.evaluate(() => {
 const waitMounted = page => page.waitForSelector(CODE, { visible: true, timeout: 20000 });
 const code = page => page.$$eval(CODE + " .cm-line", lines => lines.map(l => l.textContent).join("\n"));
 const area = page => page.$eval(BODY, el => el.value);
+const format = page => page.$eval("#editor", el => el.value);
 const checked = page => page.$eval(TOGGLE, el => el.checked);
 
 async function toggle(page) {
@@ -136,12 +138,6 @@ async function clearDraft(page) {
     }));
 }
 
-async function setPreference(page, on) {
-    await goto(page, NEW);
-    if ((await checked(page)) !== on) await toggle(page);
-    await sleep(500);
-}
-
 // click a submit button and return the fields the browser sent
 async function submit(page, selector) {
     const before = page.log.length;
@@ -175,6 +171,16 @@ async function step(name, fn) {
         const context = browser.defaultBrowserContext();
         await context.setCookie(...cookies);
 
+        // the stored choice, and a way to set it that doesn't go through the form
+        const choice = () => JSON.parse(fixtureRun("--stored", fixture.user)).syntax;
+        // an entry of its own to save, for the steps that store the choice
+        const target = JSON.parse(fixtureRun("--entry", fixture.user)).ditemid;
+        const targetUrl = mode => `/entry/${fixture.user}/${target}/edit?mode=${mode}`;
+        const remember = async (page, on) => {
+            fixtureRun("--syntax", fixture.user, on ? "1" : "0");
+            if (page) await goto(page, NEW);
+        };
+
         await step("off by default in both layouts, without downloading the editor", async () => {
             for (const url of [NEW, SIMPLE]) {
                 const page = await open(context, url);
@@ -183,6 +189,25 @@ async function step(name, fn) {
                 assert.equal(await mounted(page), false);
                 assert.equal(requests(page, BUNDLE).length, 0);
                 assert.deepEqual(page.errors, []);
+
+                // on a row of its own, left-aligned directly under the editor
+                const rows = await page.evaluate(() => {
+                    const box = document.getElementById("entry-body").getBoundingClientRect();
+                    const row = document.getElementById("js-syntax-offer");
+                    const label = row.querySelector("label").getBoundingClientRect();
+                    const rowBox = row.getBoundingClientRect();
+                    return {
+                        gap: rowBox.top - box.bottom, indent: Math.abs(label.left - box.left),
+                        sameRow: [...document.querySelectorAll("#js-post-entry input, #js-post-entry select, #js-post-entry button")]
+                            .filter(el => el.type !== "hidden" && el.id !== "js-syntax-highlight" && el.offsetParent)
+                            .some(el => { const r = el.getBoundingClientRect(); return r.top < rowBox.bottom && r.bottom > rowBox.top; }),
+                        text: row.textContent.trim(),
+                    };
+                });
+                assert.ok(rows.gap >= 0 && rows.gap < 20, `${url}: ${rows.gap}px under the editor`);
+                assert.ok(rows.indent < 12, `${url}: left-aligned with the editor, ${rows.indent}px in`);
+                assert.equal(rows.sameRow, false, url + ": nothing else on its row");
+                assert.equal(rows.text, "Enable HTML syntax highlighting");
                 await page.close();
             }
         });
@@ -234,8 +259,9 @@ async function step(name, fn) {
 
             await toggle(page);
             await sleep(500);
-            assert.equal(field(requests(page, PREF).at(-1), "enabled"), "1");
             assert.equal(requests(page, BUNDLE).length, 1, "downloaded once for both swaps");
+            assert.equal(choice(), 0, "ticking alone stores nothing: an entry has to be posted");
+            await remember(null, true);
             for (const url of [NEW, SIMPLE]) {
                 await clearDraft(page);
                 await goto(page, url);
@@ -245,6 +271,111 @@ async function step(name, fn) {
             }
             assert.deepEqual(page.errors, []);
             await page.close();
+        });
+
+        await step("the checkbox is for the HTML formats, and keeps its setting while out of sight", async () => {
+            const shown = page => page.$eval(TOGGLE, el => !!el.offsetParent);
+            for (const url of [NEW, SIMPLE]) {
+                const page = await open(context, url);
+                await clearDraft(page);
+                await goto(page, url);
+                await waitMounted(page);
+                const rich = url === SIMPLE
+                    ? () => page.$eval("#jrich a", a => a.click())
+                    : () => page.select("#editor", "rte1");
+                const html = url === SIMPLE
+                    ? () => page.$eval("#jplain a", a => a.click())
+                    : () => page.select("#editor", "html_raw0");
+                for (const [format, change, visible] of [
+                    ["html_casual1", () => page.select("#editor", "html_casual1"), true],
+                    ["markdown0", () => page.select("#editor", "markdown0"), false],
+                    ["html_raw0", () => page.select("#editor", "html_raw0"), true],
+                    ["rte1", rich, false],
+                    ["html", html, true]]) {
+                    await change();
+                    await sleep(600);
+                    assert.equal(await shown(page), visible, `${url}, ${format}`);
+                    assert.equal(await checked(page), true, `${url}, ${format}: still ticked`);
+                    assert.equal(await mounted(page), visible, `${url}, ${format}: highlighted`);
+                }
+
+                // unticked in HTML, out of sight, and back
+                await toggle(page);
+                await sleep(300);
+                assert.equal(await checked(page), false);
+                await rich();
+                await sleep(600);
+                assert.equal(await shown(page), false, url);
+                await html();
+                await sleep(600);
+                assert.equal(await shown(page), true, url);
+                assert.equal(await checked(page), false, url + ": still unticked");
+                assert.equal(await mounted(page), false, url);
+                await clearDraft(page);
+                await page.close();
+            }
+            await remember(null, true);
+        });
+
+        await step("posting and saving in an HTML format store the choice for the next New and Edit", async () => {
+            // sent in the form as 0 and, ticked, 1 as well; and the stored choice
+            // shows in both layouts, on the New and the Edit form
+            const choices = field => new URLSearchParams(field.data).getAll("syntax_highlight");
+            for (const [where, url, button] of [
+                ["new, advanced", NEW, 'input[name="action:post"]'],
+                ["new, simple", SIMPLE, "#js-post-button"],
+                ["edit, advanced", targetUrl("advanced"), 'input[name="action:post"]'],
+                ["edit, simple", targetUrl("simple"), 'input[name="action:post"]']]) {
+                for (const on of [false, true]) {
+                    const what = `${where}, ${on ? "ticked" : "unticked"}`;
+                    await remember(null, !on);
+                    const page = await open(context, url);
+                    await clearDraft(page);
+                    await goto(page, url);
+                    await page.select("#editor", "html_raw0");
+                    await waitMounted(page).catch(() => {});
+                    if ((await checked(page)) !== on) await toggle(page);
+                    await write(page, `<p>${what}</p>`);
+                    const sent = await submit(page, button);
+                    assert.deepEqual(choices(sent), on ? ["0", "1"] : ["0"], what);
+                    assert.equal(choice(), on ? 1 : 0, "stored: " + what);
+                    for (const next of [NEW, SIMPLE, targetUrl("advanced"), targetUrl("simple")]) {
+                        await clearDraft(page);
+                        await goto(page, next);
+                        assert.equal(await checked(page), on, `${next} after ${what}`);
+                        assert.equal(await mounted(page), on && /^html/.test(await format(page)),
+                            `${next} highlighted after ${what}`);
+                    }
+                    await page.close();
+                }
+            }
+        });
+
+        await step("posting in another format leaves the choice, even though the box is out of sight", async () => {
+            for (const [url, button] of [[NEW, 'input[name="action:post"]'],
+                [targetUrl("advanced"), 'input[name="action:post"]'], [SIMPLE, "#js-post-button"]]) {
+                for (const [format, remembered] of [["markdown0", 1], ["rte1", 1], ["markdown0", 0], ["rte1", 0]]) {
+                    const what = `${url}, ${format}, remembered ${remembered}`;
+                    await remember(null, !!remembered);
+                    const page = await open(context, url);
+                    await clearDraft(page);
+                    await goto(page, url);
+                    // set in HTML, then out of sight: the opposite of what is stored
+                    await page.select("#editor", "html_raw0");
+                    await sleep(500);
+                    if ((await checked(page)) === !!remembered) await toggle(page);
+                    if (format === "rte1" && url === SIMPLE) await page.$eval("#jrich a", a => a.click());
+                    else await page.select("#editor", format);
+                    await sleep(800);
+                    assert.equal(await page.$eval(TOGGLE, el => !!el.offsetParent), false, what);
+                    if (format === "markdown0") await write(page, `posted in ${what}`);
+                    const sent = await submit(page, button);
+                    assert.equal(field(sent, "editor"), format, what);
+                    assert.equal(choice(), remembered, "unchanged: " + what);
+                    await page.close();
+                }
+            }
+            await remember(null, true);
         });
 
         await step("only the HTML formats are highlighted", async () => {
@@ -505,132 +636,6 @@ async function step(name, fn) {
             await page.close();
         });
 
-        await step("rapid changes save in order, and a layout switch waits for the last one", async () => {
-            const page = await open(context, NEW);
-            await clearDraft(page);
-            await goto(page, NEW);
-            await waitMounted(page);
-            const first = hold(page, PREF);
-            await toggle(page);     // off, held
-            await toggle(page);     // on
-            await toggle(page);     // off
-            assert.equal(first.held.length, 1, "one request at a time");
-            await page.click(".js-layout-switch");
-            await sleep(500);
-            assert.match(page.url(), /mode=advanced/, "waiting for the save");
-            await Promise.all([
-                page.waitForNavigation({ waitUntil: "networkidle0" }),
-                first.release(),
-            ]);
-            assert.equal(page.dialogs.length, 0);
-            assert.equal(await checked(page), false);
-            assert.deepEqual(requests(page, PREF).map(r => field(r, "enabled")), ["0"],
-                "the later changes ended where the first request already was");
-
-            // and when they don't end there, the last choice follows
-            await goto(page, NEW);
-            page.log.length = 0;
-            const slow = hold(page, PREF);
-            await toggle(page);     // on, held
-            await toggle(page);     // off
-            await slow.release();
-            await sleep(800);
-            assert.deepEqual(requests(page, PREF).map(r => field(r, "enabled")), ["1", "0"]);
-            await goto(page, NEW);
-            assert.equal(await checked(page), false);
-            await page.close();
-        });
-
-        await step("a switch clicked while saving still asks about what was typed meanwhile", async () => {
-            const page = await open(context, NEW);
-            await setPreference(page, true);
-            await clearDraft(page);
-            await goto(page, NEW);
-            await waitMounted(page);
-            page.answer = () => false;
-            const slow = hold(page, PREF);
-            await toggle(page);                         // off, held
-            await toggle(page);                         // on
-            await waitMounted(page);
-            await page.click(".js-layout-switch");      // nothing to lose yet
-            await page.click(".js-layout-switch");      // and an impatient second click
-            await write(page, "typed while waiting");
-            assert.equal(page.dialogs.length, 0);
-            await slow.release();
-            await sleep(1000);
-            assert.equal(page.dialogs.length, 1, "asked, once");
-            assert.match(page.url(), /mode=advanced/, "and stayed when told no");
-            assert.equal(await code(page), "typed while waiting");
-
-            // a modified click opens another tab and leaves this one, so doesn't wait
-            const again = hold(page, PREF);
-            await toggle(page);                         // off, held
-            page.answer = () => true;
-            await clearDraft(page);     // or the new tab stops to ask about restoring it
-            const opened = browser.waitForTarget(
-                target => target.type() === "page" && /mode=simple/.test(target.url()),
-                { timeout: 10000 });
-            await page.keyboard.down("Control");
-            await page.click(".js-layout-switch");
-            await page.keyboard.up("Control");
-            const tab = await (await opened).page();
-            assert.equal(again.held.length, 1, "opened while the save was still out");
-            assert.match(page.url(), /mode=advanced/);
-            await tab.close();
-            await page.bringToFront();
-            await again.release();
-
-            // and with nothing pending, an ordinary click goes straight there
-            await Promise.all([page.waitForNavigation(), page.click(".js-layout-switch")]);
-            assert.match(page.url(), /mode=simple/);
-            await clearDraft(page);
-            await page.close();
-        });
-
-        await step("a slow save is waited for, and the last choice is what's stored", async () => {
-            const page = await open(context, NEW);
-            await setPreference(page, true);
-            await clearDraft(page);
-            await goto(page, NEW);
-            page.log.length = 0;
-            const slow = hold(page, PREF);
-            await toggle(page);                         // off, held
-            await toggle(page);                         // back on
-            await page.click(".js-layout-switch");
-            // giving up on a request the server may still apply would let the
-            // old choice land after the new one
-            await sleep(12000);
-            assert.equal(requests(page, PREF).length, 1, "nothing sent past the unanswered one");
-            assert.match(page.url(), /mode=advanced/, "still waiting to switch");
-            await Promise.all([
-                page.waitForNavigation({ waitUntil: "networkidle0" }),
-                slow.release(),
-            ]);
-            assert.deepEqual(requests(page, PREF).map(r => field(r, "enabled")), ["0", "1"]);
-            assert.match(page.url(), /mode=simple/);
-            assert.equal(await checked(page), true, "the stored value is the last choice");
-            await setPreference(page, true);
-            await page.close();
-        });
-
-        await step("a failed save says so, keeps the choice here and not on the next page", async () => {
-            const page = await open(context, NEW);
-            await setPreference(page, false);
-            await clearDraft(page);
-            await goto(page, NEW);
-            const broken = fail(page, PREF);
-            await toggle(page);
-            await waitMounted(page);
-            await sleep(500);
-            assert.notEqual(await page.$eval("#js-syntax-status", el => el.textContent), "");
-            assert.equal(await mounted(page), true);
-            await broken.release();
-            await goto(page, NEW);
-            assert.equal(await checked(page), false);
-            await setPreference(page, true);
-            await page.close();
-        });
-
         await step("a slow editor download follows whatever has been chosen by then", async () => {
             const page = await open(context);
             await clearDraft(page).catch(() => {});
@@ -678,7 +683,6 @@ async function step(name, fn) {
             await toggle(page);
             await waitMounted(page);
             assert.equal(await code(page), "still works");
-            await setPreference(page, true);
             await clearDraft(page);
             await page.close();
         });
@@ -887,6 +891,19 @@ async function step(name, fn) {
             await sleep(500);
             const [narrow] = await size();
             assert.ok(narrow <= 390, `editor is ${narrow}px in a 390px window`);
+
+            // dragged far past the window, it stops at the margin, as the text box does
+            await page.setViewport({ width: 1280, height: 1000 });
+            await sleep(500);
+            await page.$eval(".dw-syntax", el => el.scrollIntoView({ block: "center" }));
+            const grip = await (await page.$(".dw-syntax")).boundingBox();
+            await page.mouse.move(grip.x + grip.width - 4, grip.y + grip.height - 4);
+            await page.mouse.down();
+            await page.mouse.move(grip.x + grip.width + 1500, grip.y + grip.height, { steps: 10 });
+            await page.mouse.up();
+            const right = await page.$eval(".dw-syntax", el => el.getBoundingClientRect().right);
+            const edge = await page.evaluate(() => document.documentElement.clientWidth);
+            assert.ok(right <= edge, `right edge ${right}px in a ${edge}px window`);
             await page.close();
         });
 
@@ -914,23 +931,14 @@ async function step(name, fn) {
             await page.close();
         });
 
-        await step("hiding the advanced panel leaves the preference and the simple form alone", async () => {
-            fixtureRun("--hide-panel", fixture.user);
-            const page = await open(context, NEW);
-            assert.equal(await page.$eval(TOGGLE, el => !!el.offsetParent), false);
-            await waitMounted(page);
-            await goto(page, SIMPLE);
-            assert.equal(await page.$eval(TOGGLE, el => !!el.offsetParent), true);
-            assert.equal(await checked(page), true);
-            await page.close();
-        });
-
         await step("logged out: this page only, and the login dialog posts what was typed", async () => {
+            await remember(null, false);
             const anonymous = await browser.createBrowserContext();
             const page = await open(anonymous, NEW);
+            assert.equal(await checked(page), false);
             await toggle(page);
             await waitMounted(page);
-            assert.equal(requests(page, PREF).length, 0);
+            assert.equal(choice(), 0, "nothing stored for a page nobody is logged in to");
             await page.select("#editor", "html_raw0");
             await write(page, "<p>posted through the login dialog</p>");
             await page.click('input[name="action:post"]');
@@ -944,8 +952,7 @@ async function step(name, fn) {
             const stored = JSON.parse(fixtureRun("--latest", fixture.user));
             assert.deepEqual([stored.event, stored.editor],
                 ["<p>posted through the login dialog</p>", "html_raw0"]);
-            await goto(page, NEW);
-            assert.equal(await checked(page), false);
+            assert.equal(choice(), 1, "the poster gets the choice made on the form they posted");
             await anonymous.close();
         });
     } finally {

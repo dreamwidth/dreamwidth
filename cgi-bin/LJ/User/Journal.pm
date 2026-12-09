@@ -489,8 +489,9 @@ sub entryform_layout {
     return ( grep { $_ eq 'updatepage' } @betas ) ? 'advanced' : 'simple';
 }
 
-# Whether the entry forms color HTML source: off unless chosen. Pass a true or
-# false value to store it; that returns true if it was stored.
+# Whether the entry forms color HTML source: off unless chosen, and stored when
+# an entry is posted or saved in an HTML format. Pass a true or false value to
+# store it; that returns true if it was stored.
 sub entryform_syntax_highlight {
     my ( $u, $enabled ) = @_;
 
@@ -563,13 +564,9 @@ sub default_entryform_panels {
 
     return {
         order => $anonymous
-        ? [
-            [ "tags", "displaydate", "slug", "syntax" ],
-            ["currents"],
-            [ "comments", "age_restriction" ],
-            ]
+        ? [ [ "tags", "displaydate", "slug" ], ["currents"], [ "comments", "age_restriction" ], ]
         : [
-            [ "tags", "displaydate", "slug", "syntax" ],
+            [ "tags", "displaydate", "slug" ],
 
             # FIXME: should be [ "status" ... ] %]
             [ "currents", "comments", "age_restriction" ],
@@ -591,8 +588,6 @@ sub default_entryform_panels {
             #"scheduled"     => $force_show,
 
             "sticky" => 1,
-
-            "syntax" => 1,
 
             #"status"        => 1,
         },
@@ -622,10 +617,6 @@ sub entryform_panels {
     $ret = Storable::thaw($prop) if $prop;
 
     if ($ret) {
-
-        # The highlighting panel shows until it's hidden on purpose, also for
-        # layouts saved before it existed.
-        $ret->{show}->{syntax} //= 1;
 
         # remove any obsolete panels from "show" and "collapse"
         foreach my $panel ( keys %obsolete ) {

@@ -17,6 +17,23 @@
 
 @import "foundation/base";
 
+/* The checkbox, on its own row under the entry body. */
+#js-post-entry .syntax-toggle {
+    margin: 0.25rem 0;
+    text-align: left;
+
+    label {
+        display: inline-block;
+        margin: 0;
+        font-weight: normal;
+    }
+}
+
+/* the simple layout's controls are 13px */
+#js-post-entry #updateForm .syntax-toggle label {
+    font-size: 13px;
+}
+
 /* outranks the rules that lay the text box out */
 #js-post-entry .dw-syntax-source {
     display: none !important;
@@ -25,7 +42,6 @@
 #js-post-entry .dw-syntax {
     box-sizing: border-box;
     width: 100%;
-    max-width: none;
     min-height: 6em;
     overflow: hidden;
     resize: both;
@@ -34,9 +50,11 @@
     background: var(--dw-editor-bg, #fff);
     border: 1px solid var(--dw-editor-border, #a9a9a9);
 
-    /* a width left by desktop resizing doesn't apply to a narrow form */
-    @media #{$small-only} {
-        max-width: 100%;
+    /* it can be dragged wider into the available margin, as the text box can */
+    max-width: 100%;
+    @media #{$medium-up} {
+        max-width: none;
+        max-width: var(--entry-editor-available-width, none);
     }
 
     .cm-editor {

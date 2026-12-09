@@ -151,6 +151,7 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
 
                     placeholder = dw.ml(".event.placeholder")
                 ) -%]
+                [%- INCLUDE "entry/syntax-toggle.tt" -%]
                 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]
                 <h2 data-edit-text="[% dw.ml('.image.edit') | html %]">[% dw.ml('.image.open') %]</h2>
                 <div class="row"><div class="columns">
@@ -306,8 +307,7 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
         [% FOREACH component = items %]
         [%- IF forCommunity -%]<div class='columns medium-6 large-4 [% IF loop.count == items.size %]end[% END %]'>[%- END -%]
 
-        <div class='panel component [% component %]-component[% UNLESS forCommunity || panels.show.$component -%] inactive-component[%- END -%]
-                    [%- ' display_none js-syntax-offer' IF component == 'syntax' %]'
+        <div class='panel component [% component %]-component[% UNLESS forCommunity || panels.show.$component -%] inactive-component[%- END -%]'
              data-collapse='[% component %]' data-collapse-state='[% panels.collapsed.$component ? "collapsed" : "expanded" %]'>
         [%- file = forCommunity || editable.$component
             ? "entry/module-${component}.tt"

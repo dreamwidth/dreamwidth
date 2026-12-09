@@ -1,8 +1,11 @@
 [%# views/entry/syntax-toggle.tt
 
-The "Enable HTML syntax highlighting" checkbox, for both entry form layouts.
-js/pages/entry/syntax.js reveals and runs it. It has no name on purpose: it is
-a preference, saved on its own, and not part of the entry or its draft.
+The "Enable HTML syntax highlighting" checkbox, on its own row under the entry
+body in both entry form layouts. js/pages/entry/syntax.js shows it while the
+format is one of the HTML ones. It is posted with the entry, and stored when an
+entry is posted or saved in an HTML format. The 0 before it is posted when it
+is unticked, which tells a form that has the checkbox from one that doesn't.
+It is not part of the draft.
 
 Authors:
     Mark Smith <mark@qq.is>
@@ -13,7 +16,9 @@ This program is free software; you may redistribute it and/or modify it under
 the same terms as Perl itself.  For a copy of the license, please reference
 'perldoc perlartistic' or 'perldoc perlgpl'.
 -%]
-<label for="js-syntax-highlight"><input type="checkbox" id="js-syntax-highlight" autocomplete="off"
-    [%- ' checked="checked"' IF syntax_highlight %] /> [% '/entry/module-syntax.tt.label' | ml %]</label>
-<small id="js-syntax-status" role="status"
-    data-save-failed="[% '/entry/module-syntax.tt.savefailed' | ml | html %]"></small>
+<div id="js-syntax-offer" class="syntax-toggle display_none">
+    <input type="hidden" name="syntax_highlight" value="0" />
+    <label for="js-syntax-highlight"><input type="checkbox" name="syntax_highlight" value="1"
+        id="js-syntax-highlight" autocomplete="off"
+        [%- ' checked="checked"' IF syntax_highlight %] /> [% '.syntax.label' | ml %]</label>
+</div>

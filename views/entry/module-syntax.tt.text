@@ -1,7 +1,0 @@
-;; -*- coding: utf-8 -*-
-.header=Syntax Highlighting
-
-.label=Enable HTML syntax highlighting
-
-.savefailed=This setting couldn't be saved.
-

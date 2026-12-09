@@ -44,7 +44,6 @@ my @modules = qw(
     tags displaydate slug
     currents comments age_restriction
     icons crosspost sticky
-    syntax
 );
 
 =head1 NAME
@@ -85,12 +84,6 @@ DW::Routing->register_string( '/entry/options',      \&options_handler,     app 
 DW::Routing->register_string( '/__rpc_entryoptions', \&options_rpc_handler, app => 1 );
 DW::Routing->register_string(
     '/__rpc_entryformlayout', \&layout_rpc_handler,
-    app     => 1,
-    methods => { POST => 1 },
-    format  => 'json'
-);
-DW::Routing->register_string(
-    '/__rpc_entryformsyntax', \&syntax_rpc_handler,
     app     => 1,
     methods => { POST => 1 },
     format  => 'json'
@@ -448,6 +441,10 @@ sub _render_form {
     my $r      = DW::Request->get;
     my $mode   = $r->get_args->{mode} // '';
     my $remote = $vars->{remote};
+
+    # A form shown again keeps the checkbox as it was posted.
+    my $posted = $vars->{formdata} && $vars->{formdata}->{syntax_highlight};
+    $vars->{syntax_highlight} = $posted if defined $posted;
 
     # Put the saved layout in the form URL so it carries through submissions.
     # Old links use a separate fallback for users who have never chosen a layout.
@@ -1478,6 +1475,11 @@ sub _persist_props {
 
     $u->displaydate_check( $form->{update_displaydate} ? 1 : 0 ) unless $is_edit;
 
+    # The form only offers highlighting for the HTML formats, so a post in any
+    # other leaves the choice made before.
+    $u->entryform_syntax_highlight( $form->{syntax_highlight} )
+        if defined $form->{syntax_highlight} && ( $form->{props}->{editor} // '' ) =~ /\Ahtml_/;
+
 }
 
 sub _prepopulate {
@@ -1913,24 +1915,6 @@ sub layout_rpc_handler {
     return DW::RPC->err('Layout not saved.') unless $layout;
 
     return DW::RPC->out( layout => $layout );
-}
-
-=head2 C<< DW::Controller::Entry::syntax_rpc_handler( ) >>
-
-Save the logged-in user's "Enable HTML syntax highlighting" choice
-
-=cut
-
-sub syntax_rpc_handler {
-    my ( $ok, $rv ) = controller( form_auth => 1 );
-    return $rv unless $ok;
-
-    my $enabled = DW::Request->get->post_args->{enabled} // '';
-    return DW::RPC->err('Preference not saved.')
-        unless $enabled =~ /\A[01]\z/
-        && $rv->{remote}->entryform_syntax_highlight($enabled);
-
-    return DW::RPC->out( enabled => $enabled + 0 );
 }
 
 sub _load_visible_panels {

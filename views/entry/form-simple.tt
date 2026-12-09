@@ -177,9 +177,6 @@ the same terms as Perl itself.  For a copy of the license, please reference
         <a href="[% 'markup.helplink.url' | ml %]" tabindex="-1" target="_blank">[%-
           dw.img( 'help', '', { alt => dw.ml('markup.helplink.alttext'), title => dw.ml('markup.helplink.alttext') } )
         -%]</a>
-        <span class='js-syntax-offer display_none'>
-            [%- INCLUDE "entry/syntax-toggle.tt" -%]
-        </span>
     </span>
 </div>
 
@@ -188,6 +185,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
             "aria-label" = dw.ml( '.event.label' ),
             rows = "20", cols = "50", wrap = "soft" ) -%]
 </div><!-- end #draft-container -->
+[%- INCLUDE "entry/syntax-toggle.tt" -%]
 <small id='draftstatus' role='status' aria-live='polite'></small>
 
 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]
