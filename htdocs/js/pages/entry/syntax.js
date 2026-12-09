@@ -124,6 +124,12 @@
         box.style.width = textarea.style.width;    // set if it was dragged
         box.style.height = height ? height + 'px' : '';
         boxHeight = box.style.height;
+        // Match textarea Copy and Cut instead of acting on an entire line.
+        function ignoreEmptyClipboardSelection(event) {
+            if (window.getSelection().isCollapsed) event.preventDefault();
+        }
+        box.addEventListener('copy', ignoreEmptyClipboardSelection, true);
+        box.addEventListener('cut', ignoreEmptyClipboardSelection, true);
         textarea.parentNode.insertBefore(box, textarea.nextSibling);
 
         blurSave = false;

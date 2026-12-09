@@ -444,7 +444,8 @@ sub _render_form {
 
     # A form shown again keeps the checkbox as it was posted.
     my $posted = $vars->{formdata} && $vars->{formdata}->{syntax_highlight};
-    $vars->{syntax_highlight} = $posted if defined $posted;
+    $vars->{syntax_choice_submitted} = defined $posted;
+    $vars->{syntax_highlight}        = $posted if defined $posted;
 
     # Put the saved layout in the form URL so it carries through submissions.
     # Old links use a separate fallback for users who have never chosen a layout.

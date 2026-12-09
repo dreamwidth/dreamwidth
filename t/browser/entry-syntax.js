@@ -418,6 +418,32 @@ async function step(name, fn) {
             await page.close();
         });
 
+        await step("empty clipboard selections leave the text and clipboard alone", async () => {
+            const page = await open(context, NEW);
+            await clearDraft(page);
+            await goto(page, NEW);
+            await waitMounted(page);
+            const source = "<p>one line of entry text</p>";
+            await write(page, source);
+            const clipboard = type => page.$eval(CODE, (el, type) => {
+                const clipboardData = new DataTransfer();
+                clipboardData.setData("text/plain", "previous clipboard");
+                el.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }));
+                return clipboardData.getData("text/plain");
+            }, type);
+            assert.equal(await clipboard("cut"), "previous clipboard");
+            assert.equal(await area(page), source);
+            assert.equal(await clipboard("copy"), "previous clipboard");
+
+            await selectAll(page);
+            assert.equal(await clipboard("copy"), source);
+            assert.equal(await area(page), source);
+            assert.equal(await clipboard("cut"), source);
+            assert.equal(await area(page), "");
+            await clearDraft(page);
+            await page.close();
+        });
+
         await step("Preview sends exactly what was just typed, with its format", async () => {
             // a published entry has no autosave that could bring the text box up to date
             for (const url of [NEW, editUrl("advanced")]) {
@@ -980,8 +1006,9 @@ async function step(name, fn) {
             { label: "leave the checkbox alone", stored: true, clicks: 0, expected: 1 },
             { label: "turn highlighting on", stored: false, clicks: 1, expected: 1 },
             { label: "turn highlighting on and back off", stored: true, clicks: 2, expected: 0 },
+            { label: "keep highlighting off after a failed login", stored: true, clicks: 2, expected: 0, retry: true },
         ];
-        for (const { label, stored, clicks, expected } of loginChoices) {
+        for (const { label, stored, clicks, expected, retry } of loginChoices) {
             await step("login dialog: " + label, async () => {
                 await remember(null, stored);
                 const anonymous = await browser.createBrowserContext();
@@ -995,14 +1022,28 @@ async function step(name, fn) {
                     }
                     assert.equal(choice(), Number(stored), "the form is still logged out");
 
-                    const body = "<p>posted through the login dialog</p>";
+                    const body = "<p>Posted through the login dialog: " + label + "</p>";
                     await write(page, body);
-                    await page.click('input[name="action:post"]');
-                    await page.waitForSelector("#js-post-entry-login input[name=username]", { visible: true });
-                    await sleep(500);
-                    await page.type("#js-post-entry-login input[name=username]", fixture.user);
-                    await page.type("#js-post-entry-login input[name=password]", fixture.password);
-                    const sent = await submit(page, "#js-post-entry-login input[type=submit]");
+                    const post = async password => {
+                        await page.click('input[name="action:post"]');
+                        const username = "#js-post-entry-login input[name=username]";
+                        await page.waitForSelector(username, { visible: true });
+                        await sleep(500);
+                        await page.$eval(username, el => { el.value = ""; });
+                        await page.type(username, fixture.user);
+                        const passwordInput = "#js-post-entry-login input[name=password]";
+                        await page.$eval(passwordInput, el => { el.value = ""; });
+                        await page.type(passwordInput, password);
+                        return submit(page, "#js-post-entry-login input[type=submit]");
+                    };
+                    if (retry) {
+                        await post("wrong password");
+                        assert.equal(await area(page), body, "the failed post returned the original body");
+                        assert.equal(await checked(page), false);
+                        assert.equal(choice(), Number(stored), "failed login saved no preference");
+                    }
+                    const sent = await post(fixture.password);
+                    if (retry) assert.equal(field(sent, "syntax_highlight"), "0", "retry submits the explicit off choice");
                     assert.deepEqual([field(sent, "event"), field(sent, "editor")], [body, "html_raw0"]);
                     const saved = JSON.parse(fixtureRun("--latest", fixture.user));
                     assert.deepEqual([saved.event, saved.editor], [body, "html_raw0"]);
