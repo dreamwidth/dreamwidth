@@ -17086,7 +17086,6 @@ var DWEditor = (() => {
     return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
   }
   function endOfSelectedLines(state, forList) {
-    var _a;
     const { doc: doc3, schema: schema2, selection } = state;
     const { $from, $to } = selection;
     if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.isTextblock) {
@@ -17094,8 +17093,12 @@ var DWEditor = (() => {
       while (depth > 1 && $to.index(depth - 1) == 0)
         depth--;
       const $boundary = doc3.resolve($to.before(depth));
-      if (forList && !((_a = $boundary.nodeBefore) == null ? void 0 : _a.isTextblock))
+      const preceding = $boundary.nodeBefore;
+      if (forList && !(preceding == null ? void 0 : preceding.isTextblock)) {
+        if (preceding && $from.pos > $boundary.pos - preceding.nodeSize)
+          return doc3.resolve($boundary.pos - 1);
         return $boundary;
+      }
       const previous = Selection.findFrom($boundary, -1, true);
       if (previous && previous.to >= $from.pos)
         return previous.$to;
@@ -17134,7 +17137,7 @@ var DWEditor = (() => {
           before = lineBreak;
         else if (offset < last) {
           const trailing = offset + node.nodeSize == block.content.size;
-          if (listRange && (!trailing || node.attrs.extra || node.marks.length))
+          if (listRange && !trailing)
             breaks.push(lineBreak);
         } else if (!after)
           after = lineBreak;

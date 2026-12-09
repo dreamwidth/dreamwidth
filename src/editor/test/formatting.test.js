@@ -393,6 +393,28 @@ test("numbering across a quote boundary requires the whole quote to be selected"
     ));
 });
 
+test("list buttons keep a quote-local selection inside the quote", () => {
+    const source = "<blockquote><p>Intro<br>Chosen<br>Also chosen</p></blockquote><p>Outside</p>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Outside").selection.from,
+    )));
+    for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+        const command = listSelectedLines(schema.nodes[type]);
+        assert.equal(command(state), true);
+        const result = run(state, command);
+        assert.equal(html(result), normalized(
+            `<blockquote><p>Intro</p><${tag}><li>Chosen</li><li>Also chosen</li></${tag}></blockquote>` +
+            "<p>Outside</p>",
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
 test("numbering after Select All gives each hard-break line its own item", () => {
     let state = EditorState.create({
         doc: importHTML(schema, "<p><strong>First</strong><br>Second</p>"),
@@ -406,22 +428,28 @@ test("numbering after Select All gives each hard-break line its own item", () =>
     assert.ok(restored.selection.eq(state.selection));
 });
 
-test("numbering across paragraphs skips the empty line after a trailing break", () => {
-    let state = EditorState.create({
-        doc: importHTML(schema, "<p>First<br></p><p>Second</p>"),
-        plugins: [history()],
+for (const [kind, lineBreak] of [
+    ["plain", "<br>"],
+    ["attributed", '<br id="jump">'],
+    ["marked", '<a name="jump"><br></a>'],
+]) {
+    test(`numbering across paragraphs keeps a trailing ${kind} break in the preceding item`, () => {
+        let state = EditorState.create({
+            doc: importHTML(schema, `<p>First${lineBreak}</p><p>Second</p>`),
+            plugins: [history()],
+        });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            select(state, "First").selection.from,
+            select(state, "Second").selection.to,
+        )));
+        const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+        assert.equal(html(result), `<ol><li>First${lineBreak}</li><li>Second</li></ol>`);
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
     });
-    state = state.apply(state.tr.setSelection(TextSelection.create(
-        state.doc,
-        select(state, "First").selection.from,
-        select(state, "Second").selection.to,
-    )));
-    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
-    assert.equal(html(result), "<ol><li>First<br></li><li>Second</li></ol>");
-    const restored = run(result, undo);
-    assert.ok(restored.doc.eq(state.doc));
-    assert.ok(restored.selection.eq(state.selection));
-});
+}
 
 test("numbering after Select All wraps the lines inside a quote-only entry", () => {
     let state = EditorState.create({

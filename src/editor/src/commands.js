@@ -44,8 +44,14 @@ function endOfSelectedLines(state, forList) {
         let depth = $to.depth;
         while (depth > 1 && $to.index(depth - 1) == 0) depth--;
         const $boundary = doc.resolve($to.before(depth));
-        // Keep selected block nodes such as rules that have no text position.
-        if (forList && !$boundary.nodeBefore?.isTextblock) return $boundary;
+        const preceding = $boundary.nodeBefore;
+        if (forList && !preceding?.isTextblock) {
+            // Keep the range inside a container when the selection starts there.
+            if (preceding && $from.pos > $boundary.pos - preceding.nodeSize)
+                return doc.resolve($boundary.pos - 1);
+            // Include selected blocks that have no text position, such as rules.
+            return $boundary;
+        }
         const previous = Selection.findFrom($boundary, -1, true);
         if (previous && previous.to >= $from.pos) return previous.$to;
     }
@@ -86,10 +92,9 @@ function splitSelectedLines(state, $end, listRange) {
             const lineBreak = { node, offset };
             if (offset < first) before = lineBreak;
             else if (offset < last) {
-                // A final plain break has no next line in this block.
+                // A final break has no next line in this block.
                 const trailing = offset + node.nodeSize == block.content.size;
-                if (listRange && (!trailing || node.attrs.extra || node.marks.length))
-                    breaks.push(lineBreak);
+                if (listRange && !trailing) breaks.push(lineBreak);
             } else if (!after) after = lineBreak;
         });
         if (before) breaks.unshift(before);
