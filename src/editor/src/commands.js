@@ -421,8 +421,13 @@ function isInlineDisplay(display) {
 }
 
 function supportsAlignment(node) {
-    const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
-    return !["inline", "inline flow", "flow inline", "contents"].includes(display);
+    const { extra } = node.attrs;
+    const display = cssKeyword(preferredStyle(extra, "display"));
+    if (display == "contents") return false;
+    if (!["inline", "inline flow", "flow inline"].includes(display)) return true;
+    // Floating an inline element gives it a block box that can align text.
+    const float = cssKeyword(preferredStyle(extra, "float"));
+    return ["left", "right", "inline-start", "inline-end"].includes(float);
 }
 
 // value: left, center, right or justify. Left is the default, so it removes

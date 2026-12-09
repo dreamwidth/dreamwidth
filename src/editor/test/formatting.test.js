@@ -943,6 +943,16 @@ test("alignment keeps an inline-block and its line breaks together", () => {
     ));
 });
 
+test("alignment keeps a floated box and its line breaks together", () => {
+    const style = "display: inline; float: left; width: 12em;";
+    const state = select(stateFor(`<div style="${style}">One<br>Two</div>`), "Two");
+    const center = setAlignment("center");
+    assert.equal(center(state), true);
+    assert.equal(html(run(state, center)), normalized(
+        `<div style="${style} text-align: center;">One<br>Two</div>`,
+    ));
+});
+
 test("direction initial resets the alignment default inside an RTL container", () => {
     const state = select(stateFor('<blockquote dir="rtl"><p style="direction: initial;">Text</p></blockquote>'), "Text");
     assert.equal(blockAlignment(state), "left");

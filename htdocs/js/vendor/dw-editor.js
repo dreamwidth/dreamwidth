@@ -17473,8 +17473,14 @@ var DWEditor = (() => {
     return /\binline\b/.test(display);
   }
   function supportsAlignment(node) {
-    const display = cssKeyword(preferredStyle(node.attrs.extra, "display"));
-    return !["inline", "inline flow", "flow inline", "contents"].includes(display);
+    const { extra } = node.attrs;
+    const display = cssKeyword(preferredStyle(extra, "display"));
+    if (display == "contents")
+      return false;
+    if (!["inline", "inline flow", "flow inline"].includes(display))
+      return true;
+    const float = cssKeyword(preferredStyle(extra, "float"));
+    return ["left", "right", "inline-start", "inline-end"].includes(float);
   }
   function setAlignment(value) {
     return (state, dispatch, view) => {
