@@ -15895,6 +15895,13 @@ var DWEditor = (() => {
   var SIZE_NEUTRAL = new Set(
     "span font a b strong i em u s strike p div center blockquote ul ol li cut lj-cut".split(" ")
   );
+  var USER_ICON = /^(?:(?:https?:)?\/\/(?:www\.)?dreamwidth\.org)?\/img\/silk\/identity\/[\w-]+\.png$/i;
+  var STYLE_LOADS = /url\(|image-set\(|var\(|\\/i;
+  function loadsImages(el) {
+    return [el, ...el.querySelectorAll("*")].some(
+      (node) => node.localName == "img" && (node.hasAttribute("srcset") || !USER_ICON.test(node.getAttribute("src") || "")) || node.hasAttribute("background") || STYLE_LOADS.test(node.getAttribute("style") || "")
+    );
+  }
   function spanSize(el) {
     if (el.localName != "span")
       return null;
@@ -15939,7 +15946,13 @@ var DWEditor = (() => {
       const own = element ? spanSize(node) : null;
       if (element && (own !== null || isBlockish(node) || needsPush(node) && takesSize(node))) {
         run2 = null;
-        pushSize(node, own || (own === null && setsSize(node) ? "" : size));
+        let inner = own || (own === null && setsSize(node) ? "" : size);
+        if (inner && /^[ou]l$/.test(node.localName)) {
+          const style = (node.getAttribute("style") || "").replace(/[;\s]+$/, "");
+          node.setAttribute("style", (style ? style + "; " : "") + "font-size: " + inner + ";");
+          inner = "";
+        }
+        pushSize(node, inner);
         if (own !== null) {
           while (node.firstChild)
             parent.insertBefore(node.firstChild, node);
@@ -15957,19 +15970,17 @@ var DWEditor = (() => {
       }
     });
   }
-  function flattenFontSizes(parent) {
-    Array.from(parent.children).forEach((el) => {
-      const size = spanSize(el);
-      if (size === null || !needsPush(el) || !canPush(el))
-        return flattenFontSizes(el);
-      const box = el.ownerDocument.createElement("div");
-      el.replaceWith(box);
-      box.appendChild(el);
-      pushSize(box, "");
-      while (box.firstChild)
-        parent.insertBefore(box.firstChild, box);
-      box.remove();
-    });
+  function flattenFontSizes(el) {
+    const size = spanSize(el);
+    if (size === null || !needsPush(el) || !canPush(el))
+      return Array.from(el.children).forEach(flattenFontSizes);
+    const box = el.ownerDocument.createElement("div");
+    el.replaceWith(box);
+    box.appendChild(el);
+    pushSize(box, "");
+    while (box.firstChild)
+      box.before(box.firstChild);
+    box.remove();
   }
   function visit(el) {
     const tag = el.localName;
@@ -16168,7 +16179,7 @@ var DWEditor = (() => {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
-    flattenFontSizes(tpl.content);
+    Array.from(tpl.content.children).filter((el) => !loadsImages(el)).forEach(flattenFontSizes);
     walk(tpl.content);
     if (opts.casual)
       casualWalk(tpl.content, opts.casual, false, false);

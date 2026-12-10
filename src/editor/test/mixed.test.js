@@ -619,3 +619,31 @@ test("a size that can't be moved inward leaves the markup as it was", () => {
         '<span style="font-size: medium;"><h2>Heading</h2><cut text="x">' + LINKS + "</cut></span>";
     assert.deepEqual(snippets(importHTML(schema, source)), [source]);
 });
+
+test("moving a size inward doesn't start loading images", () => {
+    const wrap = (inside) =>
+        '<span style="font-size: medium;"><cut text="x">' + LINKS + inside + "</cut></span>";
+    [
+        '<img src="https://example.com/a.png">',
+        '<img src="https://www.dreamwidth.org.example.com/img/silk/identity/user.png">',
+        '<b style="background: url(https://example.com/a.png)">b</b>',
+    ].forEach((inside) => {
+        const source = wrap(inside);
+        assert.deepEqual(snippets(importHTML(schema, source)), [source]);
+    });
+    // A <div> that the size span alone keeps literal stays that way too.
+    const div =
+        '<div><span style="font-size: medium;"><cut text="x">' + LINKS + "</cut></span>" +
+        '<p><img src="https://example.com/a.png"></p></div>';
+    assert.deepEqual(snippets(importHTML(schema, div)), [div]);
+    assertOpens(wrap('<img src="http://www.dreamwidth.org/img/silk/identity/community.png">'));
+});
+
+test("a list takes the size around it, not each of its items", () => {
+    const items = "<li>One</li><li>Two<ul><li>Three</li></ul></li>";
+    const source =
+        '<span style="font-size: medium;"><cut text="x"><ul>' + items + "</ul></cut></span>";
+    const saved = roundTrip(source);
+    assert.match(saved, /<ul style="font-size: medium;">/);
+    assert.doesNotMatch(saved, /<span/);
+});

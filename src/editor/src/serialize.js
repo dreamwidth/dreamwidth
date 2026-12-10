@@ -1023,7 +1023,12 @@ function openMixedWrapper(el) {
 // size, some around a whole cut tag. A span around blocks has no model, and one
 // inside its twin is kept verbatim, so such a list opens as source. An absolute
 // size can be moved inward instead: each run of text gets one span with the
-// size it is shown at, which looks the same and can be edited.
+// size it is shown at, which looks the same and can be edited. A list takes the
+// size itself, so that a long one doesn't gain a span in every item.
+//
+// Markup kept as source loads nothing, so nothing is moved in a top-level
+// element holding images other than username icons: opening it must not fetch
+// them.
 
 const ABSOLUTE_SIZE = /^(?:xx?-small|small|medium|large|xx?-large|(?:\d*\.)?\d+(?:px|pt))$/i;
 
@@ -1031,6 +1036,23 @@ const ABSOLUTE_SIZE = /^(?:xx?-small|small|medium|large|xx?-large|(?:\d*\.)?\d+(
 const SIZE_NEUTRAL = new Set(
     "span font a b strong i em u s strike p div center blockquote ul ol li cut lj-cut".split(" ")
 );
+
+// The icon beside a username, as copied from a page on the site.
+const USER_ICON = /^(?:(?:https?:)?\/\/(?:www\.)?dreamwidth\.org)?\/img\/silk\/identity\/[\w-]+\.png$/i;
+
+// A style that can fetch something. A backslash can spell any of these.
+const STYLE_LOADS = /url\(|image-set\(|var\(|\\/i;
+
+// Whether showing this element could fetch anything but username icons.
+function loadsImages(el) {
+    return [el, ...el.querySelectorAll("*")].some(
+        (node) =>
+            (node.localName == "img" &&
+                (node.hasAttribute("srcset") || !USER_ICON.test(node.getAttribute("src") || ""))) ||
+            node.hasAttribute("background") ||
+            STYLE_LOADS.test(node.getAttribute("style") || "")
+    );
+}
 
 // The size a <span> sets, "" for a <span> that does nothing at all, or null for
 // any other element.
@@ -1086,7 +1108,13 @@ function pushSize(parent, size) {
         if (element && (own !== null || isBlockish(node) || (needsPush(node) && takesSize(node)))) {
             run = null;
             // Inside an element with a size of its own, ours no longer shows.
-            pushSize(node, own || (own === null && setsSize(node) ? "" : size));
+            let inner = own || (own === null && setsSize(node) ? "" : size);
+            if (inner && /^[ou]l$/.test(node.localName)) {
+                const style = (node.getAttribute("style") || "").replace(/[;\s]+$/, "");
+                node.setAttribute("style", (style ? style + "; " : "") + "font-size: " + inner + ";");
+                inner = "";
+            }
+            pushSize(node, inner);
             if (own !== null) {
                 while (node.firstChild) parent.insertBefore(node.firstChild, node);
                 node.remove();
@@ -1105,18 +1133,17 @@ function pushSize(parent, size) {
     });
 }
 
-function flattenFontSizes(parent) {
-    Array.from(parent.children).forEach((el) => {
-        const size = spanSize(el);
-        if (size === null || !needsPush(el) || !canPush(el)) return flattenFontSizes(el);
-        // pushSize rewrites a parent's content, so give this one its own.
-        const box = el.ownerDocument.createElement("div");
-        el.replaceWith(box);
-        box.appendChild(el);
-        pushSize(box, "");
-        while (box.firstChild) parent.insertBefore(box.firstChild, box);
-        box.remove();
-    });
+function flattenFontSizes(el) {
+    const size = spanSize(el);
+    if (size === null || !needsPush(el) || !canPush(el))
+        return Array.from(el.children).forEach(flattenFontSizes);
+    // pushSize rewrites a parent's content, so give this one its own.
+    const box = el.ownerDocument.createElement("div");
+    el.replaceWith(box);
+    box.appendChild(el);
+    pushSize(box, "");
+    while (box.firstChild) box.before(box.firstChild);
+    box.remove();
 }
 
 function visit(el) {
@@ -1337,7 +1364,9 @@ export function importHTML(schema, html, opts) {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
-    flattenFontSizes(tpl.content);
+    Array.from(tpl.content.children)
+        .filter((el) => !loadsImages(el))
+        .forEach(flattenFontSizes);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
