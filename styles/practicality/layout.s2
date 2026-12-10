@@ -627,6 +627,7 @@ ul.userlite-interaction-links.text-links {
 /* Don't allow one overflowing flist entry to trash the whole page's layout */
 .entry .contents > .inner {
     overflow-x: auto;
+    overflow-y: hidden;
 }
 
 .entry-content {
@@ -951,6 +952,7 @@ $responsive_indent_css
 /* Don't allow one overflowing comment to trash the whole page's layout */
 .comment .contents > .inner {
     overflow-x: auto;
+    overflow-y: hidden;
 }
 
 .comment a { color: $*color_entry_link; }

@@ -1215,6 +1215,11 @@ ul.comment-interaction-links a {
         box-sizing: border-box;
     }
 
+    .entry-content,
+    .comment-content {
+        overflow-y: hidden;
+    }
+
     .entry-content img,
     .comment-content img,
     .module-content img {

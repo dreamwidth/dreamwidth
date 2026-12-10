@@ -858,6 +858,7 @@ div.icon-image a {
     .comment .contents > .inner,
     .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 }
 

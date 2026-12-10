@@ -817,6 +817,7 @@ $navlinks_css
 
     .entry .contents > .inner, .comment .contents > .inner, .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 
     /* Core2 moves comment text below the userpic when less than this width is free beside it. */

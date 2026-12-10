@@ -651,6 +651,7 @@ function print_stylesheet () {
         .comment .contents > .inner,
         .module-content {
             overflow-x: auto;
+            overflow-y: hidden;
         }
     }
 

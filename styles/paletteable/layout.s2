@@ -464,8 +464,14 @@ $navlinks_css
         overflow-wrap: break-word;
     }
 
+    /* No overlap with the footer here: the scrolling box below would cut it off. */
+    .entry .metadata.bottom-metadata {
+        margin-bottom: 0;
+    }
+
     .entry .contents > .inner, .comment .contents > .inner, .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 }
 
