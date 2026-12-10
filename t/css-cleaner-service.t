@@ -1,7 +1,8 @@
 # t/css-cleaner-service.t
 #
-# The /extcss opt-in to the CSS cleaner service: which responses are accepted,
-# what is cached, and what is sent when the service fails.
+# /extcss and the CSS cleaner service: which service responses are accepted,
+# what each cleaner is given, what is cached, compared and logged, and what is
+# sent when the service fails.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -20,6 +21,8 @@ use Test::More;
 
 use File::Temp ();
 use IO::Socket::INET;
+use JSON ();
+use MIME::Base64 qw( decode_base64 );
 use POSIX ();
 
 BEGIN { require "$ENV{LJHOME}/t/lib/ljtestlib.pl"; }
@@ -43,10 +46,14 @@ my $revision = $DW::CSSCleaner::DEFAULT_REVISION;
     is( $service_revision, $revision, 'the service and Perl client agree on the default revision' );
 }
 
+# Something the Perl cleaner replaces entirely, with a byte which is not UTF-8.
+my $import_css = qq{\@import url(other.css);\np { content: "\xff" }\n};
+
 # A local server that plays both the stylesheet's origin and the cleaner. The
 # first path segment picks how the cleaner behaves.
-my $log    = File::Temp->new;
-my $server = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
+my $log      = File::Temp->new;
+my $received = File::Temp->new;                                               # the last body posted
+my $server   = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
     or die "listen: $!";
 my $base = 'http://127.0.0.1:' . $server->sockport;
 my $pid  = fork // die "fork: $!";
@@ -69,6 +76,13 @@ unless ($pid) {
         print {$fh} "$path\n";
         close $fh;
 
+        if ($length) {
+            open $fh, '>', $received->filename or die;
+            binmode $fh;
+            print {$fh} $body;
+            close $fh;
+        }
+
         my $reply = sub {
             my (%args) = @_;
             my $out    = $args{body} // 'p {}';
@@ -86,7 +100,10 @@ unless ($pid) {
 
         my ($mode) = split m!/!, $path;
         if ( $mode eq 'source.css' ) {
-            $reply->( body => 'p { background: url(img/a.png) }', no_revision => 1 );
+            my $body = 'p { background: url(img/a.png) }';
+            $body = $import_css if $path =~ /import/;
+            $body = ''          if $path eq 'source.css/perl-empty';
+            $reply->( body => $body, no_revision => 1 );
         }
         elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
         elsif ( $mode eq 'empty' )    { $reply->( body        => '' ) }
@@ -122,48 +139,104 @@ END {
     }
 }
 
+sub received {
+    open my $fh, '<', $received->filename or die;
+    binmode $fh;
+    local $/;
+    return scalar <$fh>;
+}
+
 sub hits {
     my ($mode) = @_;
     open my $fh, '<', $log->filename or die;
     return scalar grep { m!^\Q$mode\E(?:/|$)! } <$fh>;
 }
 
-local $LJ::CSS_CLEANER_REVISION;
-
 # accepted responses
 {
-    local $LJ::CSS_CLEANER_URL = "$base/echo/";
     is_deeply(
-        [ DW::CSSCleaner::clean_stylesheet("p { content: '\xc3\xa9' }") ],
-        [ "p { content: '\xc3\xa9' }", $revision ],
+        DW::CSSCleaner::clean_stylesheet( "$base/echo/", "p { content: '\xc3\xa9' }" ),
+        { body => "p { content: '\xc3\xa9' }", revision => $revision, status => 200 },
         'bytes go out and come back unchanged'
     );
 
-    local $LJ::CSS_CLEANER_URL = "$base/empty";
-    is_deeply(
-        [ DW::CSSCleaner::clean_stylesheet('@import "a";') ],
-        [ '', $revision ],
-        'an empty stylesheet is a success'
-    );
+    is( DW::CSSCleaner::clean_stylesheet( "$base/empty", '@import "a";' )->{body},
+        '', 'an empty stylesheet is a success' );
 }
 
 # everything else is a failure
 {
+    my $failed = sub {
+        my ($mode) = @_;
+        my $reply = DW::CSSCleaner::clean_stylesheet( "$base/$mode", 'p {}' );
+        ok( $reply->{error} && !defined $reply->{body}, "rejects: $mode" );
+    };
+
     my $echoed = hits('echo');
-    for my $mode (qw( error redirect html latin1 unmarked short )) {
-        local $LJ::CSS_CLEANER_URL = "$base/$mode";
-        is_deeply( [ DW::CSSCleaner::clean_stylesheet('p {}') ], [], "rejects: $mode" );
-    }
+    $failed->($_) for qw( error redirect html latin1 unmarked short );
     is( hits('echo'), $echoed, 'the redirect was not followed' );
 
+    is( DW::CSSCleaner::clean_stylesheet( 'http://127.0.0.1:1', 'p {}' )->{status},
+        undef, 'no status when there was no reply' );
+
     local $DW::CSSCleaner::DEADLINE = 0.5;
-    local $LJ::CSS_CLEANER_URL      = "$base/trickle";
-    local $SIG{ALRM}                = sub { die "outer alarm fired early\n" };
+    local $SIG{ALRM} = sub { die "outer alarm fired early\n" };
     alarm 30;
     my $started = time;
-    is_deeply( [ DW::CSSCleaner::clean_stylesheet('p {}') ], [], 'rejects: trickle' );
+    $failed->('trickle');
     ok( time - $started < 2, 'gave up at the deadline, not when the body ended' );
     ok( ( alarm 0 ) > 20,    'a pending alarm is still pending' );
+}
+
+# how the Perl cleaner's answers are classified
+{
+    my $tags = sub { return DW::CSSCleaner::perl_outcome( $_[0] )->{tags} };
+
+    is_deeply( $tags->('p { color: green }'), ['perl_result:pass'], 'pass' );
+    for my $case (
+        [ '@import url(other.css);' => 'import_rule' ],
+        [ '@charset "utf-8";'       => 'charset_rule' ],
+        [ "p {}\x01"                => 'low_bytes' ],
+        )
+    {
+        is_deeply(
+            $tags->( $case->[0] ),
+            [ 'perl_result:reject', "perl_reject_reason:$case->[1]" ],
+            "rejected: $case->[1]"
+        );
+    }
+}
+
+# what counts as the same
+{
+    my $compare = sub {
+        my ( $perl, $rust ) = @_;
+        return DW::CSSCleaner::compare(
+            { body => $perl, content_type => DW::CSSCleaner::content_type('perl') },
+            { body => $rust, content_type => DW::CSSCleaner::content_type('rust') },
+        );
+    };
+
+    is( $compare->( 'p {}', 'p {}' )->{result}, 'exact', 'the same ASCII' );
+    is_deeply( $compare->( 'p {}', "p {\n}" )->{differences},
+        ['body'], 'another serialization is a difference' );
+    is_deeply(
+        $compare->( "p::after { content: '\xc3\xa9' }", "p::after { content: '\xc3\xa9' }" )
+            ->{differences},
+        ['encoding'],
+        'the same non-ASCII bytes, only one of them labelled'
+    );
+
+    my $directory = File::Temp->newdir;
+    like( DW::CSSCleaner::delta( "a\nb\n", "a\nc\n", "$directory" )->{text},
+        qr/^-b\n\+c$/m, 'readable delta' );
+
+    local $DW::CSSCleaner::DIFF = '/nonexistent/diff';
+    is_deeply(
+        DW::CSSCleaner::delta( 'abc', 'abXd', "$directory" ),
+        { format => 'summary', first_difference_offset => 2, perl_length => 3, rust_length => 4 },
+        'a summary when diff cannot run'
+    );
 }
 
 # the controller
@@ -187,31 +260,100 @@ sub extcss {
     return $r;
 }
 
+my $log_dir = File::Temp->newdir;
+
+sub records {
+    my $path = "$log_dir/log.$$";
+    return () unless -e $path;
+    open my $fh, '<', $path or die "open $path: $!";
+    my @records = map { JSON->new->utf8->decode($_) } <$fh>;
+    unlink $path;
+    return @records;
+}
+
+# the rollout config, with Rust served by the cleaner mode given
+sub rollout {
+    my ( $mode, $primary_pct, $shadow_pct, %more ) = @_;
+    return (
+        extcss => {
+            enabled          => 1,
+            rust_url         => "$base/$mode",
+            rust_primary_pct => $primary_pct,
+            shadow_pct       => $shadow_pct,
+            discrepancy_log  => "$log_dir/log",
+            %more,
+        }
+    );
+}
+
 with_fake_memcache {
 
     # what the resolved url() becomes after the HTTPS rewriting hook
     my $rewritten = 'url("' . LJ::CleanHTML::https_url("$base/source.css/img/a.png") . '")';
+    my $resolved  = "url($base/source.css/img/a.png)";
 
-    # not configured: the service is never contacted
+    # no rollout, or one which is not turned up: the service is never contacted
     {
-        local $LJ::CSS_CLEANER_URL;
+        local %LJ::SERVICE_ROLLOUT;
         my $before = hits('echo');
-        like( extcss('a')->response_content, qr/\Q$rewritten\E/, 'Perl-only output' );
+        like( extcss('off')->response_content, qr/\Q$rewritten\E/, 'Perl output' );
+
+        %LJ::SERVICE_ROLLOUT = ( extcss => { enabled => 0, rust_url => "$base/echo" } );
+        extcss('disabled');
+
+        %LJ::SERVICE_ROLLOUT = ( extcss => { enabled => 1, rust_url => "$base/echo" } );
+        extcss('no-percentages');
         is( hits('echo'), $before, 'service not contacted' );
     }
 
+    # Perl answers, Rust is compared
     {
-        local $LJ::CSS_CLEANER_URL = "$base/echo";
-        my $before = hits('echo');
-        my $r      = extcss('a');
-        is( hits('echo'), $before + 1, 'a cached Perl-only result is not reused for the service' );
-        like( $r->response_content, qr/\Q$rewritten\E/,
-            'the service gets the stylesheet after URL resolution and the HTTPS hook' );
+        local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 0, 100 );
+        my $fetches = hits('source.css');
+        my $calls   = hits('echo');
+        my $r       = extcss('import');
+
+        like( $r->response_content, qr/suspect CSS: import rule/, 'Perl output served' );
+        is( hits('source.css'), $fetches + 1, 'one fetch for both' );
+        is( hits('echo'),       $calls + 1,   'service called' );
+
+        ( my $prepared = $import_css ) =~ s!url\(other\.css\)!url($base/source.css/other.css)!;
+        is( received(), $prepared, 'given the stylesheet itself, not the Perl output' );
+
+        my ($record) = records();
+        is( decode_base64( $record->{input_base64} ),    $import_css, 'original bytes logged' );
+        is( decode_base64( $record->{prepared_base64} ), $prepared,   'and what was cleaned' );
+        like( decode_base64( $record->{rust}{body_base64} ), qr/\xff/, 'output bytes are exact' );
+        like( $record->{source_url}, qr!/source\.css/import$!, 'and the source' );
+        is( $record->{rust}{revision}, $revision, 'and the revision' );
+        is( $record->{delta}{format},  'unified', 'with a delta' );
+
+        extcss('import');
+        is( hits('source.css'), $fetches + 1, 'a cache hit fetches nothing' );
+        is( hits('echo'),       $calls + 1,   'and cleans nothing' );
+
+        # the shadow's output was not cached for Rust to answer with
+        local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 100, 0 );
+        extcss('import');
+        is( hits('echo'), $calls + 2, 'Rust has its own cache' );
+    }
+
+    # Rust answers, Perl is compared
+    {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 100, 100 );
+        my $r = extcss('reverse');
+        is( received(), "p { background: $resolved }", 'the service gets the resolved stylesheet' );
+        is(
+            $r->response_content,
+            "p { background: $rewritten }",
+            'its output gets the HTTPS rewriting'
+        );
         like( $r->header_out('Content-Type'), qr/charset=utf-8/i, 'labelled as UTF-8' );
+        is( scalar( () = records() ), 0, 'the same output both ways is exact' );
     }
 
     {
-        local $LJ::CSS_CLEANER_URL = "$base/empty";
+        local %LJ::SERVICE_ROLLOUT = rollout( 'empty', 100, 0 );
         my $before = hits('empty');
         is( extcss('empty')->response_content, '',          'empty result served' );
         is( extcss('empty')->response_content, '',          'empty result served again' );
@@ -219,22 +361,48 @@ with_fake_memcache {
     }
 
     {
-        local $LJ::CSS_CLEANER_URL = "$base/error";
+        local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 0, 100 );
+        my $fetches = hits('source.css');
+        my $calls   = hits('echo');
+        is( extcss('perl-empty')->response_content, '', 'Perl can serve empty CSS during rollout' );
+        is( extcss('perl-empty')->response_content, '', 'the next request reuses the empty CSS' );
+        is( hits('source.css'), $fetches + 1, 'the empty result avoids another origin fetch' );
+        is( hits('echo'),       $calls + 1,   'and another shadow call' );
+    }
+
+    # a failing primary sends nothing, whatever the shadow made
+    {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'error', 100, 100 );
         my $before = hits('error');
         my $r      = extcss('failing');
         is( $r->response_content,            '',         'failure sends no CSS' );
         is( $r->header_out('Cache-Control'), 'no-store', 'and is not cacheable' );
+
+        my ($record) = records();
+        is( $record->{comparison}{result}, 'incomplete', 'logged as incomplete' );
+        is( $record->{rust}{status},       500,          'with the status' );
+
         extcss('failing');
         is( hits('error'), $before + 2, 'nothing was cached' );
+        records();
+    }
+
+    # a failing shadow changes nothing
+    {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'error', 0, 100 );
+        my $r = extcss('shadow-failing');
+        like( $r->response_content, qr/\Q$rewritten\E/, 'Perl output served' );
+        is( $r->header_out('Cache-Control'), undef, 'with the usual headers' );
+        records();
     }
 
     {
-        local $LJ::CSS_CLEANER_URL = "$base/older";
+        local %LJ::SERVICE_ROLLOUT = rollout( 'older', 100, 0 );
         is( extcss('older')->response_content, 'p {}', 'other revision is served' );
         extcss('older');
         is( hits('older'), 2, 'but not cached' );
 
-        local $LJ::CSS_CLEANER_REVISION = 'something-else';
+        local %LJ::SERVICE_ROLLOUT = rollout( 'older', 100, 0, rust_revision => 'something-else' );
         extcss('older');
         extcss('older');
         is( hits('older'), 3, 'cached once it is the expected revision' );

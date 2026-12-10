@@ -13,10 +13,12 @@ cargo test
 
 ## css-cleaner (`dw-css-cleaner`)
 
-A proof of concept: an extra, parser-based cleaning pass over external
-stylesheets served by the CSS proxy (`/extcss`). It does not replace the Perl
-cleaner, which still runs first, and it is not part of any production
-deployment. It does not cover S2 styles or inline `style` attributes.
+A proof of concept: a parser-based alternative to the Perl cleaner for external
+stylesheets served by the CSS proxy (`/extcss`), rolled out by percentage so the
+two can be compared on real stylesheets. It is not part of any production
+deployment, and it is not ready to answer real users (see
+[Before Rust answers real users](#before-rust-answers-real-users)). It does not
+cover S2 styles or inline `style` attributes.
 
 ### Running it
 
@@ -28,13 +30,7 @@ It listens on `127.0.0.1:8190`; set `DW_CSS_CLEANER_BIND` (`host:port`) to chang
 that. It has no authentication, so only bind it where trusted callers alone can
 reach it. It fetches nothing and needs no secrets.
 
-Then point the site at it in `config-local.pl`:
-
-```perl
-$CSS_CLEANER_URL = "http://127.0.0.1:8190";
-```
-
-Restart the web server after changing this.
+The site does not use it until a rollout is configured; see below.
 
 ### Protocol
 
@@ -64,7 +60,22 @@ Any other status is a failure.
 - Output is reserialized, not minified. Comments are dropped (except `/*!` ones
   at the top) and some values are written differently.
 - It does not look for script-capable properties or functions such as
-  `behavior`, `-moz-binding` or `expression()`. The Perl cleaner does that.
+  `behavior`, `-moz-binding` or `expression()`.
+
+### Before Rust answers real users
+
+The Rust cleaner is given the stylesheet itself, not the Perl cleaner's output,
+so where it answers (`rust_primary_pct`), none of the Perl cleaner's checks
+apply. These differences need a decision before that happens outside local
+testing:
+
+- The Perl cleaner rejects a whole stylesheet that mentions `expression`,
+  `behavior`, `-moz-binding`, `javascript` and similar, hex escapes, HTML tags
+  or control bytes. The Rust policy only removes at-rules and literal URL
+  schemes, so these pass through.
+- Values assembled through custom-property substitution are not checked.
+
+Shadow calls (`rust_primary_pct` 0) serve only Perl output.
 
 ### Known limitations
 
@@ -77,19 +88,120 @@ replace anything or be turned on for real stylesheets:
 - The `dppx` resolution unit is written as `x`, which browsers older than about
   2018 (Safari: 2022) don't read. Only setting browser targets avoids this.
 
-### How `/extcss` uses it
+### Rolling it out
 
-The CSS proxy fetches, resolves URLs, runs the Perl cleaner and the HTTPS
-rewriting hook as before, then sends the result to the service. When the Perl
-cleaner rejects a stylesheet, its explanatory comment is dropped by the service,
-so the result is empty.
+In `config-local.pl`, then restart the web server (also after any change):
 
-- Results are cached for the usual 5 minutes, keyed apart from Perl-only output
-  and by the expected policy revision. If the service reports a different
-  revision, its response is served but not cached.
-- If the service can't be reached, takes more than 2 seconds, redirects, or
-  answers with anything but a valid success, the proxy sends an empty stylesheet
-  with `Cache-Control: no-store`, caches nothing, and logs a warning.
+```perl
+%SERVICE_ROLLOUT = (
+    extcss => {
+        enabled          => 1,
+        rust_url         => "http://127.0.0.1:8190",
+        rust_primary_pct => 0,
+        shadow_pct       => 1,
+        discrepancy_log  => "/var/log/dreamwidth-private/extcss.jsonl",
+        # rust_revision  => "...",
+    },
+);
+```
+
+Percentages run from 0 to 100. `rust_primary_pct` picks which stylesheet URLs
+Rust answers; the choice is stable for a URL, and raising the number only adds
+URLs. `shadow_pct` is the chance that a cache miss also runs the other cleaner,
+for comparison only.
+
+| `rust_primary_pct` / `shadow_pct` | Effect |
+| --- | --- |
+| 0 / 0 (the default once enabled) | Perl only; the service is not called |
+| 0 / 1 | Perl answers; 1% of its cache misses are compared |
+| 0 / 100 | Perl answers; every cache miss is compared |
+| 1, 10, ... / any | that share of URLs is answered by Rust |
+| 100 / 1 | Rust answers; Perl checks 1% (the reverse comparison) |
+
+Without `enabled`, the proxy uses only the Perl cleaner and sends no rollout
+metrics. The mechanism is `DW::ServiceRollout`; the stylesheet-specific parts are in
+`DW::CSSCleaner`.
+
+### What happens on a request
+
+1. The proxy picks the primary for the URL and looks in that cleaner's cache.
+   A hit is served without fetching or cleaning anything.
+2. On a miss it fetches the stylesheet once and resolves relative `url()`s
+   against its address (in `DW::Controller::CSSProxy`). The shared resolver
+   removes URL quotes, so punctuation in an originally quoted URL can change
+   how Rust parses the prepared CSS. The log retains both versions of the input.
+3. The primary cleaner, and the other one if sampled, each get those same bytes.
+   Each output separately gets the `css_cleaner_transform` hook (HTTPS and
+   proxy URL rewriting). Neither sees the other's output.
+4. Only the primary's output is served and cached, for the usual 5 minutes. Perl
+   output keeps its usual cache key; Rust output has its own, which includes the
+   expected policy revision. A response with another revision is served but not
+   cached.
+
+Both calls happen inside the user's request, one after the other, so a compared
+request takes as long as both. A call to the service is limited to 2 seconds.
+
+When Rust is the primary and the service can't be reached, takes too long,
+redirects or answers with anything but a valid success, the proxy sends an empty
+stylesheet with `Cache-Control: no-store`, caches nothing and logs a warning;
+there is no fallback to Perl. A failing shadow call changes nothing about the
+response.
+
+### Comparing
+
+A result is `exact` when both bodies are the same bytes and would be decoded the
+same way: Perl output is sent without a charset and Rust output as UTF-8, which
+only matters for non-ASCII content. It is `incomplete` when either cleaner
+failed, and `different` otherwise.
+
+**Expect most non-empty stylesheets to be `different`.** The Perl cleaner
+returns its input untouched (or a comment explaining a rejection), while the
+service reserializes. No equivalence rules exist yet; they should follow from
+the differences actually logged, and must not parse the Perl output with the
+Rust cleaner's parser.
+
+### Metrics
+
+Through `DW::Stats`, all tagged `operation` and `primary`. The durations are
+DogStatsD distributions, in seconds.
+
+| `dw.service_rollout.` | Counts or measures | Other tags |
+| --- | --- | --- |
+| `opportunity` | requests that reached the rollout's cache lookup | |
+| `cache_hit` | of those, answered from cache | |
+| `call` | cleaner calls | `role`, `implementation`, `result`, and the classification below |
+| `call_duration_seconds` | one cleaner call, with its URL rewriting | `role`, `implementation`, `result` |
+| `compare` | comparisons | `result` (exact, different, incomplete) and both cleaners' classification |
+| `record` | discrepancy log writes | `result` (written, error) |
+| `request_duration_seconds` | the whole request in the proxy | `mode` (paired, unpaired), `outcome` (cache_hit, success, error, origin_error) |
+
+Classification: `perl_result` (pass, reject, error), `perl_reject_reason`
+(import_rule, charset_rule, scripting, backslash_hex, html_open_tag,
+html_close_tag, irregular_entity, low_bytes, other), `rust_result` (nonempty,
+empty, error) and `rust_revision` (expected, unexpected). Metrics carry no URLs
+or CSS.
+
+### Discrepancy log
+
+Every comparison that is not `exact` appends one JSON object per line to
+`<discrepancy_log>.<pid>`, one file per web process, created mode 0600. It holds
+users' stylesheets and URLs, so put it in a directory only the web user can
+read; the directory is not created for you, and nothing rotates or expires the
+files. A failed write is logged and counted and does not affect the response.
+
+Each record has the source URL, the origin's status, `Content-Type`, `Pragma`
+and `Client-Aborted` (set when the proxy's fetch limit cut the body short), the
+fetched bytes and the bytes given to the cleaners, each cleaner's status,
+output, content type, encoding, revision and time, and a unified diff. Fields
+ending `_base64` are exact bytes; the other text is for reading. To run the
+service again on one record, without fetching:
+
+```sh
+sed -n 1p extcss.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
+    curl --data-binary @- http://127.0.0.1:8190/v1/css/stylesheet
+```
+
+That shows the service's output before the URL rewriting hook.
 
 When the policy or the Lightning CSS pin changes, update `POLICY_REVISION` in
 `services/css-cleaner/src/lib.rs` and `$DEFAULT_REVISION` in

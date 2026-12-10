@@ -26,8 +26,8 @@ use strict;
 use DW::Controller;
 use DW::CSSCleaner;
 use DW::Routing;
+use DW::ServiceRollout;
 
-use LJ::CSS::Cleaner;
 use Digest::SHA1;
 use URI::URL;
 
@@ -65,28 +65,32 @@ sub extcss_handler {
         and $url =~ m{^https?://}
         and $url !~ /[<>]/;
 
-    # With the CSS cleaner service configured, its output is UTF-8 and is cached
-    # apart from the Perl-only output, by the policy revision we expect.
-    my $use_service = DW::CSSCleaner::enabled();
-    my $revision    = DW::CSSCleaner::expected_revision();
+    # Without a rollout, everything here is the Perl cleaner. With one, a URL is
+    # answered by either implementation, and each has its own cache: Rust's is
+    # also keyed by the policy revision we expect.
+    my $rollout = DW::ServiceRollout->new('extcss');
+    my $primary = $rollout ? $rollout->choose_primary($url) : 'perl';
+    my $revision =
+        $primary eq 'rust' ? DW::CSSCleaner::expected_revision( $rollout->config ) : undef;
     my $memkey =
-        $use_service
-        ? "css-service:" . Digest::SHA1::sha1_hex("$revision $url")
+        $primary eq 'rust'
+        ? "css-rust:" . Digest::SHA1::sha1_hex("$revision $url")
         : "css:" . Digest::SHA1::sha1_hex($url);
 
     my $print_clean = sub {
-        return $print->( $_[0] ) unless $use_service;
-        $r->content_type("text/css; charset=utf-8");
-        $r->print( $_[0] );
+        my ( $css, $how ) = @_;
+        $rollout->finish($how) if $rollout;
+        $r->content_type( DW::CSSCleaner::content_type($primary) );
+        $r->print($css);
         return $r->OK;
     };
 
     my $cached_clean = LJ::MemCache::get($memkey);
 
-    # the service can legitimately return an empty stylesheet
-    if ( $use_service ? defined $cached_clean : $cached_clean ) {
-        return $print_clean->($cached_clean);
-    }
+    # Either implementation can legitimately return an empty stylesheet.
+    my $hit = $rollout ? defined $cached_clean : $cached_clean;
+    $rollout->record_lookup($hit) if $rollout;
+    return $print_clean->( $cached_clean, 'cache_hit' ) if $hit;
 
     my $ua = LJ::get_useragent(
         role     => "extcss",
@@ -100,6 +104,7 @@ sub extcss_handler {
         $errmsg =~ s/<.+?>//g;
         $errmsg =~ s/[^\w ]/ /g;
         $errmsg =~ s/\s+/ /g;
+        $rollout->finish('origin_error') if $rollout;
         return $print->("/* Error fetching CSS: $errmsg */");
     }
 
@@ -114,27 +119,39 @@ sub extcss_handler {
     # We do this before CSS cleaning to avoid this being used to introduce nasties.
     $unclean =~ s/\burl\(([\"\']?)(.+?)\1\)/ 'url('.URI::URL->new($2, $url)->abs().')' /egi;
 
-    my $cleaner = LJ::CSS::Cleaner->new;
-    my $clean   = $cleaner->clean($unclean);
+    # Both implementations start from these bytes, never from each other's output.
+    my $perl = sub { return DW::CSSCleaner::perl_outcome($unclean) };
 
-    LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
+    my $result = !$rollout ? $perl->() : $rollout->run(
+        calls => {
+            perl => $perl,
+            rust => sub { return DW::CSSCleaner::rust_outcome( $rollout->config, $unclean ) },
+        },
+        compare => \&DW::CSSCleaner::compare,
+        record  => sub {
+            return DW::CSSCleaner::replay_record(
+                url             => $url,
+                response        => $res,
+                prepared        => $unclean,
+                perl            => $_[0],
+                rust            => $_[1],
+                discrepancy_log => $rollout->config->{discrepancy_log},
+            );
+        },
+    );
 
-    # The service runs last, on exactly what would otherwise have been sent. If
-    # it fails, send nothing instead of falling back, and cache nothing.
-    if ($use_service) {
-        my ( $output, $got_revision ) = DW::CSSCleaner::clean_stylesheet($clean);
-        unless ( defined $output ) {
-            $r->header_out( "Cache-Control" => "no-store" );
-            return $print_clean->('');
-        }
-        $clean = $output;
-
-        # serve it, but don't cache it under a revision it doesn't have
-        $nocache ||= $got_revision ne $revision;
+    # Only the service can fail here. Send nothing instead of falling back, and
+    # cache nothing.
+    unless ( $result->{ok} ) {
+        $r->header_out( "Cache-Control" => "no-store" );
+        return $print_clean->( '', 'error' );
     }
 
-    LJ::MemCache::set( $memkey, $clean, 300 ) unless $nocache;    # 5 minute caching
-    return $print_clean->($clean);
+    # serve it, but don't cache it under a revision it doesn't have
+    $nocache ||= $primary eq 'rust' && $result->{revision} ne $revision;
+
+    LJ::MemCache::set( $memkey, $result->{body}, 300 ) unless $nocache;    # 5 minute caching
+    return $print_clean->( $result->{body}, 'success' );
 }
 
 1;
