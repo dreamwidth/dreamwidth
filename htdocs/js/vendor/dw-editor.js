@@ -18457,15 +18457,22 @@ var DWEditor = (() => {
 
   // src/image.js
   var PIXELS = /^0*[1-9]\d*$/;
+  var LAYOUT = ["align", "hspace", "vspace"];
   function fieldValue(value) {
     return String(value == null ? "" : value).replace(/[\r\n]/g, "").trim();
   }
   function newImage(schema2, values) {
+    const extra = {};
+    LAYOUT.forEach((name) => {
+      if (values[name])
+        extra[name] = values[name];
+    });
     return schema2.nodes.image.create({
       src: values.src,
       alt: values.alt || "",
       width: values.width || null,
-      height: values.height || null
+      height: values.height || null,
+      extra: Object.keys(extra).length ? extra : null
     });
   }
   function imageSelected(state) {
@@ -18479,6 +18486,9 @@ var DWEditor = (() => {
     ["src", "alt", "width", "height"].forEach((name) => {
       values[name] = fieldValue(node.attrs[name]);
     });
+    LAYOUT.forEach((name) => {
+      values[name] = fieldValue(node.attrs.extra && node.attrs.extra[name]);
+    });
     return {
       values,
       apply(entered) {
@@ -18487,11 +18497,22 @@ var DWEditor = (() => {
         const attrs = Object.assign({}, node.attrs);
         let changed = false;
         Object.keys(values).forEach((name) => {
+          if (entered[name] === void 0)
+            return;
           const value = fieldValue(entered[name]);
           if (value === values[name])
             return;
-          attrs[name] = value || (name == "width" || name == "height" ? null : "");
           changed = true;
+          if (!LAYOUT.includes(name)) {
+            attrs[name] = value || (name == "width" || name == "height" ? null : "");
+            return;
+          }
+          const extra = Object.assign({}, attrs.extra);
+          if (value)
+            extra[name] = value;
+          else
+            delete extra[name];
+          attrs.extra = Object.keys(extra).length ? extra : null;
         });
         if (changed) {
           const tr = view.state.tr.setNodeMarkup(pos, null, attrs);

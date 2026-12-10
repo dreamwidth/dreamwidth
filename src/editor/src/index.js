@@ -13,7 +13,8 @@
 //   DWEditor.getHTML("entry-body")
 //   DWEditor.flush("entry-body")      // write the document to the textarea now
 //   DWEditor.isDirty("entry-body")    // edited since mount (or markClean)?
-//   DWEditor.insertImage("entry-body", { src, alt, width, height })  // sizes optional
+//   DWEditor.insertImage("entry-body", { src, alt, width, height, align, hspace, vspace })
+//       // all but src optional
 //   DWEditor.imageSizeFields(widthInput, heightInput, invalidMessage)  // for image dialogs
 //   DWEditor.insertHTMLBlock("entry-body", html)
 //   DWEditor.focus("entry-body")

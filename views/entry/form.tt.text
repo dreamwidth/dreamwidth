@@ -111,19 +111,39 @@
 
 .rte.image=Image
 
+.rte.image.align=Alignment
+
+.rte.image.align.bottom=Bottom of the line
+
+.rte.image.align.default=Default
+
+.rte.image.align.left=Left, text wraps around
+
+.rte.image.align.middle=Middle of the line
+
+.rte.image.align.right=Right, text wraps around
+
+.rte.image.align.top=Top of the line
+
 .rte.image.alt=Alt text
 
 .rte.image.edit=Edit image
 
 .rte.image.height=Height (pixels)
 
+.rte.image.hspace=Horizontal spacing (pixels)
+
 .rte.image.size.hint=Optional. Leave one or both blank to size them automatically.
 
 .rte.image.size.invalid=Enter a whole number of pixels, or leave it blank.
 
+.rte.image.space.hint=Optional. Blank space left and right of the image, and above and below it.
+
 .rte.image.title=Add image
 
 .rte.image.url=Image URL
+
+.rte.image.vspace=Vertical spacing (pixels)
 
 .rte.image.width=Width (pixels)
 
