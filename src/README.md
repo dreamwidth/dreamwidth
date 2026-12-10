@@ -1,9 +1,10 @@
 # Rust services
 
-A Cargo workspace for Dreamwidth services written in Rust. Each service is a
-package under `services/`. Shared dependency versions, package metadata and
-lints are set in `Cargo.toml` here. Shared code gets its own crate once a second
-service needs it.
+A Cargo workspace for Dreamwidth services written in Rust. Each service has its
+own directory under `src/`, alongside the Go image proxy in `proxy/`. The
+workspace manifest lists its Rust crates and sets shared dependency versions,
+package metadata and lints. Shared code gets its own crate once a second service
+needs it. Run these checks from `src/`:
 
 ```sh
 cargo fmt --check
@@ -204,5 +205,5 @@ sed -n 1p extcss.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
 That shows the service's output before the URL rewriting hook.
 
 When the policy or the Lightning CSS pin changes, update `POLICY_REVISION` in
-`services/css-cleaner/src/lib.rs` and `$DEFAULT_REVISION` in
-`cgi-bin/DW/CSSCleaner.pm` together.
+`css-cleaner/src/lib.rs` and `$DEFAULT_REVISION` in
+`../cgi-bin/DW/CSSCleaner.pm` together.

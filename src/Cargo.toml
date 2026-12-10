@@ -1,7 +1,7 @@
 # Workspace for Dreamwidth's Rust services. See README.md.
 [workspace]
 resolver = "2"
-members = ["services/*"]
+members = ["css-cleaner"]
 
 [workspace.package]
 version = "0.1.0"

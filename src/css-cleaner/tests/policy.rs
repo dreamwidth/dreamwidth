@@ -1,4 +1,4 @@
-// services/css-cleaner/tests/policy.rs
+// src/css-cleaner/tests/policy.rs
 //
 // Tests for the stylesheet cleaning policy.
 //
@@ -144,7 +144,7 @@ fn recovers_from_invalid_css() {
 
 #[test]
 fn recovery_loses_earlier_declarations_in_the_same_block() {
-    // A limitation of the pinned Lightning CSS, recorded in rust/README.md. If
+    // A limitation of the pinned Lightning CSS, recorded in src/README.md. If
     // an upgrade makes this fail, it has been fixed: update the README.
     let output = clean("p { color: green; *zoom: 1; margin: 0 }");
     assert!(!output.contains("color: green"), "{output}");
@@ -189,6 +189,6 @@ fn decodes_utf8_with_bom_and_replaces_malformed_bytes() {
 #[test]
 fn revision_names_the_pinned_parser() {
     let (_, version) = POLICY_REVISION.split_once("+lightningcss-").unwrap();
-    let manifest = include_str!("../../../Cargo.toml");
+    let manifest = include_str!("../../Cargo.toml");
     assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
 }

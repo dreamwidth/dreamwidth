@@ -39,7 +39,7 @@ my $revision = $DW::CSSCleaner::DEFAULT_REVISION;
 
 # The client and service must agree for the client's default cache to work.
 {
-    my $policy = "$ENV{LJHOME}/rust/services/css-cleaner/src/lib.rs";
+    my $policy = "$ENV{LJHOME}/src/css-cleaner/src/lib.rs";
     open my $fh, '<', $policy or die "open $policy: $!";
     local $/;
     my ($service_revision) = <$fh> =~ /\bconst POLICY_REVISION:\s*&str\s*=\s*"([^"]+)"/;

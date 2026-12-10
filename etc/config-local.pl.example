@@ -35,7 +35,7 @@
 
     # Optional, experimental: try the private Rust CSS cleaner service on external
     # stylesheets (the CSS proxy) by percentage. Nothing changes unless enabled.
-    # See rust/README.md before raising rust_primary_pct.
+    # See src/README.md before raising rust_primary_pct.
     #%SERVICE_ROLLOUT = (
     #    extcss => {
     #        enabled          => 1,

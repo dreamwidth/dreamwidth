@@ -1,4 +1,4 @@
-// services/css-cleaner/src/main.rs
+// src/css-cleaner/src/main.rs
 //
 // HTTP front end for the dw-css-cleaner library. Meant for private callers on a
 // trusted network: it has no authentication, and it never fetches anything.

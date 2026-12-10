@@ -3,7 +3,7 @@
 # DW::CSSCleaner
 #
 # The two ways to clean an external stylesheet, the Perl cleaner and the private
-# Rust service in rust/services/css-cleaner, and how their results are compared
+# Rust service in src/css-cleaner, and how their results are compared
 # and recorded while the service is rolled out with DW::ServiceRollout.
 #
 # Authors:

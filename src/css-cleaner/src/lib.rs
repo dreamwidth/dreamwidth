@@ -1,4 +1,4 @@
-// services/css-cleaner/src/lib.rs
+// src/css-cleaner/src/lib.rs
 //
 // Stylesheet parsing and cleaning policy for dw-css-cleaner. No I/O.
 //
