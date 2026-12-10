@@ -24901,12 +24901,11 @@ var DWCodeMirror = (() => {
     return mode ? [{ indentOnInput: CLOSERS[mode] }] : [];
   });
   function s2(textarea, options) {
-    return fromTextArea(
-      textarea,
-      parser2,
-      { ...options, hint: hintIn(options.hint) },
-      reindent
-    );
+    return fromTextArea(textarea, parser2, { ...options, hint: hintIn(options.hint) }, [
+      reindent,
+      // reindents the current line, or the selected lines
+      keymap.of([{ key: "Shift-Tab", run: indentSelection }])
+    ]);
   }
   return __toCommonJS(index_exports);
 })();

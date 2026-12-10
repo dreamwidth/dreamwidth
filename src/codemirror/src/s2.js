@@ -12,10 +12,12 @@
 // the same terms as Perl itself.  For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+import { indentSelection } from "@codemirror/commands";
 import { css, keywords } from "@codemirror/legacy-modes/mode/css";
 import { simpleMode } from "@codemirror/legacy-modes/mode/simple-mode";
 import { xml } from "@codemirror/legacy-modes/mode/xml";
 import { EditorState } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
 
 import { fromTextArea, tokenAt } from "./code.js";
 
@@ -152,10 +154,9 @@ const reindent = EditorState.languageData.of((state, pos) => {
 });
 
 export function s2(textarea, options) {
-    return fromTextArea(
-        textarea,
-        parser,
-        { ...options, hint: hintIn(options.hint) },
+    return fromTextArea(textarea, parser, { ...options, hint: hintIn(options.hint) }, [
         reindent,
-    );
+        // reindents the current line, or the selected lines
+        keymap.of([{ key: "Shift-Tab", run: indentSelection }]),
+    ]);
 }
