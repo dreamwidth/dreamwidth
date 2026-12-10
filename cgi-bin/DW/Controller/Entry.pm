@@ -233,7 +233,9 @@ sub new_handler {
         $errors->add( undef, "error.invalidform" )
             unless $okay_formauth;
 
-        if ($mode_preview) {
+        # A form left open from when it had a Spell check button can still submit
+        # it. The writer didn't ask to post or save, so treat it like preview.
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
 
             # do nothing
         }
@@ -853,7 +855,7 @@ sub _edit {
         $errors->add( undef, "error.invalidform" )
             unless $okay_formauth;
 
-        if ($mode_preview) {
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
 
             # do nothing
         }
