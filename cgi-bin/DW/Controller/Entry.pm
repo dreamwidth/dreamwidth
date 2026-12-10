@@ -34,7 +34,6 @@ use DW::RichText;
 
 use HTTP::Status qw( :constants );
 use LJ::JSON;
-use LJ::SpellCheck;
 use LJ::Tags;
 use LJ::Talk;
 
@@ -206,15 +205,7 @@ sub new_handler {
 
     my $get = $r->get_args;
 
-    # A spellcheck transform must use the posted journal selection, just as a
-    # real save would, rather than falling back to the route or prior GET. An
-    # empty submitted value deliberately selects the owner journal.
-    my $spellcheck_has_posted_usejournal =
-        $post && $post->{"action:spellcheck"} && exists $post->{usejournal};
-    if ($spellcheck_has_posted_usejournal) {
-        $usejournal = $post->{usejournal};
-    }
-    $usejournal ||= $get->{usejournal} unless $spellcheck_has_posted_usejournal;
+    $usejournal ||= $get->{usejournal};
     my $vars = _init(
         {
             usejournal => $usejournal,
@@ -232,98 +223,89 @@ sub new_handler {
     $errors->add( undef, "/entry/form.tt.error.invalidusejournal" )
         if defined $usejournal && !$vars->{usejournal};
 
-    my $spellcheck_requested;
     if ( $r->did_post ) {
-        $spellcheck_requested = $post->{"action:spellcheck"} ? 1 : 0;
         my $mode_preview  = $post->{"action:preview"} ? 1 : 0;
         my $okay_formauth = !$remote || LJ::check_form_auth( $post->{lj_form_auth} );
 
-        # Spellcheck is a form transform: validate its existing CSRF token, then
-        # return the submitted form before body validation, auth, or persistence.
-        if ($spellcheck_requested) {
-            $errors->add( undef, "error.invalidform" ) unless $okay_formauth;
-            $spellcheck_requested = 0 unless $okay_formauth;
+        $errors->add( undef, 'bml.badinput.body1' )
+            unless DW::Entry::validate_form_text($post);
+
+        $errors->add( undef, "error.invalidform" )
+            unless $okay_formauth;
+
+        # A form left open from when it had a Spell check button can still submit
+        # it. The writer didn't ask to post or save, so treat it like preview.
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
+
+            # do nothing
         }
-        else {
-            $errors->add( undef, 'bml.badinput.body1' )
-                unless DW::Entry::validate_form_text($post);
+        elsif ( $okay_formauth && $post->{showform} )
+        {    # some other form posted content to us, which the user will want to edit further
 
-            $errors->add( undef, "error.invalidform" )
-                unless $okay_formauth;
+        }
+        elsif ($okay_formauth) {
+            my $flags = {};
 
-            if ($mode_preview) {
+            my %auth = _auth( $flags, $post, $remote );
 
-                # do nothing
+            if ( $auth{requires_2fa} ) {
+                $errors->add_string( undef, DW::Auth::Login->required_message );
             }
-            elsif ( $okay_formauth && $post->{showform} )
-            {    # some other form posted content to us, which the user will want to edit further
 
+            my $uj = $auth{journal};
+            $errors->add_string( undef, $LJ::MSG_READONLY_USER )
+                if $uj && $uj->readonly;
+
+            # do a login action to check if we can authenticate as unverified_username
+            # and to display any important messages connected to your account
+            unless ( $auth{requires_2fa} ) {
+
+                # build a clientversion string
+                my $clientversion = "Web/3.0.0";
+
+                # build a request object
+                my %login_req = (
+                    ver           => $LJ::PROTOCOL_VER,
+                    clientversion => $clientversion,
+                    username      => $auth{unverified_username},
+                );
+
+                my $err;
+                my $login_res = LJ::Protocol::do_request( "login", \%login_req, \$err, $flags );
+
+                unless ($login_res) {
+                    $errors->add( undef, ".error.login",
+                        { error => LJ::Protocol::error_message($err) } );
+                }
+
+                # e.g. not validated
+                $warnings->add_string( undef,
+                    LJ::auto_linkify( LJ::ehtml( $login_res->{message} ) ) )
+                    if $login_res->{message};
             }
-            elsif ($okay_formauth) {
-                my $flags = {};
 
-                my %auth = _auth( $flags, $post, $remote );
+            my $form_req = {};
+            DW::Entry::_form_to_backend( 0, $form_req, $post, errors => $errors );
 
-                if ( $auth{requires_2fa} ) {
-                    $errors->add_string( undef, DW::Auth::Login->required_message );
-                }
+            # check for spam domains
+            LJ::Hooks::run_hooks( 'spam_check', $auth{poster}, $form_req, 'entry' );
 
-                my $uj = $auth{journal};
-                $errors->add_string( undef, $LJ::MSG_READONLY_USER )
-                    if $uj && $uj->readonly;
+            # if we didn't have any errors with decoding the form, proceed to post
+            unless ( $errors->exist ) {
+                my %post_res = _do_post( $form_req, $flags, \%auth, warnings => $warnings );
+                return $post_res{render} if $post_res{status} eq "ok";
 
-                # do a login action to check if we can authenticate as unverified_username
-                # and to display any important messages connected to your account
-                unless ( $auth{requires_2fa} ) {
-
-                    # build a clientversion string
-                    my $clientversion = "Web/3.0.0";
-
-                    # build a request object
-                    my %login_req = (
-                        ver           => $LJ::PROTOCOL_VER,
-                        clientversion => $clientversion,
-                        username      => $auth{unverified_username},
-                    );
-
-                    my $err;
-                    my $login_res = LJ::Protocol::do_request( "login", \%login_req, \$err, $flags );
-
-                    unless ($login_res) {
-                        $errors->add( undef, ".error.login",
-                            { error => LJ::Protocol::error_message($err) } );
-                    }
-
-                    # e.g. not validated
-                    $warnings->add_string( undef,
-                        LJ::auto_linkify( LJ::ehtml( $login_res->{message} ) ) )
-                        if $login_res->{message};
-                }
-
-                my $form_req = {};
-                DW::Entry::_form_to_backend( 0, $form_req, $post, errors => $errors );
-
-                # check for spam domains
-                LJ::Hooks::run_hooks( 'spam_check', $auth{poster}, $form_req, 'entry' );
-
-                # if we didn't have any errors with decoding the form, proceed to post
-                unless ( $errors->exist ) {
-                    my %post_res = _do_post( $form_req, $flags, \%auth, warnings => $warnings );
-                    return $post_res{render} if $post_res{status} eq "ok";
-
-                    # oops errors when posting: show error, fall through to show form
-                    $errors->add_string( undef, $post_res{errors} ) if $post_res{errors};
-                }
+                # oops errors when posting: show error, fall through to show form
+                $errors->add_string( undef, $post_res{errors} ) if $post_res{errors};
             }
         }
     }
 
-    return _render_new_form( $vars, $post, $get, $remote, $errors, $warnings,
-        $spellcheck_requested );
+    return _render_new_form( $vars, $post, $get, $remote, $errors, $warnings );
 }
 
 sub _render_new_form {
-    my ( $vars, $post, $get, $remote, $errors, $warnings, $spellcheck_requested ) = @_;
+    my ( $vars, $post, $get, $remote, $errors, $warnings ) = @_;
 
 # this is an error in the user-submitted data, so regenerate the form with the error message and previous values
     $vars->{errors}   = $errors;
@@ -340,14 +322,6 @@ sub _render_new_form {
     # have a WIP form submission with errors, we want to reuse what the user
     # already chose.
     _set_editors( $vars, $remote ? $remote->prop('entry_editor2') : '' );
-
-    $vars->{spellcheck_enabled} = _spellcheck_enabled( $remote, $vars->{journalu} );
-    if ($spellcheck_requested) {
-        $vars->{spellcheck} =
-            $vars->{spellcheck_enabled}
-            ? _spellcheck_result($post)
-            : _spellcheck_unavailable();
-    }
 
     # Set up info for the icon select/preview/browse components
     $vars->{current_icon_kw} = $vars->{formdata}->{prop_picture_keyword};
@@ -504,33 +478,6 @@ sub legacy_text_recovery {
             ),
         }
     );
-}
-
-# Spellcheck is intentionally a non-persisting form transform. Its HTML is
-# generated by the configured checker; user-submitted text is escaped before it
-# crosses that trusted-result boundary.
-sub _spellcheck_result {
-    my ($post) = @_;
-
-    my $event   = LJ::ehtml( $post->{event} // '' );
-    my $checker = LJ::SpellCheck->new( { spellcommand => $LJ::SPELLER } );
-    my $html    = $checker->check_html( \$event );
-
-    return {
-        did  => 1,
-        html => length $html ? $html : LJ::Lang::ml('entryform.spellcheck.noerrors'),
-    };
-}
-
-sub _spellcheck_unavailable {
-    return { did => 1, html => LJ::Lang::ml('entryform.spellcheck.unavailable') };
-}
-
-sub _spellcheck_enabled {
-    my ( $remote, $journal ) = @_;
-    return 0 unless $LJ::SPELLER && LJ::isu($remote) && LJ::isu($journal);
-    return 0 if $remote->readonly || $journal->readonly;
-    return $remote->can_post_to($journal) ? 1 : 0;
 }
 
 # Initializes entry form values.
@@ -805,7 +752,6 @@ sub _edit {
     my $errors   = DW::FormErrors->new;
     my $warnings = DW::FormErrors->new;
     my $post;
-    my $spellcheck_requested;
 
     my $maintainer_post = $r->did_post ? $r->post_args : undef;
     if ( $maintainer_post && $maintainer_post->{'action:savemaintainer'} ) {
@@ -902,65 +848,58 @@ sub _edit {
 
         my $mode_preview = $post->{"action:preview"} ? 1 : 0;
         my $mode_delete  = $post->{"action:delete"}  ? 1 : 0;
-        $spellcheck_requested = $post->{"action:spellcheck"} ? 1 : 0;
 
         my $okay_formauth = LJ::check_form_auth( $post->{lj_form_auth} );
-        if ($spellcheck_requested) {
-            $errors->add( undef, "error.invalidform" ) unless $okay_formauth;
-            $spellcheck_requested = 0 unless $okay_formauth;
+        $errors->add( undef, 'bml.badinput.body1' )
+            unless $mode_delete || DW::Entry::validate_form_text($post);
+        $errors->add( undef, "error.invalidform" )
+            unless $okay_formauth;
+
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
+
+            # do nothing
         }
-        else {
-            $errors->add( undef, 'bml.badinput.body1' )
-                unless $mode_delete || DW::Entry::validate_form_text($post);
-            $errors->add( undef, "error.invalidform" )
-                unless $okay_formauth;
+        elsif ($okay_formauth) {
+            $errors->add_string( undef, $LJ::MSG_READONLY_USER )
+                if $journal && $journal->readonly;
 
-            if ($mode_preview) {
+            my $form_req = {};
+            DW::Entry::_form_to_backend(
+                0, $form_req, $post,
+                allow_empty => $mode_delete,
+                errors      => $errors
+            );
 
-                # do nothing
-            }
-            elsif ($okay_formauth) {
-                $errors->add_string( undef, $LJ::MSG_READONLY_USER )
-                    if $journal && $journal->readonly;
+            # check for spam domains
+            LJ::Hooks::run_hooks( 'spam_check', $remote, $form_req, 'entry' );
 
-                my $form_req = {};
-                DW::Entry::_form_to_backend(
-                    0, $form_req, $post,
-                    allow_empty => $mode_delete,
-                    errors      => $errors
-                );
+            # if we didn't have any errors with decoding the form, proceed to post
+            unless ( $errors->exist ) {
 
-                # check for spam domains
-                LJ::Hooks::run_hooks( 'spam_check', $remote, $form_req, 'entry' );
+                if ($mode_delete) {
+                    $form_req->{event} = "";
 
-                # if we didn't have any errors with decoding the form, proceed to post
-                unless ( $errors->exist ) {
-
-                    if ($mode_delete) {
-                        $form_req->{event} = "";
-
-                        # now log the event created above
-                        $journal->log_event(
-                            'delete_entry',
-                            {
-                                remote       => $remote,
-                                actiontarget => $ditemid,
-                                method       => 'web',
-                            }
-                        );
-
-                    }
-
-                    my %edit_res = _do_edit(
-                        $ditemid, $form_req,
-                        { poster => $remote, journal => $journal },
-                        warnings => $warnings,
+                    # now log the event created above
+                    $journal->log_event(
+                        'delete_entry',
+                        {
+                            remote       => $remote,
+                            actiontarget => $ditemid,
+                            method       => 'web',
+                        }
                     );
-                    return $edit_res{render} if $edit_res{status} eq "ok";
 
-                    # oops errors when posting: show error, fall through to show form
-                    $errors->add_string( undef, $edit_res{errors} ) if $edit_res{errors};
                 }
+
+                my %edit_res = _do_edit(
+                    $ditemid, $form_req,
+                    { poster => $remote, journal => $journal },
+                    warnings => $warnings,
+                );
+                return $edit_res{render} if $edit_res{status} eq "ok";
+
+                # oops errors when posting: show error, fall through to show form
+                $errors->add_string( undef, $edit_res{errors} ) if $edit_res{errors};
             }
         }
     }
@@ -1012,14 +951,11 @@ sub _edit {
         @_
     );
 
-    return _render_edit_form( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal,
-        $spellcheck_requested );
+    return _render_edit_form( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal );
 }
 
 sub _render_edit_form {
-    my ( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal,
-        $spellcheck_requested, %opts )
-        = @_;
+    my ( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal, %opts ) = @_;
 
     # now look for errors that we still want to recover from
     my $get = $r->get_args;
@@ -1035,14 +971,6 @@ sub _render_edit_form {
     # Now that we have {formdata}->{editor}, we can get the list of available
     # editors.
     _set_editors( $vars, $remote->prop('entry_editor2') );
-
-    $vars->{spellcheck_enabled} = _spellcheck_enabled( $remote, $journal );
-    if ($spellcheck_requested) {
-        $vars->{spellcheck} =
-            $vars->{spellcheck_enabled}
-            ? _spellcheck_result($post)
-            : _spellcheck_unavailable();
-    }
 
     # Set up info for the icon select/preview/browse components
     $vars->{current_icon_kw} = $vars->{formdata}->{prop_picture_keyword};

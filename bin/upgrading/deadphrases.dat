@@ -4934,3 +4934,7 @@ general /admin/importer/detail.tt.col.status
 general /admin/importer/detail.tt.error.none_pending
 general /admin/importer/detail.tt.error.toomanypending
 general /admin/importer/detail.tt.title
+general entryform.spellcheck
+general entryform.spellcheck.noerrors
+general entryform.spellcheck.unavailable
+general entryform.spellchecked

@@ -76,10 +76,6 @@
     ### System Information
     ###
 
-    # command-line to spell checker, or undefined if you don't want spell checking
-    #$SPELLER = "/usr/local/bin/ispell -a";
-    #$SPELLER = "/usr/bin/aspell pipe --mode=html --sug-mode=fast --ignore-case";
-
     # HINTS:
     #   how far you can scroll back on lastn and friends pages.
     #   big performance implications if you make these too high.
