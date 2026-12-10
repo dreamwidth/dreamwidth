@@ -255,7 +255,7 @@ ul.entry-management-links {
 #comments .comment { // Doesn't affect the comment on a reply page
   min-width: 28em;
   @media #{$small-only} {
-    min-width: 75vw;
+    min-width: 0; // Any minimum would push indented comments off the screen.
   }
 
   .edittime {
@@ -308,17 +308,17 @@ ul.entry-management-links {
   }
 }
 
-// Phones can't spare 25px per level: use a small step and stop indenting at
-// depth 9, so deep threads don't widen the page. !important is needed to beat
-// the inline margin set by the siteviews layout.
+// Phones can't fit 25px for every level of a deep thread, so stop indenting after
+// depth 5. !important is needed to beat the inline margin set by the siteviews
+// layout.
 @media #{$small-only} {
   #comments .comment-thread > .dwexpcomment {
-    margin-left: 48px !important;
+    margin-left: 100px !important;
   }
 
-  @for $depth from 1 through 8 {
+  @for $depth from 1 through 4 {
     #comments .comment-depth-#{$depth} > .dwexpcomment {
-      margin-left: ($depth - 1) * 6px !important;
+      margin-left: ($depth - 1) * 25px !important;
     }
   }
 }
