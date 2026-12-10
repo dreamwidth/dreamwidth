@@ -126,7 +126,7 @@
     display: grid;
     grid:
       "checkbox message time" auto
-      / 2em 1fr 8.5em;
+      / 2em 1fr auto;
     padding: 5px;
   }
 }
@@ -269,6 +269,10 @@
   font-size: smaller;
   margin-left: 0.5em;
   margin-right: 0.5em;
+}
+
+.abs_time {
+  white-space: nowrap;
 }
 
 .item {
