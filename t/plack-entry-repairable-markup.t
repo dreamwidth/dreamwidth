@@ -232,6 +232,17 @@ test_psgi $app, sub {
         );
         unlike( $page, qr/Unclosed tag/, 'no warning for the refused edit' );
     };
+
+    # Runs last: it suspends the poster.
+    subtest 'a delete still spam checks the submitted body' => sub {
+        my $existing = $poster->t_post_fake_entry( body => 'original body' );
+        my $form = $entry_form->( '/entry/' . $poster->user . '/' . $existing->ditemid . '/edit' );
+        $form->value( event => 'http://spam.example.com/' );
+
+        local *LJ::load_include = sub { $_[0] eq 'spamblocklist' ? 'spam.example.com' : '' };
+        $request->( $form->click('action:delete') );
+        ok( LJ::load_userid( $poster->id, 'force' )->is_suspended, 'the poster is suspended' );
+    };
 };
 
 done_testing;

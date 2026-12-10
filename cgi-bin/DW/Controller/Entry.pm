@@ -872,22 +872,14 @@ sub _edit {
             $errors->add_string( undef, $LJ::MSG_READONLY_USER )
                 if $journal && $journal->readonly;
 
-            my $backend_post = $post;
-            if ($mode_delete) {
-
-                # Validate the delete without its body, but keep the form
-                # values for redisplay if the request fails.
-                $backend_post = $post->clone;
-                $backend_post->set( event => '' );
-            }
-
             my $form_req = {};
             my $unclosed_markup;
             DW::Entry::_form_to_backend(
-                0, $form_req, $backend_post,
+                0, $form_req, $post,
                 allow_empty     => $mode_delete,
+                skip_markup     => $mode_delete,
                 errors          => $errors,
-                unclosed_markup => $mode_delete ? undef : \$unclosed_markup,
+                unclosed_markup => \$unclosed_markup,
             );
 
             # check for spam domains
@@ -897,6 +889,9 @@ sub _edit {
             unless ( $errors->exist ) {
 
                 if ($mode_delete) {
+
+                    # blanked only now, so the spam check above sees the body
+                    $form_req->{event} = "";
 
                     # now log the event created above
                     $journal->log_event(

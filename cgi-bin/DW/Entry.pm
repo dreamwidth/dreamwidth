@@ -228,7 +228,8 @@ sub _form_to_backend {
     my $verbose_err;
 
     LJ::CleanHTML::clean_event( \$clean_event,
-        { errref => \$errref, editor => $validated_editor, verbose_err => \$verbose_err } );
+        { errref => \$errref, editor => $validated_editor, verbose_err => \$verbose_err } )
+        unless $opts{skip_markup};
 
     if ( $errors && $verbose_err ) {
         if ( ref($verbose_err) ne 'HASH' ) {
