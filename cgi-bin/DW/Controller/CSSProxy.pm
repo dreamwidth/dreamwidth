@@ -24,6 +24,7 @@ package DW::Controller::CSSProxy;
 use strict;
 
 use DW::Controller;
+use DW::CSSCleaner;
 use DW::Routing;
 
 use LJ::CSS::Cleaner;
@@ -64,10 +65,27 @@ sub extcss_handler {
         and $url =~ m{^https?://}
         and $url !~ /[<>]/;
 
-    my $memkey = "css:" . Digest::SHA1::sha1_hex($url);
+    # With the CSS cleaner service configured, its output is UTF-8 and is cached
+    # apart from the Perl-only output, by the policy revision we expect.
+    my $use_service = DW::CSSCleaner::enabled();
+    my $revision    = DW::CSSCleaner::expected_revision();
+    my $memkey =
+        $use_service
+        ? "css-service:" . Digest::SHA1::sha1_hex("$revision $url")
+        : "css:" . Digest::SHA1::sha1_hex($url);
 
-    if ( my $cached_clean = LJ::MemCache::get($memkey) ) {
-        return $print->($cached_clean);
+    my $print_clean = sub {
+        return $print->( $_[0] ) unless $use_service;
+        $r->content_type("text/css; charset=utf-8");
+        $r->print( $_[0] );
+        return $r->OK;
+    };
+
+    my $cached_clean = LJ::MemCache::get($memkey);
+
+    # the service can legitimately return an empty stylesheet
+    if ( $use_service ? defined $cached_clean : $cached_clean ) {
+        return $print_clean->($cached_clean);
     }
 
     my $ua = LJ::get_useragent(
@@ -101,8 +119,22 @@ sub extcss_handler {
 
     LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
 
+    # The service runs last, on exactly what would otherwise have been sent. If
+    # it fails, send nothing instead of falling back, and cache nothing.
+    if ($use_service) {
+        my ( $output, $got_revision ) = DW::CSSCleaner::clean_stylesheet($clean);
+        unless ( defined $output ) {
+            $r->header_out( "Cache-Control" => "no-store" );
+            return $print_clean->('');
+        }
+        $clean = $output;
+
+        # serve it, but don't cache it under a revision it doesn't have
+        $nocache ||= $got_revision ne $revision;
+    }
+
     LJ::MemCache::set( $memkey, $clean, 300 ) unless $nocache;    # 5 minute caching
-    return $print->($clean);
+    return $print_clean->($clean);
 }
 
 1;
