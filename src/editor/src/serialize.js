@@ -17,7 +17,10 @@
 //      <dw-block>/<dw-textblock>/<dw-inline> placeholders that remember the
 //      original tag and attributes; every other attribute the schema doesn't
 //      model (class, style, id, align, ...) is stashed in data-dw-x.
-//   4. A top-level <div> mixing lines of text with a cut tag full of more
+//   4. <span>s setting an absolute font size around blocks, or inside one
+//      another, are replaced by one around each run of text; see
+//      flattenFontSizes.
+//   5. A top-level <div> mixing lines of text with a cut tag full of more
 //      lines (old-editor markup) keeps the text editable; see isMixedWrapper.
 //
 // Export: ProseMirror document -> HTML string. Raw chunks are emitted verbatim
@@ -50,6 +53,7 @@ import {
     appliesOnly,
     wrapperAttrs,
     wrapperDirection,
+    getStyleProp,
     ALIGNMENTS,
     ATTR_NAME,
     BLOCK_STYLE_PROPS,
@@ -1013,6 +1017,108 @@ function openMixedWrapper(el) {
     el.replaceWith(wrapper);
 }
 
+// ---- Nested font sizes ---------------------------------------------------
+//
+// Old editors left lists wrapped, and wrapped again, in <span>s setting a font
+// size, some around a whole cut tag. A span around blocks has no model, and one
+// inside its twin is kept verbatim, so such a list opens as source. An absolute
+// size can be moved inward instead: each run of text gets one span with the
+// size it is shown at, which looks the same and can be edited.
+
+const ABSOLUTE_SIZE = /^(?:xx?-small|small|medium|large|xx?-large|(?:\d*\.)?\d+(?:px|pt))$/i;
+
+// Elements a size means the same inside, unless they set one themselves.
+const SIZE_NEUTRAL = new Set(
+    "span font a b strong i em u s strike p div center blockquote ul ol li cut lj-cut".split(" ")
+);
+
+// The size a <span> sets, "" for a <span> that does nothing at all, or null for
+// any other element.
+function spanSize(el) {
+    if (el.localName != "span") return null;
+    if (!el.attributes.length) return "";
+    if (el.attributes.length != 1 || !el.hasAttribute("style")) return null;
+    const style = textStyleFromCSS(el.getAttribute("style"));
+    if (!style || style.color || style.background) return null;
+    return ABSOLUTE_SIZE.test(style.fontSize) ? style.fontSize : null;
+}
+
+// Whether an element is shown at a size of its own, whatever is around it.
+function setsSize(el) {
+    const style = el.getAttribute("style") || "";
+    if (/(?:^|;)\s*font\s*:/i.test(style)) return false;
+    const size = getStyleProp(parseStyle(style) || [], "font-size");
+    if (size !== null) return ABSOLUTE_SIZE.test(size);
+    return el.localName == "font" && /^[1-7]$/.test(el.getAttribute("size") || "");
+}
+
+// Whether an element's size comes only from what is around it.
+function inheritsSize(el) {
+    return !el.hasAttribute("size") && !/(?:^|;)\s*font(?:-size)?\s*:/i.test(el.getAttribute("style") || "");
+}
+
+// Whether something inside stops a size span from being modeled as it is.
+function needsPush(el) {
+    return hasBlockDescendant(el) || Array.from(el.querySelectorAll("span")).some(
+        (inner) => spanSize(inner) !== null
+    );
+}
+
+// Whether a size can be moved into this element without changing how it looks.
+function takesSize(el) {
+    return SIZE_NEUTRAL.has(el.localName) && (inheritsSize(el) || setsSize(el));
+}
+
+// A size has to get past every block inside, since a run can't hold one.
+function canPush(el) {
+    return Array.from(el.querySelectorAll("*")).every(
+        (inner) => !(isBlockish(inner) || hasBlockDescendant(inner)) || takesSize(inner)
+    );
+}
+
+// Rewrite parent's content so that what was shown at `size` says so itself.
+function pushSize(parent, size) {
+    let run = null;
+    Array.from(parent.childNodes).forEach((node) => {
+        const element = node.nodeType == 1;
+        const own = element ? spanSize(node) : null;
+        // Anything that can't take the size goes in the run whole.
+        if (element && (own !== null || isBlockish(node) || (needsPush(node) && takesSize(node)))) {
+            run = null;
+            // Inside an element with a size of its own, ours no longer shows.
+            pushSize(node, own || (own === null && setsSize(node) ? "" : size));
+            if (own !== null) {
+                while (node.firstChild) parent.insertBefore(node.firstChild, node);
+                node.remove();
+            }
+        } else if (size && !isSpace(node)) {
+            if (!run) {
+                run = parent.ownerDocument.createElement("span");
+                run.setAttribute("style", "font-size: " + size + ";");
+                parent.insertBefore(run, node);
+            }
+            // Space joins a run only between its parts: casual HTML reads a
+            // newline left at a span's edge as nothing.
+            while (run.nextSibling != node) run.appendChild(run.nextSibling);
+            run.appendChild(node);
+        }
+    });
+}
+
+function flattenFontSizes(parent) {
+    Array.from(parent.children).forEach((el) => {
+        const size = spanSize(el);
+        if (size === null || !needsPush(el) || !canPush(el)) return flattenFontSizes(el);
+        // pushSize rewrites a parent's content, so give this one its own.
+        const box = el.ownerDocument.createElement("div");
+        el.replaceWith(box);
+        box.appendChild(el);
+        pushSize(box, "");
+        while (box.firstChild) parent.insertBefore(box.firstChild, box);
+        box.remove();
+    });
+}
+
 function visit(el) {
     const tag = el.localName;
 
@@ -1231,6 +1337,7 @@ export function importHTML(schema, html, opts) {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
+    flattenFontSizes(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
     return PMDOMParser.fromSchema(schema).parse(tpl.content);

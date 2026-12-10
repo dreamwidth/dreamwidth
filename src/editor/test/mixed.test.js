@@ -568,3 +568,54 @@ test("pasting other HTML is left alone", () => {
         '<p data-dw-bare="1">a<br><span></span></p>'
     );
 });
+
+// Font sizes old editors left wrapped around cuts and inside one another.
+function shownSizes(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const shown = [];
+    const walk = (node, size) => {
+        node.childNodes.forEach((child) => {
+            if (child.nodeType == 3 && child.data.trim()) shown.push([child.data.trim(), size]);
+            else if (child.nodeType == 1) walk(child, child.style.fontSize || size);
+        });
+    };
+    walk(tpl.content, "");
+    return shown;
+}
+
+function assertOpens(source) {
+    const doc = importHTML(schema, source);
+    assert.deepEqual(snippets(doc), []);
+    doc.descendants((node) => assert.notEqual(node.type.name, "html_inline"));
+    const saved = exportHTML(schema, doc);
+    assert.deepEqual(shownSizes(saved), shownSizes(source));
+    assert.equal(roundTrip(saved), saved);
+}
+
+test("a cut list inside nested font-size spans opens as editable links", () => {
+    const medium = '<span style="font-size: medium;">';
+    const small = '<span style="font-size: small">';
+    assertOpens(
+        medium + '<u>Master List</u><br><cut text="Drabbles">' +
+            medium + small + medium + LINKS + "</span>after</span></span>" +
+            "<p>" + small + medium + "<span><span>Three</span></span></span></span></p>" +
+            "</cut></span>" + medium + '<cut text="More">' + LINKS + "</cut></span>"
+    );
+    assertOpens(
+        medium + '<cut text="x">' + '<a href="http://example.com/" style="font-size: large">' +
+            medium + "linked</span></a><br>" + small + "small</span></cut></span>"
+    );
+});
+
+test("moving a size inward keeps casual HTML's line breaks", () => {
+    const source =
+        '<span style="font-size: large"><b>One</b>\n<span style="font-size: small">Two</span></span>';
+    assert.match(roundTrip(source, { casual: {} }), /One.*<br>.*Two/);
+});
+
+test("a size that can't be moved inward leaves the markup as it was", () => {
+    const source =
+        '<span style="font-size: medium;"><h2>Heading</h2><cut text="x">' + LINKS + "</cut></span>";
+    assert.deepEqual(snippets(importHTML(schema, source)), [source]);
+});
