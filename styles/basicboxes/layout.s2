@@ -536,9 +536,10 @@ $userpic_css
     .entry .contents > .inner,
     .comment .contents > .inner {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 
-    #content .module-content { overflow-x: auto; }
+    #content .module-content { overflow-x: auto; overflow-y: hidden; }
 }
     """;
 }

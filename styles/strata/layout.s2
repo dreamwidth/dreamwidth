@@ -710,6 +710,7 @@ ul.module-list { list-style: none; }
 
     .entry .contents > .inner, .comment .contents > .inner, .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 
     .comment-content:before { max-width: 100%; }

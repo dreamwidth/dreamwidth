@@ -890,6 +890,7 @@ q {
     .multiple-columns .entry .contents > .inner,
     .multiple-columns .comment .contents > .inner {
         overflow-x: auto;
+        overflow-y: hidden;
         overflow-wrap: break-word;
     }
 
@@ -897,6 +898,7 @@ q {
        Scroll the thread as a whole when it no longer fits beside a sidebar. */
     .multiple-columns #comments {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 
     .two-columns #primary {

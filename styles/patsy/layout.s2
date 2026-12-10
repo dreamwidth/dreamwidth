@@ -712,6 +712,7 @@ blockquote { font-style: italic; padding: 40px 20px; margin: 20px; }
 
     .entry-content, .comment-content, .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
         max-width: 100%;
         box-sizing: border-box;
     }

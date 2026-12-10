@@ -2767,6 +2767,7 @@ $userpic_css
     .comment-wrapper.full > .comment > .inner:first-child,
     #canvas .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 
     .entry-content img, .comment-content img, .module-content img {

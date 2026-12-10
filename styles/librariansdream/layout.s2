@@ -949,6 +949,7 @@ ul.userlite-interaction-links li {
     .comment .contents > .inner,
     .module-content {
         overflow-x: auto;
+        overflow-y: hidden;
     }
 }
 """;
