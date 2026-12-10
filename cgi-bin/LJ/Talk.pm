@@ -853,6 +853,7 @@ sub fixup_logitem_replycount {
 # noteid: the jitemid for log.
 # opts keys:
 #   thread -- jtalkid to thread from ($init->{'thread'} or $GET{'thread'} >> 8)
+#   require_thread -- report an unavailable thread instead of loading the whole page
 #   page -- $GET{'page'}
 #   view -- $GET{'view'} (picks page containing view's ditemid)
 #   flat -- boolean:  if set, threading isn't done, and it's just a flat chrono view
@@ -863,6 +864,7 @@ sub fixup_logitem_replycount {
 #   out_error -- set by us if there's an error code:
 #        nodb:  database unavailable
 #        noposts:  no posts to load
+#        unavailable_thread: the requested thread is missing or hidden
 #   out_pages:  number of pages
 #   out_page:  page number being viewed
 #   out_itemfirst:  first comment number on page (1-based, not db numbers)
@@ -1102,10 +1104,15 @@ sub load_comments {
         }
     }
 
-    # with a wrong thread number, silently default to the whole page; a hidden
-    # comment must be indistinguishable from a missing one
+    # A hidden comment must be indistinguishable from a missing one.
     my $thread = $opts->{'thread'} + 0;
-    $thread = 0 unless $posts->{$thread} && !$posts->{$thread}->{_hidden};
+    unless ( $posts->{$thread} && !$posts->{$thread}->{_hidden} ) {
+        if ( $opts->{require_thread} ) {
+            $opts->{out_error} = 'unavailable_thread';
+            return;
+        }
+        $thread = 0;
+    }
 
     if ( $thread && defined $opts->{destination_thread} ) {
         my $destination = $opts->{destination_thread};

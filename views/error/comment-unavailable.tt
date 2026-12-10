@@ -1,0 +1,21 @@
+[%# error/comment-unavailable.tt
+
+The page for an unavailable comment on an entry the visitor can see.
+
+Authors:
+    Dreamwidth contributors
+
+Copyright (c) 2026 by Dreamwidth Studios, LLC.
+
+This program is free software; you may redistribute it and/or modify it under
+the same terms as Perl itself. For a copy of the license, please reference
+'perldoc perlartistic' or 'perldoc perlgpl'.
+%]
+
+[%- sections.title = "Comment unavailable" -%]
+[%- CALL dw.active_resource_group( "foundation" ) -%]
+
+<div class="alert-box alert">
+    The comment you're looking for is no longer available. You can
+    <a href="[% comments_url | html %]">view all comments</a> on the entry instead.
+</div>

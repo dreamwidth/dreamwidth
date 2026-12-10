@@ -554,7 +554,11 @@ sub talkpost_do_handler {
 # FIXME: potentially can be replaced with some form of additional logic when we have multiple account linkage
     my $posted = $comment->{state} eq 'A' ? "posted=1" : "";
 
-    my $cthread = $POST->{'viewing_thread'} ? "thread=$POST->{viewing_thread}" : "view=$dtalkid";
+    my $viewing_thread = $POST->{viewing_thread};
+    my $cthread =
+        $viewing_thread && $entry->visible_comment( $viewing_thread, $commenter )
+        ? "thread=$viewing_thread"
+        : "view=$dtalkid";
     my $commentlink = LJ::Talk::talkargs( $talkurl, $cthread, $style_args, $posted )
         . LJ::Talk::comment_anchor($dtalkid);
 
