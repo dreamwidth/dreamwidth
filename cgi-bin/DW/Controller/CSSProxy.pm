@@ -87,8 +87,9 @@ sub extcss_handler {
 
     my $cached_clean = LJ::MemCache::get($memkey);
 
-    # Either implementation can legitimately return an empty stylesheet.
-    my $hit = $rollout ? defined $cached_clean : $cached_clean;
+    # Preserve Perl's refetch behavior for empty stylesheets. An empty Rust
+    # result can also mean that the cleaner removed all the rules.
+    my $hit = $primary eq 'rust' ? defined $cached_clean : $cached_clean;
     $rollout->record_lookup($hit) if $rollout;
     return $print_clean->( $cached_clean, 'cache_hit' ) if $hit;
 

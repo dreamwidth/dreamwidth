@@ -60,6 +60,7 @@ my $pid  = fork // die "fork: $!";
 
 unless ($pid) {
     local $SIG{PIPE} = 'IGNORE';
+    my $fetched_empty_stylesheet;
     while ( my $conn = $server->accept ) {
         my ($path) = ( <$conn> // '' ) =~ m!^\S+ /(\S*)!;
         next unless defined $path;
@@ -102,7 +103,10 @@ unless ($pid) {
         if ( $mode eq 'source.css' ) {
             my $body = 'p { background: url(img/a.png) }';
             $body = $import_css if $path =~ /import/;
-            $body = ''          if $path eq 'source.css/perl-empty';
+            if ( $path eq 'source.css/perl-empty' ) {
+                $body                     = $fetched_empty_stylesheet ? 'p { color: green }' : '';
+                $fetched_empty_stylesheet = 1;
+            }
             $reply->( body => $body, no_revision => 1 );
         }
         elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
@@ -362,12 +366,12 @@ with_fake_memcache {
 
     {
         local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 0, 100 );
-        my $fetches = hits('source.css');
-        my $calls   = hits('echo');
         is( extcss('perl-empty')->response_content, '', 'Perl can serve empty CSS during rollout' );
-        is( extcss('perl-empty')->response_content, '', 'the next request reuses the empty CSS' );
-        is( hits('source.css'), $fetches + 1, 'the empty result avoids another origin fetch' );
-        is( hits('echo'),       $calls + 1,   'and another shadow call' );
+        like(
+            extcss('perl-empty')->response_content,
+            qr/color: green/,
+            'Perl picks up rules added to the empty stylesheet on the next request'
+        );
     }
 
     # a failing primary sends nothing, whatever the shadow made
