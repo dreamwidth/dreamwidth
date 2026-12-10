@@ -212,6 +212,30 @@ the same terms as Perl itself.  For a copy of the license, please reference
         <small class="image-insert-note" id="entry-image-size-note">[% '.rte.image.size.hint' | ml %]</small>
     </div>
 </div>
+<div class="row">
+    <div class="columns">
+        <label for="entry-image-align">[% '.rte.image.align' | ml %]</label>
+        <select id="entry-image-align">
+            <option value="">[% '.rte.image.align.default' | ml %]</option>
+            <option value="left">[% '.rte.image.align.left' | ml %]</option>
+            <option value="right">[% '.rte.image.align.right' | ml %]</option>
+            <option value="top">[% '.rte.image.align.top' | ml %]</option>
+            <option value="middle">[% '.rte.image.align.middle' | ml %]</option>
+            <option value="bottom">[% '.rte.image.align.bottom' | ml %]</option>
+        </select>
+    </div>
+    <div class="columns small-6">
+        <label for="entry-image-hspace">[% '.rte.image.hspace' | ml %]</label>
+        <input id="entry-image-hspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+    </div>
+    <div class="columns small-6">
+        <label for="entry-image-vspace">[% '.rte.image.vspace' | ml %]</label>
+        <input id="entry-image-vspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+    </div>
+    <div class="columns">
+        <small class="image-insert-note" id="entry-image-space-note">[% '.rte.image.space.hint' | ml %]</small>
+    </div>
+</div>
 <div class="row"><div class="columns image-insert-actions">
     <button type="button" class="button" data-image-insert-confirm data-edit-text="[% '.image.save' | ml | html %]">[% '.image.insert' | ml %]</button>
     <button type="button" class="button secondary" data-image-insert-cancel>[% '.image.cancel' | ml %]</button>

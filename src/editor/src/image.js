@@ -16,6 +16,10 @@ import { NodeSelection } from "prosemirror-state";
 
 const PIXELS = /^0*[1-9]\d*$/;
 
+// Alignment and spacing have no attribute of their own on the image node; they
+// ride in `extra` with the rest of what the toolbar doesn't model.
+const LAYOUT = ["align", "hspace", "vspace"];
+
 // An attribute as a one-line form field holds it.
 function fieldValue(value) {
     return String(value == null ? "" : value)
@@ -25,11 +29,16 @@ function fieldValue(value) {
 
 // A blank width or height is left off, so the browser sizes that side.
 export function newImage(schema, values) {
+    const extra = {};
+    LAYOUT.forEach((name) => {
+        if (values[name]) extra[name] = values[name];
+    });
     return schema.nodes.image.create({
         src: values.src,
         alt: values.alt || "",
         width: values.width || null,
         height: values.height || null,
+        extra: Object.keys(extra).length ? extra : null,
     });
 }
 
@@ -48,6 +57,9 @@ export function imageEdit(view) {
     ["src", "alt", "width", "height"].forEach((name) => {
         values[name] = fieldValue(node.attrs[name]);
     });
+    LAYOUT.forEach((name) => {
+        values[name] = fieldValue(node.attrs.extra && node.attrs.extra[name]);
+    });
 
     return {
         values: values,
@@ -58,10 +70,19 @@ export function imageEdit(view) {
             const attrs = Object.assign({}, node.attrs);
             let changed = false;
             Object.keys(values).forEach((name) => {
+                // A dialog without this field leaves it alone.
+                if (entered[name] === undefined) return;
                 const value = fieldValue(entered[name]);
                 if (value === values[name]) return;
-                attrs[name] = value || (name == "width" || name == "height" ? null : "");
                 changed = true;
+                if (!LAYOUT.includes(name)) {
+                    attrs[name] = value || (name == "width" || name == "height" ? null : "");
+                    return;
+                }
+                const extra = Object.assign({}, attrs.extra);
+                if (value) extra[name] = value;
+                else delete extra[name];
+                attrs.extra = Object.keys(extra).length ? extra : null;
             });
             if (changed) {
                 const tr = view.state.tr.setNodeMarkup(pos, null, attrs);

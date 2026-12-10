@@ -177,6 +177,30 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                         <small class="image-insert-note" id="entry-image-size-note">[% dw.ml('.rte.image.size.hint') %]</small>
                     </div>
                 </div>
+                <div class="row">
+                    <div class="columns">
+                        <label for="entry-image-align">[% dw.ml('.rte.image.align') %]</label>
+                        <select id="entry-image-align">
+                            <option value="">[% dw.ml('.rte.image.align.default') %]</option>
+                            <option value="left">[% dw.ml('.rte.image.align.left') %]</option>
+                            <option value="right">[% dw.ml('.rte.image.align.right') %]</option>
+                            <option value="top">[% dw.ml('.rte.image.align.top') %]</option>
+                            <option value="middle">[% dw.ml('.rte.image.align.middle') %]</option>
+                            <option value="bottom">[% dw.ml('.rte.image.align.bottom') %]</option>
+                        </select>
+                    </div>
+                    <div class="columns small-6">
+                        <label for="entry-image-hspace">[% dw.ml('.rte.image.hspace') %]</label>
+                        <input id="entry-image-hspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+                    </div>
+                    <div class="columns small-6">
+                        <label for="entry-image-vspace">[% dw.ml('.rte.image.vspace') %]</label>
+                        <input id="entry-image-vspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+                    </div>
+                    <div class="columns">
+                        <small class="image-insert-note" id="entry-image-space-note">[% dw.ml('.rte.image.space.hint') %]</small>
+                    </div>
+                </div>
                 <div class="row"><div class="columns image-insert-actions">
                     <button type="button" class="button" data-image-insert-confirm data-edit-text="[% dw.ml('.image.save') | html %]">[% dw.ml('.image.insert') %]</button>
                     <button type="button" class="button secondary" data-image-insert-cancel>[% dw.ml('.image.cancel') %]</button>

@@ -283,3 +283,18 @@ test("the page's own dialog is handed the selected image to change", async () =>
         { onImage: (edit) => opened.push(edit) }
     );
 });
+
+// The built-in dialog (comments) has no alignment or spacing fields.
+test("a dialog without alignment and spacing fields leaves them on the image", async () => {
+    const html = '<p><img src="https://example.com/a.png" align="left" hspace="10" vspace="4"></p>';
+    await withEditor(html, async (view, textarea) => {
+        select(view, imagePositions(view)[0]);
+        toolbarImage();
+        type("alt", "a cat");
+        await save();
+        flush("image-test");
+        for (const attr of ['alt="a cat"', 'align="left"', 'hspace="10"', 'vspace="4"']) {
+            assert.ok(textarea.value.includes(attr), attr);
+        }
+    });
+});

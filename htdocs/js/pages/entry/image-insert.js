@@ -14,6 +14,9 @@
         var alt = document.getElementById("entry-image-alt");
         var width = document.getElementById("entry-image-width");
         var height = document.getElementById("entry-image-height");
+        var align = document.getElementById("entry-image-align");
+        var hspace = document.getElementById("entry-image-hspace");
+        var vspace = document.getElementById("entry-image-vspace");
         var sizes = window.DWEditor &&
             DWEditor.imageSizeFields(width, height, width.getAttribute("data-invalid-text"));
         if (!sizes) {
@@ -32,6 +35,16 @@
         var fill = function (values) {
             url.value = values.src || "";
             alt.value = values.alt || "";
+            hspace.value = values.hspace || "";
+            vspace.value = values.vspace || "";
+            // An image can already hold an alignment that isn't in the list
+            // ("absmiddle", "center"); list it so saving doesn't drop it.
+            $(align).find("[data-image-align-other]").remove();
+            align.value = values.align || "";
+            if (align.value !== (values.align || "")) {
+                $(align).append($("<option data-image-align-other>").val(values.align).text(values.align));
+                align.value = values.align;
+            }
             if (sizes) {
                 sizes.reset(values.width, values.height);
             } else {
@@ -80,7 +93,10 @@
                 return;
             }
             if (window.DWConvert && DWConvert.busy()) { close(); return; }
-            var values = { src: src, alt: alt.value, width: width.value.trim(), height: height.value.trim() };
+            var values = {
+                src: src, alt: alt.value, width: width.value.trim(), height: height.value.trim(),
+                align: align.value, hspace: hspace.value.trim(), vspace: vspace.value.trim()
+            };
             if (editing) {
                 editing.apply(values);
                 close();
@@ -97,14 +113,15 @@
             var attr = function (name) {
                 return values[name] ? " " + name + '="' + escape(values[name]) + '"' : "";
             };
-            var markup = '<img src="' + escape(src) + '"' + attr("alt") + attr("width") + attr("height") + ">";
+            var markup = '<img src="' + escape(src) + '"' +
+                ["alt", "width", "height", "align", "hspace", "vspace"].map(attr).join("") + ">";
             var start = body.selectionStart, end = body.selectionEnd;
             body.setRangeText(markup, start, end, "end");
             body.dispatchEvent(new Event("input", { bubbles: true }));
             close();
         });
         $modal.on("keydown", function (event) {
-            if (event.key === "Enter" && [url, alt, width, height].indexOf(event.target) !== -1) {
+            if (event.key === "Enter" && [url, alt, width, height, hspace, vspace].indexOf(event.target) !== -1) {
                 event.preventDefault();
                 $modal.find("[data-image-insert-confirm]").click();
             }
