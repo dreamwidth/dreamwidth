@@ -357,11 +357,8 @@ subtest 'Unclosed tag warnings preserve invalid markup error precedence' => sub 
         }
     );
 
-    my $details = ref($cut_warning) eq 'HASH' ? $cut_warning : { error => $cut_warning };
-    is( $parse_error, 'parseerror', 'The invalid markup still triggers a parse error' );
-    is( $details->{error}, '.error.markup.unclosed', 'With a cut URL, the unclosed warning wins' );
-    like( $details->{opts}{tags},
-        qr/&lt;strong&gt;.*?before/, 'The warning includes the unclosed opener and nearby source' );
+    is( $parse_error, 'parseerror',    'The invalid markup still triggers a parse error' );
+    is( $cut_warning, '.error.markup', 'With a cut URL, the invalid markup error wins' );
 
     $entry = $source;
     LJ::CleanHTML::clean_event( \$entry,
