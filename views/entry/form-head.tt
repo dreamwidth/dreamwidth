@@ -54,7 +54,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
     # "Enable HTML syntax highlighting"; the code editor itself is only
     # downloaded when it's wanted
     "js/pages/entry/syntax.js"
-    "stc/css/pages/entry/syntax.css"
+    "stc/entry-syntax.css"
 
     # switching between the advanced and simple layouts
     "js/pages/entry/layout-switch.js"

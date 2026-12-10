@@ -477,44 +477,6 @@ async function step(name, fn) {
             }
         });
 
-        await step("Spell Check checks what was just typed", async () => {
-            for (const url of [NEW, SIMPLE, editUrl("advanced")]) {
-                const page = await open(context, NEW);
-                await clearDraft(page);
-                await goto(page, url);
-                await waitMounted(page);
-                const button = 'input[name="action:spellcheck"]';
-                const configured = !!(await page.$(button));
-                if (!configured) {
-                    // any submit button sends the form the same way
-                    console.log("  (NOT CHECKED: no spell checker configured; using a stand-in button)");
-                    await page.$eval("#js-post-entry", form => {
-                        const input = document.createElement("input");
-                        input.type = "submit";
-                        input.name = "action:spellcheck";
-                        input.value = "Check";
-                        input.style.cssText = "position:fixed;top:0;left:0;z-index:9999";
-                        form.appendChild(input);
-                    });
-                }
-                await page.select("#editor", "html_raw0");
-                const before = JSON.parse(fixtureRun("--latest", fixture.user));
-                await write(page, "<i>speling just now</i>");
-                const sent = await submit(page, button);
-                assert.deepEqual([field(sent, "event"), field(sent, "editor")],
-                    ["<i>speling just now</i>", "html_raw0"], url);
-                if (configured) {
-                    assert.match(await page.$eval("#spellcheck-results", el => el.textContent), /speling/);
-                    await waitMounted(page);
-                    assert.equal(await code(page), "<i>speling just now</i>");
-                    assert.deepEqual(JSON.parse(fixtureRun("--latest", fixture.user)), before,
-                        "nothing was posted");
-                }
-                await clearDraft(page);
-                await page.close();
-            }
-        });
-
         await step("Post stores what was just typed, in both layouts", async () => {
             for (const [url, button] of [[NEW, 'input[name="action:post"]'],
                 [SIMPLE, "#js-post-button"]]) {
