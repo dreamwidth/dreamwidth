@@ -8,7 +8,7 @@
 // completion code can ask about the token at the cursor.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

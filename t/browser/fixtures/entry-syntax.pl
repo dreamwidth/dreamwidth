@@ -12,7 +12,7 @@
 #   --delete USER       purge an account this script created
 #
 # Authors:
-#     Mark Smith <mark@qq.is>
+#     Mark Smith <mark@dreamwidth.org>
 #
 # Copyright (c) 2026 by Dreamwidth Studios, LLC.
 #

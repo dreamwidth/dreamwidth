@@ -4,7 +4,7 @@
 // CSS or markup inside S2 triple quotes ends.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

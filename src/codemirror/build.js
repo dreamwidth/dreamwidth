@@ -4,7 +4,7 @@
 // that has code in it written at the top.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

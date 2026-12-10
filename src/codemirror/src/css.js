@@ -3,7 +3,7 @@
 // The custom CSS editor, and what it offers to complete.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

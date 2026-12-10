@@ -4,7 +4,7 @@
 // or markup, and is colored as that.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

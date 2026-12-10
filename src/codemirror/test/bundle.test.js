@@ -3,7 +3,7 @@
 // The checked-in bundle is current, and carries the license of everything in it.
 //
 // Authors:
-//     Mark Smith <mark@qq.is>
+//     Mark Smith <mark@dreamwidth.org>
 //
 // Copyright (c) 2026 by Dreamwidth Studios, LLC.
 //

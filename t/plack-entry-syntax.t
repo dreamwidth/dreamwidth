@@ -7,7 +7,7 @@
 # or saved in an HTML format, for the next New and Edit form.
 #
 # Authors:
-#     Mark Smith <mark@qq.is>
+#     Mark Smith <mark@dreamwidth.org>
 #
 # Copyright (c) 2026 by Dreamwidth Studios, LLC.
 #
