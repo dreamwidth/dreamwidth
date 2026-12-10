@@ -24,7 +24,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import { importHTML, restoreUserTags, isBlockish } from "./serialize.js";
+import { importHTML, restoreUserTags, chooseMark, isBlockish } from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
@@ -179,13 +179,14 @@ function dropSliceContext(root, settings) {
 }
 
 // Dreamwidth's user tag is written unclosed too: put what the parser took for
-// its contents back after it, and have the editor's placeholder stand for it.
-function closeUserTags(root) {
+// its contents back after it, and have the editor's placeholder stand for it,
+// marked as serialize.js marks its own.
+function closeUserTags(root, mark) {
     Array.from(root.querySelectorAll("user, lj"))
         .reverse()
         .forEach((el) => {
             const user = el.ownerDocument.createElement("dw-user");
-            user.setAttribute("data-dw-tag", el.localName);
+            user.setAttribute(mark, el.localName);
             // moved as they are: some names the parser reads can't be set
             Array.from(el.attributes).forEach((a) =>
                 user.setAttributeNode(el.removeAttributeNode(a))
@@ -197,9 +198,10 @@ function closeUserTags(root) {
 // HTML parsed, inertly, ready for the policy. The source is never rewritten
 // first: what looks like a tag in an attribute's value has to stay as it is.
 function parseSource(html) {
+    const source = String(html);
     const tpl = document.createElement("template");
-    tpl.innerHTML = String(html);
-    closeUserTags(tpl.content);
+    tpl.innerHTML = source;
+    closeUserTags(tpl.content, chooseMark(source));
     return tpl;
 }
 

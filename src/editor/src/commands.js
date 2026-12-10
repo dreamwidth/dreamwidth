@@ -20,7 +20,14 @@ import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-
 import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
 import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
-import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
+import {
+    extraWithStyle,
+    styleOfExtra,
+    getStyleProp,
+    wrapperAlignment,
+    wrapperAttrs,
+    ALIGNMENTS,
+} from "./style.js";
 
 // Blocks alignment and indent apply to: anything holding a line of text.
 const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
@@ -236,11 +243,11 @@ function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
 // attribute (which on a table places the table rather than its text), or
 // <center>.
 // Only the four the toolbar sets count; anything else (inherit, start, ...)
-// leaves it to what's around. Right-to-left text starts on the right.
-const ALIGNMENTS = ["left", "center", "right", "justify"];
-
+// leaves it to what's around. Right-to-left text starts on the right. A mixed
+// wrapper reports what the editor shows for it.
 function ownAlignment(node) {
     const extra = node.attrs.extra;
+    if (node.type.name == "html_mixed") return wrapperAlignment(wrapperAttrs(extra));
     const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
     if (extra && node.type.name != "table") candidates.push(extra.align);
     if (node.attrs.tag == "center") candidates.push("center");

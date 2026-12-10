@@ -17,6 +17,8 @@
 //      <dw-block>/<dw-textblock>/<dw-inline> placeholders that remember the
 //      original tag and attributes; every other attribute the schema doesn't
 //      model (class, style, id, align, ...) is stashed in data-dw-x.
+//   4. A top-level <div> mixing lines of text with a cut tag full of more
+//      lines (old-editor markup) keeps the text editable; see isMixedWrapper.
 //
 // Export: ProseMirror document -> HTML string. Raw chunks are emitted verbatim
 // via placeholder substitution (DOMSerializer alone can't emit raw markup),
@@ -41,8 +43,19 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
-import { render, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
-import { textStyleFromCSS } from "./style.js";
+import { render, safeForView, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
+import {
+    parseStyle,
+    textStyleFromCSS,
+    appliesOnly,
+    wrapperAttrs,
+    wrapperDirection,
+    ALIGNMENTS,
+    ATTR_NAME,
+    BLOCK_STYLE_PROPS,
+    FORMAT_PROPS,
+    TEXT_STYLE_PROPS,
+} from "./style.js";
 
 // Block-level markup we preserve as literal HTML rather than parse lossily.
 // Dreamwidth's own block tags are here too: polls and embeds round-trip as
@@ -134,20 +147,75 @@ const INLINE_PARENTS = new Set([
     "dw-user",
 ]);
 
-const ATTR_NAME = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
+// Marks the placeholders import makes, so that one somebody wrote in an entry
+// is never taken for ours. Chosen for each source, as a name it doesn't use.
+// It is repeated in every placeholder, so it stays short: one pass notes the
+// numbers the source has after the name, and a free one is taken.
+let madeHere = "data-dw-made";
+
+// Returns the name, for pastefilter.js, which makes placeholders of its own for
+// restoreUserTags to undo.
+export function chooseMark(source) {
+    const taken = new Set();
+    const marker = /data-dw-made(\d*)/gi;
+    let match;
+    while ((match = marker.exec(source)) !== null) taken.add(match[1]);
+    let number = "";
+    for (let i = 0; taken.has(number); i++) number = String(i);
+    return (madeHere = "data-dw-made" + number);
+}
+
+// A tag's attributes as the browser's tokenizer reads them, so that a quoted
+// value may hold ">". Names and unquoted values can't be split, which keeps a
+// failed match from backtracking.
+const SP = " \\t\\n\\f\\r";
+const ATTR_VALUE = `"[^"]*"|'[^']*'|[^${SP}>"'][^${SP}>]*(?![^${SP}>])|(?=>)`;
+const TAG_BODY =
+    `(?:[${SP}/]|[^${SP}/>][^${SP}/>=]*(?![^${SP}/>=])` +
+    `(?:[${SP}]*=[${SP}]*(?:${ATTR_VALUE})|(?![${SP}]*=)))*`;
+
+// A pattern for one pass, left to right, over everything "<" can start, looking
+// for the wanted tags. Whatever the browser doesn't read as a tag there is
+// passed over whole first. The first capture group is taken; wanted patterns
+// number theirs from 2.
+function tagScan(...wanted) {
+    return new RegExp(
+        [
+            // Comments, and what the browser reads as one.
+            "<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))",
+            "<(?:[!?]|/(?![a-z]))[^>]*(?:>|$)",
+            // Elements holding text rather than markup, closed or not.
+            `<(script|style|textarea|xmp|title|iframe|noembed|noframes)(?![^${SP}/>])` +
+                `${TAG_BODY}>[\\s\\S]*?(?:</\\1(?![^${SP}/>])(?:${TAG_BODY}>|[\\s\\S]*$)|$)`,
+            `<plaintext(?![^${SP}/>])[\\s\\S]*$`,
+            ...wanted,
+            // A tag never finished takes the rest.
+            "</?[a-z][\\s\\S]*$",
+        ].join("|"),
+        "gi"
+    );
+}
+
+// Any other tag, to be passed over whole.
+const ANY_TAG = `</?[a-z][^${SP}/>]*(?![^${SP}/>])${TAG_BODY}>`;
+
+const USER_SCAN = tagScan(`<(user|lj)(?=[${SP}/>])(${TAG_BODY})>`, ANY_TAG);
 
 // Rewrite DW user tags into balanced placeholder elements the browser can
 // parse without swallowing trailing content. Handles <user name= >,
 // <lj user= >, <lj comm= >, optional self-closing slashes, and stray close
-// tags. The lookahead keeps <lj-cut> etc. from matching. The original tag
-// name rides along so restoreUserTags can undo this inside raw chunks.
+// tags. The original tag name rides along so restoreUserTags can undo this
+// inside raw chunks.
 function balanceUserTags(html) {
-    return html
-        .replace(/<\/(?:lj|user)>/gi, "")
-        .replace(
-            /<(user|lj)(?=[\s/>])([^>]*?)\/?>/gi,
-            (m, tag, attrs) => '<dw-user data-dw-tag="' + tag.toLowerCase() + '"' + attrs + "></dw-user>"
+    return html.replace(USER_SCAN, (m, raw, tag, attrs) => {
+        if (!tag) return /^<\/(?:lj|user)>$/i.test(m) ? "" : m;
+        // The tag's own spelling is the mark's value, so the placeholder adds
+        // no attribute that one of the tag's own could collide with.
+        return (
+            "<dw-user " + madeHere + '="' + tag.toLowerCase() + '"' +
+            attrs.replace(/\/$/, "") + "></dw-user>"
         );
+    });
 }
 
 // A posted poll is stored as a placeholder tag, <poll-123>, which is never
@@ -178,17 +246,9 @@ function balancePollTags(html) {
 // that ends partway through is "tail"-joined to the paragraph after it (the
 // visible rest). exportHTML joins them back up.
 
-// Matched in one pass, left to right: comments, raw-text elements and every
-// other tag are passed over whole (so a "<cut>" in an attribute value or a
-// <textarea> is left alone), and only real cut tags are replaced.
-const ATTRS = "((?:\\s+[^\\s=>/]+(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+))?)*)\\s*\\/?>";
-const CUT_TAG = new RegExp(
-    "<!--[\\s\\S]*?-->" +
-        "|<(script|style|textarea|xmp|title)\\b[\\s\\S]*?<\\/\\1\\s*>" +
-        "|<(\\/?)(lj-)?cut(?![\\w-])" + ATTRS +
-        "|<\\/?[a-zA-Z][\\w:-]*" + ATTRS.replace("((", "(?:("),
-    "gi"
-);
+// Only real cut tags are replaced, so a "<cut>" in an attribute value or a
+// <textarea> is left alone.
+const CUT_TAG = tagScan(`<(/?)(lj-)?cut(?![^${SP}/>])(${TAG_BODY})>`, ANY_TAG);
 
 // A cut tag in a table outside any cell (around whole rows), or one that
 // starts in one cell and ends in another, can't be kept in a tree: a
@@ -196,8 +256,7 @@ const CUT_TAG = new RegExp(
 // would be saved visible. The site's cleaner reads tags, so it hides them.
 // Such a table is kept as it was written, as an HTML block. (A cut inside
 // a single cell is fine and stays editable.)
-const TABLE_SCAN =
-    /<!--[\s\S]*?-->|<(script|style|textarea|xmp|title)\b[\s\S]*?<\/\1\s*>|<(\/?)([a-zA-Z][\w:-]*)(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
+const TABLE_SCAN = tagScan(`<(/?)([a-z][^${SP}/>]*)(?![^${SP}/>])${TAG_BODY}>`);
 
 let keptTables = [];
 
@@ -247,7 +306,8 @@ function keepTablesWithStrayCuts(html) {
     bad.forEach(([start, end]) => {
         if (start < at) return;
         out += html.slice(at, start);
-        out += '<dw-kept-table data-key="' + keptTables.length + '"></dw-kept-table>';
+        out += "<dw-kept-table " + madeHere + '="" data-key="' + keptTables.length + '">';
+        out += "</dw-kept-table>";
         keptTables.push(html.slice(start, end));
         at = end;
     });
@@ -314,6 +374,9 @@ function cutFromMarker(marker) {
     return cut;
 }
 
+// Cuts that crossed element boundaries, and the elements they split.
+let splitByCut = new WeakSet();
+
 // Turn each open/close marker pair into a <cut> around what's between them.
 // An open without a close runs to the end (as the site treats it); a close
 // without an open is dropped.
@@ -361,6 +424,7 @@ function pairCutMarkers(root) {
         const before = childOf(ancestor, open);
         const after = childOf(ancestor, close);
         ancestor.insertBefore(cut, before.nextSibling);
+        [cut, before, after].forEach((node) => node && splitByCut.add(node));
         open.remove();
         close.remove();
         if (isParagraph(before)) {
@@ -420,15 +484,20 @@ function liftCut(cut) {
     if (tail) setJoin(cut, "tail", tail);
 }
 
-// Undo balanceUserTags and balancePollTags for markup captured as a raw
-// chunk, so a <user> tag or poll placeholder inside a preserved table comes
-// back out exactly as written.
+// Undo the placeholders for markup captured as a raw chunk, so a table, <user>
+// tag or poll placeholder inside it comes back out as written.
 export function restoreUserTags(html) {
+    const table = new RegExp(
+        "<dw-kept-table " + madeHere + '="" data-key="(\\d+)"></dw-kept-table>',
+        "g"
+    );
+    const user = new RegExp(
+        "<dw-user " + madeHere + '="(user|lj)"(' + TAG_BODY + ")></dw-user>",
+        "g"
+    );
     return html
-        .replace(
-            /<dw-user data-dw-tag="(user|lj)"([^>]*)><\/dw-user>/g,
-            (m, tag, attrs) => "<" + tag + attrs + ">"
-        )
+        .replace(table, (m, key) => keptTables[+key])
+        .replace(user, (m, tag, attrs) => "<" + tag + attrs + ">")
         .replace(
             /<dw-poll-ref data-dw-tag="((?:lj-)?poll-\d+)"><\/dw-poll-ref>/g,
             (m, tag) => "<" + tag + ">"
@@ -469,16 +538,15 @@ function validAttrs(el) {
 }
 
 function allAttrs(el) {
-    const extra = {};
-    for (let i = 0; i < el.attributes.length; i++)
-        extra[el.attributes[i].name] = el.attributes[i].value;
-    return extra;
+    const attrs = Object.create(null);
+    for (const attr of Array.from(el.attributes)) attrs[attr.name] = attr.value;
+    return attrs;
 }
 
 // Move every attribute the schema doesn't model into data-dw-x, and off the
 // element, so the parser's own style/attribute rules never see them.
 function stashAttrs(el, modeled) {
-    const extra = {};
+    const extra = Object.create(null);
     Array.from(el.attributes).forEach((attr) => {
         if (modeled.indexOf(attr.name) >= 0) return;
         extra[attr.name] = attr.value;
@@ -734,11 +802,223 @@ function visitTable(table) {
     });
 }
 
+// ---- Mixed wrappers ------------------------------------------------------
+//
+// A <div> holding both loose lines and blocks has no ordinary model, so it is
+// normally kept verbatim. One shape old entries have, lines of text above a
+// cut tag full of lines of links, can be opened up: each run of loose text gets
+// a "bare" paragraph to be edited in, which exportHTML takes out again.
+//
+// What's accepted is that shape plus what the toolbar writes when its text is
+// edited (formatting, paragraphs, headings, alignment). Anything else leaves
+// the whole <div> verbatim, images included, so that opening one loads nothing.
+// exportHTML applies the same test, so loose text is only written where it will
+// be recognized again.
+
+const WRAPPER_MARKS = new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
+// A paragraph or heading, including a bare one on its way out.
+const WRAPPER_BLOCK = /^(?:p|h[1-6]|dw-bare)$/;
+
+// False while converting casual HTML, whose newlines are line breaks too.
+let openWrappers = false;
+
+// Whitespace as HTML counts it; a &nbsp; is text.
+function isSpace(node) {
+    return node.nodeType == 3 && !/[^ \t\n\r\f]/.test(node.data);
+}
+
+// A user tag the editor's user node holds whole. A <dw-user> counts only if
+// balanceUserTags made it.
+function isModeledUser(node) {
+    const placeholder = node.localName == "dw-user";
+    if ((placeholder && !node.hasAttribute(madeHere)) || node.firstChild) return false;
+    let names = 0;
+    const fits = Array.from(node.attributes).every((a) => {
+        if (placeholder && a.name == madeHere) return true;
+        if (/^(?:name|user|comm)$/.test(a.name)) names++;
+        else if (a.name != "site") return false;
+        return a.value !== "";
+    });
+    return fits && names == 1;
+}
+
+// Text, line breaks, character formatting, links and user tags.
+function isPlainLine(node) {
+    if (node.nodeType == 3) return true;
+    if (node.nodeType != 1) return false;
+    // On the way out, a piece kept verbatim in running text: judge its markup.
+    if (node.dwInline !== undefined) {
+        const piece = document.createElement("template");
+        chooseMark(node.dwInline);
+        piece.innerHTML = balanceUserTags(node.dwInline);
+        return Array.from(piece.content.childNodes).every(isPlainLine);
+    }
+    const tag = node.localName;
+    if (tag == "dw-user" || tag == "user") return isModeledUser(node);
+    // The model can collapse or reorder nested superscript and subscript.
+    if ((tag == "sup" || tag == "sub") && node.parentElement?.closest("sup, sub")) return false;
+    if (tag == "br") return !node.attributes.length;
+    if (tag == "a") {
+        // The serializer drops an empty title.
+        const fits = (a) =>
+            (a.name == "href" || (a.name == "title" && a.value !== "")) && safeForView(a.value);
+        if (!node.hasAttribute("href") || !Array.from(node.attributes).every(fits)) return false;
+    } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length)) {
+        if (!isTextStyleSpan(node)) return false;
+        if (!appliesOnly(node.getAttribute("style"), Object.keys(TEXT_STYLE_PROPS))) return false;
+    }
+    return node.childNodes.length > 0 && Array.from(node.childNodes).every(isPlainLine);
+}
+
+// A paragraph or heading with at most the alignment and indent the toolbar sets.
+function isLineBlock(node) {
+    if (!WRAPPER_BLOCK.test(node.localName)) return false;
+    const plain = Array.from(node.attributes).every((a) => {
+        const decls = a.name == "style" && parseStyle(a.value);
+        // Only the toolbar's own alignments, which it can report.
+        const fits = ([prop, value]) =>
+            BLOCK_STYLE_PROPS.includes(prop) &&
+            (prop != "text-align" || ALIGNMENTS.includes(value.toLowerCase()));
+        return !!decls && decls.every(fits) && appliesOnly(a.value, BLOCK_STYLE_PROPS);
+    });
+    return plain && Array.from(node.childNodes).every(isPlainLine);
+}
+
+// Whether the line is broken at the start (or end) of this node. A bare
+// paragraph doesn't count: it may be about to become loose text.
+function breaksLine(el, atEnd) {
+    for (let node = el; node; node = atEnd ? node.lastChild : node.firstChild)
+        if (/^(?:br|p|h[1-6])$/.test(node.localName)) return true;
+    return false;
+}
+
+// A cut is a box of its own in the editor, so text beside it must be on
+// another line on the page too.
+function atLineBreak(cut, before) {
+    const step = before ? "previousSibling" : "nextSibling";
+    let near = cut[step];
+    while (near && isSpace(near)) near = near[step];
+    return !near || breaksLine(near, before) || breaksLine(cut, !before);
+}
+
+function isWrapperCut(cut) {
+    return (
+        Array.from(cut.attributes).every((a) => a.name == "text") &&
+        hasContent(cut) &&
+        Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child))
+    );
+}
+
+// Two cuts with at most space between them share a line on the page. The
+// editor boxes each one, and would drop the space.
+function followsCut(cut) {
+    let prev = cut.previousSibling;
+    while (prev && isSpace(prev)) prev = prev.previousSibling;
+    return !!prev && prev.localName == "cut";
+}
+
+// Whether everything in a <div> is something a mixed wrapper can hold, with a
+// cut among it. Used on stored markup and again on what's about to be saved.
+function holdsWrapperContent(el) {
+    return (
+        Array.from(el.children).some((child) => child.localName == "cut") &&
+        Array.from(el.childNodes).every((child) =>
+            child.localName == "cut"
+                ? !followsCut(child) && isWrapperCut(child)
+                : isLineBlock(child) || isPlainLine(child)
+        )
+    );
+}
+
+// Lines of text, rather than blocks.
+function isLoose(node) {
+    if (node.nodeType == 3) return !isSpace(node);
+    return node.nodeType == 1 && !isBlockish(node);
+}
+
+// The old-editor shape: a top-level <div> with loose lines in a cut, which is
+// tried as a mixed wrapper even if its own children are all blocks. Not one
+// with a cut tag crossing an element's edge, which pairing the tags has already
+// rearranged.
+function isCutList(el) {
+    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
+    const children = Array.from(el.childNodes);
+    if (splitByCut.has(el) || children.some((child) => splitByCut.has(child))) return false;
+    return children.some(
+        (child) => child.localName == "cut" && Array.from(child.childNodes).some(isLoose)
+    );
+}
+
+// Attributes that name a wrapper, run script, hide it or stop it being edited.
+const NOT_IN_WRAPPER = /^(?:id|name|hidden|inert|popover|contenteditable)$|^on|^data-dw-/i;
+
+// Classes the site's own stylesheets hide a block by, at some screen size or
+// all of them. The editor leaves a wrapper's class off, but one saved as
+// paragraphs reopens as an ordinary <div>, class and all.
+const HIDING_CLASS =
+    /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
+
+function refusedInWrapper(a) {
+    if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
+    if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "dir") return !wrapperDirection({ dir: a.value });
+    if (a.name == "class")
+        return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
+    return false;
+}
+
+// Only looks; nothing may change before every part has been accepted.
+function isMixedWrapper(el) {
+    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
+    if (Array.from(el.attributes).some(refusedInWrapper)) return false;
+    if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
+    const children = Array.from(el.childNodes);
+    if (children.some((child) => splitByCut.has(child))) return false;
+    const cuts = children.filter((child) => child.localName == "cut");
+    return cuts.every((cut) => atLineBreak(cut, true) && atLineBreak(cut, false));
+}
+
+function wrapLines(parent) {
+    const lines = [];
+    let line = null;
+    Array.from(parent.childNodes).forEach((node) => {
+        if (node.localName == "cut") {
+            line = null;
+        } else if (WRAPPER_BLOCK.test(node.localName)) {
+            line = null;
+            visit(node);
+        } else if (line || !isSpace(node)) {
+            if (!line) {
+                line = parent.ownerDocument.createElement("p");
+                line.setAttribute("data-dw-bare", "1");
+                parent.insertBefore(line, node);
+                lines.push(line);
+            }
+            line.appendChild(node);
+        }
+    });
+    lines.forEach(walk);
+}
+
+function openMixedWrapper(el) {
+    Array.from(el.children)
+        .filter((child) => child.localName == "cut")
+        .forEach(wrapLines);
+    wrapLines(el);
+    const wrapper = el.ownerDocument.createElement("div");
+    wrapper.setAttribute("data-dw-mixed", "1");
+    const extra = allAttrs(el);
+    if (Object.keys(extra).length) wrapper.setAttribute("data-dw-x", JSON.stringify(extra));
+    while (el.firstChild) wrapper.appendChild(el.firstChild);
+    el.replaceWith(wrapper);
+}
+
 function visit(el) {
     const tag = el.localName;
 
-    if (tag == "dw-user") return;
-    if (tag == "dw-kept-table") {
+    // Only our own placeholders; one written in the entry is kept as written.
+    if (tag == "dw-user" && el.hasAttribute(madeHere)) return;
+    if (tag == "dw-kept-table" && el.hasAttribute(madeHere)) {
         el.replaceWith(rawBlock(restoreUserTags(keptTables[+el.getAttribute("data-key")])));
         return;
     }
@@ -817,6 +1097,9 @@ function visit(el) {
 
     if (GENERIC_BLOCK.has(tag)) {
         const kind = classifyBlock(el);
+        // A cut list is a mixed wrapper where it can be, which keeps its lines
+        // loose; where it can't, it opens as any other <div> of its kind.
+        if ((kind == "raw" || isCutList(el)) && isMixedWrapper(el)) return openMixedWrapper(el);
         if (kind == "raw") return replaceRaw(el, true);
         toPlaceholder(el, kind == "container" ? "dw-block" : "dw-textblock");
         return;
@@ -943,6 +1226,9 @@ export function importHTML(schema, html, opts) {
 
     const tpl = document.createElement("template");
     keptTables = [];
+    splitByCut = new WeakSet();
+    openWrappers = !opts.casual;
+    chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
     walk(tpl.content);
@@ -985,6 +1271,52 @@ function unwrapTightCells(root) {
     });
 }
 
+// Whether a bare paragraph can go back to being loose text: it is still in
+// its wrapper, nothing was set on it, the wrapper will be read the same way
+// next time (which only a top-level one is), and what's beside the line still
+// ends it.
+function staysLoose(el, root, holds) {
+    const parent = el.parentNode;
+    const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
+    if (!wrapper.dwMixed || wrapper.parentNode != root) return false;
+    if (el.attributes.length || !el.childNodes.length) return false;
+    // A line that is all the wrapper holds reads back as an ordinary <div>.
+    const alone = wrapper == parent && wrapper.childNodes.length == 1;
+    if (!alone) {
+        if (!holds.has(wrapper)) holds.set(wrapper, holdsWrapperContent(wrapper));
+        if (!holds.get(wrapper)) return false;
+    }
+    return [true, false].every((before) => {
+        const near = before ? el.previousElementSibling : el.nextElementSibling;
+        if (!near) return true;
+        if (near.localName == "cut")
+            return breaksLine(el, !before) || breaksLine(near, before);
+        // A paragraph or heading ends the line; another bare one doesn't.
+        return near.localName != "dw-bare";
+    });
+}
+
+// The reverse of wrapLines. A bare paragraph that can't be loose text any
+// more is an ordinary paragraph.
+function unwrapBare(root) {
+    const bare = Array.from(root.querySelectorAll("dw-bare"));
+    // Decided for all of them before any changes, looking at each wrapper once.
+    const holds = new Map();
+    const loose = new Set(bare.filter((el) => staysLoose(el, root, holds)));
+    bare.forEach((el) => {
+        let into;
+        if (loose.has(el)) {
+            into = el.ownerDocument.createDocumentFragment();
+        } else {
+            into = el.ownerDocument.createElement("p");
+            Array.from(el.attributes).forEach((a) => into.setAttribute(a.name, a.value));
+        }
+        // One at a time: a long list has more nodes than a call takes arguments.
+        while (el.firstChild) into.appendChild(el.firstChild);
+        el.replaceWith(into);
+    });
+}
+
 let exportDocument = null;
 
 function inertDocument() {
@@ -998,8 +1330,21 @@ function buildSerializer(schema, rawChunks) {
         el.setAttribute("data-key", String(rawChunks.push(html) - 1));
         return el;
     };
+    // Set one at a time: an attribute spec would rewrite the style. The mark
+    // tells unwrapBare which <div>s are wrappers.
+    nodes.html_mixed = (node) => {
+        const dom = inertDocument().createElement("div");
+        const extra = wrapperAttrs(node.attrs.extra);
+        Object.keys(extra).forEach((name) => dom.setAttribute(name, extra[name]));
+        dom.dwMixed = true;
+        return { dom, contentDOM: dom };
+    };
     nodes.html_block = (node) => placeholder(node.textContent);
-    nodes.html_inline = (node) => placeholder(node.attrs.html);
+    nodes.html_inline = (node) => {
+        const el = placeholder(node.attrs.html);
+        el.dwInline = node.attrs.html;
+        return el;
+    };
     return new DOMSerializer(nodes, DOMSerializer.marksFromSchema(schema));
 }
 
@@ -1185,6 +1530,10 @@ export function exportHTML(schema, doc, opts) {
     } finally {
         render.raw = wasRaw;
     }
+
+    // First, so that what's left of a bare paragraph is a plain <p> to the
+    // steps below.
+    unwrapBare(div);
 
     // List items serialize as <li><p>text</p></li>, but a block <p> inside
     // an <li> makes the browser drop the marker onto its own line with the

@@ -24,6 +24,8 @@
 //                    schema doesn't model itself (class, style, id, align...)
 //   html_textblock — <div>, <center>, ... holding inline content
 //   html_container — <div>, <center>, ... holding blocks
+//   html_mixed     — a <div> whose loose lines sit among blocks; the lines are
+//                    "bare" paragraphs, unwrapped again on export
 //   html_mark      — <span>, <font>, <small>, <a name>, ... around inline text
 //   html_inline    — an empty inline element (<a name="x"></a>) kept verbatim
 //
@@ -44,7 +46,16 @@
 
 import { DOMSerializer, Schema } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
-import { parseStyle, formatStyle, TEXT_STYLE_PROPS, textStyleFromCSS } from "./style.js";
+import {
+    parseStyle,
+    formatStyle,
+    textStyleFromCSS,
+    wrapperAttrs,
+    wrapperStyle,
+    wrapperDirection,
+    BLOCK_STYLE_PROPS,
+    TEXT_STYLE_PROPS,
+} from "./style.js";
 
 // Serialization mode. exportHTML sets raw = true while producing the stored
 // markup; for the live editor view event-handler attributes (onclick=...) are
@@ -132,7 +143,14 @@ function withExtra(attrs, extra) {
     if (extra) {
         Object.keys(extra).forEach((name) => {
             if (!render.raw && (EVENT_ATTR.test(name) || !safeForView(extra[name]))) return;
-            if (!(name in attrs)) attrs[name] = extra[name];
+            if (!Object.prototype.hasOwnProperty.call(attrs, name)) {
+                Object.defineProperty(attrs, name, {
+                    value: extra[name],
+                    enumerable: true,
+                    configurable: true,
+                    writable: true,
+                });
+            }
         });
     }
     return attrs;
@@ -177,7 +195,6 @@ const PASTED_TABLE_ATTRS = [
     "align",
     "valign",
 ];
-const PASTED_BLOCK_STYLES = ["text-align", "margin-left"];
 
 function tableExtra(dom) {
     const stashed = readExtra(dom);
@@ -193,7 +210,7 @@ function blockExtra(dom) {
     const stashed = readExtra(dom);
     if (stashed) return stashed;
     const decls = (parseStyle(dom.getAttribute("style")) || []).filter(
-        ([prop]) => PASTED_BLOCK_STYLES.indexOf(prop) >= 0
+        ([prop]) => BLOCK_STYLE_PROPS.includes(prop)
     );
     return decls.length ? { style: formatStyle(decls) } : null;
 }
@@ -239,13 +256,25 @@ function genericTag(node, allowed, fallback) {
 const nodes = {
     doc: { content: "block+" },
 
+    // bare: a line of loose text in an html_mixed wrapper. The view keeps the
+    // marker so copying and pasting it within the editor does too.
     paragraph: {
-        attrs: EXTRA,
+        attrs: { extra: { default: null }, bare: { default: false } },
         content: "inline*",
         group: "block",
-        parseDOM: [{ tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) }],
+        parseDOM: [
+            {
+                tag: "p[data-dw-bare]",
+                getAttrs: (dom) => ({ extra: blockExtra(dom), bare: true }),
+            },
+            { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) },
+        ],
         toDOM(node) {
-            return ["p", withExtra({}, node.attrs.extra), 0];
+            const attrs = withExtra({}, node.attrs.extra);
+            if (!node.attrs.bare) return ["p", attrs, 0];
+            if (render.raw) return ["dw-bare", attrs, 0];
+            attrs["data-dw-bare"] = "1";
+            return ["p", attrs, 0];
         },
     },
 
@@ -395,6 +424,36 @@ const nodes = {
         parseDOM: [{ tag: "dw-block", getAttrs: genericAttrs(BLOCK_SET, "div") }],
         toDOM(node) {
             return [genericTag(node, BLOCK_SET, "div"), withExtra({}, node.attrs.extra), 0];
+        },
+    },
+
+    // A <div> with loose lines among its blocks (see serialize.js). Isolating,
+    // so editing at its edges can't split it in two or spill its lines out. It
+    // stays when its contents are replaced, but text copied out of it doesn't
+    // take it along.
+    html_mixed: {
+        attrs: EXTRA,
+        content: "block+",
+        group: "block",
+        definingAsContext: true,
+        isolating: true,
+        parseDOM: [{
+            tag: "div[data-dw-mixed]",
+            getAttrs: (dom) => ({ extra: wrapperAttrs(readExtra(dom)) }),
+        }],
+        // The live view and the clipboard; serialize.js draws it for export.
+        // The live element gets formatting and direction only: an imported
+        // class or attribute could hide it or stop it being edited. The rest
+        // rides in data-dw-x, which copy and paste read.
+        toDOM(node) {
+            const extra = wrapperAttrs(node.attrs.extra);
+            const attrs = { "data-dw-mixed": "1" };
+            const style = formatStyle(wrapperStyle(extra));
+            if (style) attrs.style = style;
+            const dir = wrapperDirection(extra);
+            if (dir) attrs.dir = dir;
+            if (Object.keys(extra).length) attrs["data-dw-x"] = JSON.stringify(extra);
+            return ["div", attrs, 0];
         },
     },
 

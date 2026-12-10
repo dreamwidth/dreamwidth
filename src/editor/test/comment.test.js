@@ -352,6 +352,17 @@ test("a copied HTML snippet is cut down like anything else pasted", () => {
         assert.equal(getHTML(id).match(/<site-embed\b/g).length, 1);
     });
 
+    // Filtering a snippet rewrites it; its user tags stay user tags.
+    const named =
+        '<table><caption>c</caption><tbody><tr><td><lj user="bob">' +
+        '<site-embed id="2"></site-embed></td></tr></tbody></table>';
+    withEditor("comment", named + "<p>end</p>", ({ id, view }) => {
+        copyBlock(view);
+        const out = getHTML(id);
+        assert.equal(out.match(/<lj user="bob">/g).length, 2);
+        assert.doesNotMatch(out, /dw-user|data-dw/);
+    });
+
     // A snippet with nothing to remove is copied exactly as written.
     const plain = "<table><caption>c</caption><tr><td>d</td></tr></table>";
     withEditor("comment", plain, ({ id, view }) => {

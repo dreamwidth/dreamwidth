@@ -54,6 +54,22 @@ export function insertRawBlock(view, html) {
     view.focus();
 }
 
+// ProseMirror drops a <br> that ends a block it is pasting, unless something
+// follows it. In a wrapper's bare line that break is part of the text. HTML
+// with no such line is returned exactly as it came.
+export function keepBareBreaks(html) {
+    if (html.indexOf("data-dw-bare") < 0) return html;
+    // Template content is inert: nothing in it loads or runs.
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const ends = Array.from(tpl.content.querySelectorAll("p[data-dw-bare]")).filter(
+        (p) => p.lastChild && p.lastChild.nodeName == "BR"
+    );
+    if (!ends.length) return html;
+    ends.forEach((p) => p.appendChild(document.createElement("span")));
+    return tpl.innerHTML;
+}
+
 // ProseMirror's own test for a clipboard API that is there but doesn't work
 // (old IE, Edge and iOS), on which it ignores event.clipboardData and copies
 // and pastes through the page. It doesn't export the test, so it is repeated
@@ -346,7 +362,8 @@ export function pastePlugin(settings) {
             },
 
             transformPastedHTML(html) {
-                if (!comment()) return html;
+                // Only entries have loose lines to keep the breaks of.
+                if (!comment()) return keepBareBreaks(html);
                 const filtered = filterPastedHTML(html, settings);
                 removed = filtered.removed;
                 return filtered.html;
