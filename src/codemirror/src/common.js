@@ -1,8 +1,8 @@
 // src/codemirror/src/common.js
 //
-// The configuration every Dreamwidth source editor shares: it behaves like a
-// text box with colored source. Nothing here completes, closes, indents or
-// checks what is typed.
+// The configuration every Dreamwidth source editor shares: on its own it behaves
+// like a text box with colored source, completing, closing, indenting and
+// checking nothing. A language can add to that with its extensions.
 //
 // Authors:
 //     Mark Smith <mark@qq.is>
@@ -31,9 +31,14 @@ export const highlighter = tagHighlighter([
 // Marks a change that copies the form field, which isn't an edit by the user.
 const mirrored = Annotation.define();
 
+// Returning true keeps CodeMirror's own handler, and the browser's, from running.
+function nothingSelected(event, view) {
+    return view.state.selection.ranges.every((range) => range.empty);
+}
+
 // options: doc, anchor, head, attributes (for the editable element),
 // placeholder, onChange (every edit by the user), onBlur (the editor lost
-// focus), extensions (the language).
+// focus), highlighter, extensions (the language).
 export function createEditor(parent, options) {
     const length = options.doc.length;
     const within = (pos) => Math.max(0, Math.min(pos || 0, length));
@@ -54,13 +59,19 @@ export function createEditor(parent, options) {
                 ]),
                 EditorView.lineWrapping,
                 EditorState.tabSize.of(8),
-                syntaxHighlighting(highlighter),
+                syntaxHighlighting(options.highlighter || highlighter),
                 EditorView.contentAttributes.of(options.attributes || {}),
                 options.placeholder ? placeholder(options.placeholder) : [],
                 EditorView.updateListener.of((update) => {
                     if (!update.docChanged || !options.onChange) return;
                     if (update.transactions.some((tr) => tr.annotation(mirrored))) return;
                     options.onChange();
+                }),
+                // As in a textarea, Copy and Cut with nothing selected do
+                // nothing, instead of taking the whole line.
+                EditorView.domEventHandlers({
+                    copy: nothingSelected,
+                    cut: nothingSelected,
                 }),
                 // Straight from the DOM event: the view's own focus updates come
                 // later, which can be after the page has started to leave.
@@ -75,6 +86,7 @@ export function createEditor(parent, options) {
     });
 
     return {
+        view,
         dom: view.dom,
         value: () => view.state.doc.toString(),
         selection: () => {

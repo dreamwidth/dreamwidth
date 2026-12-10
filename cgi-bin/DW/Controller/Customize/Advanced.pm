@@ -981,6 +981,7 @@ s/^Compile error: line (\d+), column (\d+)/Compile error: <a href="javascript:mo
     $vars->{s2code}        = $s2code;
     $vars->{authas}        = $u->user ne $remote->user ? "?authas=" . $u->user : "";
     $vars->{is_dev_server} = $LJ::IS_DEV_SERVER;
+    $vars->{res_url}       = \&LJ::res_url;
 
     return DW::Template->render_template( 'customize/advanced/layeredit.tt',
         $vars, { no_sitescheme => 1 } );

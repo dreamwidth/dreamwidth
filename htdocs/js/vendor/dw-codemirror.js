@@ -4,6 +4,31 @@ reproduced with it. The rest is from Dreamwidth's src/codemirror, under the
 same terms as Perl itself.
 
 ==============================================================================
+@codemirror/autocomplete 6.20.4
+
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
 @codemirror/commands 6.11.2
 
 MIT License
@@ -54,7 +79,57 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
+@codemirror/legacy-modes 6.5.5
+
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
 @codemirror/state 6.7.6
+
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
+@codemirror/streamparser 6.0.0
 
 MIT License
 
@@ -297,7 +372,9 @@ var DWCodeMirror = (() => {
   var index_exports = {};
   __export(index_exports, {
     createEditor: () => createEditor,
-    html: () => html
+    css: () => css2,
+    html: () => html,
+    s2: () => s2
   });
 
   // node_modules/@marijn/find-cluster-break/src/index.js
@@ -308,18 +385,18 @@ var DWCodeMirror = (() => {
     for (let i2 = 0, n = 0; i2 < numbers.length; i2++)
       (i2 % 2 ? rangeTo : rangeFrom).push(n = n + numbers[i2]);
   })();
-  function isExtendingChar(code2) {
-    if (code2 < 768) return false;
+  function isExtendingChar(code3) {
+    if (code3 < 768) return false;
     for (let from = 0, to = rangeFrom.length; ; ) {
       let mid = from + to >> 1;
-      if (code2 < rangeFrom[mid]) to = mid;
-      else if (code2 >= rangeTo[mid]) from = mid + 1;
+      if (code3 < rangeFrom[mid]) to = mid;
+      else if (code3 >= rangeTo[mid]) from = mid + 1;
       else return true;
       if (from == to) return false;
     }
   }
-  function isRegionalIndicator(code2) {
-    return code2 >= 127462 && code2 <= 127487;
+  function isRegionalIndicator(code3) {
+    return code3 >= 127462 && code3 <= 127487;
   }
   var ZWJ = 8205;
   function findClusterBreak(str, pos, forward = true, includeExtending = true) {
@@ -370,8 +447,8 @@ var DWCodeMirror = (() => {
   function surrogateHigh(ch) {
     return ch >= 55296 && ch < 56320;
   }
-  function codePointSize(code2) {
-    return code2 < 65536 ? 1 : 2;
+  function codePointSize(code3) {
+    return code3 < 65536 ? 1 : 2;
   }
 
   // node_modules/@codemirror/state/dist/index.js
@@ -481,16 +558,16 @@ var DWCodeMirror = (() => {
     When `from` and `to` are given, they should be 1-based line numbers.
     */
     iterLines(from, to) {
-      let inner;
+      let inner2;
       if (from == null) {
-        inner = this.iter();
+        inner2 = this.iter();
       } else {
         if (to == null)
           to = this.lines + 1;
         let start = this.line(from).from;
-        inner = this.iterRange(start, Math.max(start, to == this.lines + 1 ? this.length : to <= 1 ? 0 : this.line(to - 1).to));
+        inner2 = this.iterRange(start, Math.max(start, to == this.lines + 1 ? this.length : to <= 1 ? 0 : this.line(to - 1).to));
       }
-      return new LineCursor(inner);
+      return new LineCursor(inner2);
     }
     /**
     Return the document as a string, using newline characters to
@@ -646,9 +723,9 @@ var DWCodeMirror = (() => {
             let updated = child.replace(from - pos, to - pos, text);
             let totalLines = this.lines - child.lines + updated.lines;
             if (updated.lines < totalLines >> 5 - 1 && updated.lines > totalLines >> 5 + 1) {
-              let copy = this.children.slice();
-              copy[i2] = updated;
-              return new _TextNode(copy, this.length - (to - from) + text.length);
+              let copy2 = this.children.slice();
+              copy2[i2] = updated;
+              return new _TextNode(copy2, this.length - (to - from) + text.length);
             }
             return super.replace(pos, end, updated);
           }
@@ -865,8 +942,8 @@ var DWCodeMirror = (() => {
     }
   };
   var LineCursor = class {
-    constructor(inner) {
-      this.inner = inner;
+    constructor(inner2) {
+      this.inner = inner2;
       this.afterBreak = true;
       this.value = "";
       this.done = false;
@@ -943,8 +1020,14 @@ var DWCodeMirror = (() => {
       return code0;
     return (code0 - 55296 << 10) + (code1 - 56320) + 65536;
   }
-  function codePointSize2(code2) {
-    return code2 < 65536 ? 1 : 2;
+  function fromCodePoint(code3) {
+    if (code3 <= 65535)
+      return String.fromCharCode(code3);
+    code3 -= 65536;
+    return String.fromCharCode((code3 >> 10) + 55296, (code3 & 1023) + 56320);
+  }
+  function codePointSize2(code3) {
+    return code3 < 65536 ? 1 : 2;
   }
   var DefaultSplit = /\r\n?|\n/;
   var MapMode = /* @__PURE__ */ (function(MapMode2) {
@@ -2076,8 +2159,8 @@ var DWCodeMirror = (() => {
     lowest: /* @__PURE__ */ prec(Prec_.lowest)
   };
   var PrecExtension = class {
-    constructor(inner, prec2) {
-      this.inner = inner;
+    constructor(inner2, prec2) {
+      this.inner = inner2;
       this.prec = prec2;
     }
     get extension() {
@@ -2108,9 +2191,9 @@ var DWCodeMirror = (() => {
     }
   };
   var CompartmentInstance = class {
-    constructor(compartment, inner) {
+    constructor(compartment, inner2) {
       this.compartment = compartment;
-      this.inner = inner;
+      this.inner = inner2;
     }
     get extension() {
       return this;
@@ -2188,7 +2271,7 @@ var DWCodeMirror = (() => {
   function flatten(extension, compartments, newCompartments) {
     let result = [[], [], [], [], []];
     let seen = /* @__PURE__ */ new Map();
-    function inner(ext, prec2) {
+    function inner2(ext, prec2) {
       let known = seen.get(ext);
       if (known != null) {
         if (known <= prec2)
@@ -2202,33 +2285,33 @@ var DWCodeMirror = (() => {
       seen.set(ext, prec2);
       if (Array.isArray(ext)) {
         for (let e of ext)
-          inner(e, prec2);
+          inner2(e, prec2);
       } else if (ext instanceof CompartmentInstance) {
         if (newCompartments.has(ext.compartment))
           throw new RangeError(`Duplicate use of compartment in extensions`);
         let content2 = compartments.get(ext.compartment) || ext.inner;
         newCompartments.set(ext.compartment, content2);
-        inner(content2, prec2);
+        inner2(content2, prec2);
       } else if (ext instanceof PrecExtension) {
-        inner(ext.inner, ext.prec);
+        inner2(ext.inner, ext.prec);
       } else if (ext instanceof StateField) {
         result[prec2].push(ext);
         if (ext.provides)
-          inner(ext.provides, prec2);
+          inner2(ext.provides, prec2);
       } else if (ext instanceof FacetProvider) {
         result[prec2].push(ext);
         if (ext.facet.extensions)
-          inner(ext.facet.extensions, Prec_.default);
+          inner2(ext.facet.extensions, Prec_.default);
       } else {
         let content2 = ext.extension;
         if (!content2)
           throw new Error(`Unrecognized extension value in extension set (${ext}).`);
         if (content2 == ext)
           throw new Error(`Unrecognized extension value in extension set (${ext}). This sometimes happens because multiple instances of @codemirror/state are loaded, breaking instanceof checks.`);
-        inner(content2, prec2);
+        inner2(content2, prec2);
       }
     }
-    inner(extension, Prec_.default);
+    inner2(extension, Prec_.default);
     return result.reduce((a, b) => a.concat(b));
   }
   function ensureAddr(state, addr) {
@@ -2351,13 +2434,13 @@ var DWCodeMirror = (() => {
   StateEffect.reconfigure = /* @__PURE__ */ StateEffect.define();
   StateEffect.appendConfig = /* @__PURE__ */ StateEffect.define();
   var Transaction = class _Transaction {
-    constructor(startState, changes, selection, effects, annotations, scrollIntoView2) {
+    constructor(startState, changes, selection, effects, annotations, scrollIntoView3) {
       this.startState = startState;
       this.changes = changes;
       this.selection = selection;
       this.effects = effects;
       this.annotations = annotations;
-      this.scrollIntoView = scrollIntoView2;
+      this.scrollIntoView = scrollIntoView3;
       this._doc = null;
       this._state = null;
       if (selection)
@@ -2368,8 +2451,8 @@ var DWCodeMirror = (() => {
     /**
     @internal
     */
-    static create(startState, changes, selection, effects, annotations, scrollIntoView2) {
-      return new _Transaction(startState, changes, selection, effects, annotations, scrollIntoView2);
+    static create(startState, changes, selection, effects, annotations, scrollIntoView3) {
+      return new _Transaction(startState, changes, selection, effects, annotations, scrollIntoView3);
     }
     /**
     The new document produced by the transaction. Contrary to
@@ -2925,7 +3008,7 @@ var DWCodeMirror = (() => {
   EditorState.transactionFilter = transactionFilter;
   EditorState.transactionExtender = transactionExtender;
   Compartment.reconfigure = /* @__PURE__ */ StateEffect.define();
-  function combineConfig(configs, defaults, combine = {}) {
+  function combineConfig(configs, defaults2, combine = {}) {
     let result = {};
     for (let config of configs)
       for (let key of Object.keys(config)) {
@@ -2938,9 +3021,9 @@ var DWCodeMirror = (() => {
         else
           throw new Error("Config merge conflict for field " + key);
       }
-    for (let key in defaults)
+    for (let key in defaults2)
       if (result[key] === void 0)
-        result[key] = defaults[key];
+        result[key] = defaults2[key];
     return result;
   }
   var RangeValue = class {
@@ -3121,21 +3204,21 @@ var DWCodeMirror = (() => {
         add = add.slice().sort(cmpRange);
       if (this.isEmpty)
         return add.length ? _RangeSet.of(add) : this;
-      let cur = new LayerCursor(this, null, -1).goto(0), i2 = 0, spill = [];
+      let cur2 = new LayerCursor(this, null, -1).goto(0), i2 = 0, spill = [];
       let builder = new RangeSetBuilder();
-      while (cur.value || i2 < add.length) {
-        if (i2 < add.length && (cur.from - add[i2].from || cur.startSide - add[i2].value.startSide) >= 0) {
+      while (cur2.value || i2 < add.length) {
+        if (i2 < add.length && (cur2.from - add[i2].from || cur2.startSide - add[i2].value.startSide) >= 0) {
           let range = add[i2++];
           if (!builder.addInner(range.from, range.to, range.value, false))
             spill.push(range);
-        } else if (cur.rangeIndex == 1 && cur.chunkIndex < this.chunk.length && (i2 == add.length || this.chunkEnd(cur.chunkIndex) < add[i2].from) && (!filter || filterFrom > this.chunkEnd(cur.chunkIndex) || filterTo < this.chunkPos[cur.chunkIndex]) && builder.addChunk(this.chunkPos[cur.chunkIndex], this.chunk[cur.chunkIndex])) {
-          cur.nextChunk();
+        } else if (cur2.rangeIndex == 1 && cur2.chunkIndex < this.chunk.length && (i2 == add.length || this.chunkEnd(cur2.chunkIndex) < add[i2].from) && (!filter || filterFrom > this.chunkEnd(cur2.chunkIndex) || filterTo < this.chunkPos[cur2.chunkIndex]) && builder.addChunk(this.chunkPos[cur2.chunkIndex], this.chunk[cur2.chunkIndex])) {
+          cur2.nextChunk();
         } else {
-          if (!filter || filterFrom > cur.to || filterTo < cur.from || filter(cur.from, cur.to, cur.value)) {
-            if (!builder.addInner(cur.from, cur.to, cur.value, false))
-              spill.push(Range.create(cur.from, cur.to, cur.value));
+          if (!filter || filterFrom > cur2.to || filterTo < cur2.from || filter(cur2.from, cur2.to, cur2.value)) {
+            if (!builder.addInner(cur2.from, cur2.to, cur2.value, false))
+              spill.push(Range.create(cur2.from, cur2.to, cur2.value));
           }
-          cur.next();
+          cur2.next();
         }
       }
       return builder.finishInner(this.nextLayer.isEmpty && !spill.length ? _RangeSet.empty : this.nextLayer.update({ add: spill, filter, filterFrom, filterTo }));
@@ -3310,10 +3393,10 @@ var DWCodeMirror = (() => {
   function lazySort(ranges) {
     if (ranges.length > 1)
       for (let prev = ranges[0], i2 = 1; i2 < ranges.length; i2++) {
-        let cur = ranges[i2];
-        if (cmpRange(prev, cur) > 0)
+        let cur2 = ranges[i2];
+        if (cmpRange(prev, cur2) > 0)
           return ranges.slice().sort(cmpRange);
-        prev = cur;
+        prev = cur2;
       }
     return ranges;
   }
@@ -3520,9 +3603,9 @@ var DWCodeMirror = (() => {
     static from(sets, skip = null, minPoint = -1) {
       let heap = [];
       for (let i2 = 0; i2 < sets.length; i2++) {
-        for (let cur = sets[i2]; !cur.isEmpty; cur = cur.nextLayer) {
-          if (cur.maxPoint >= minPoint)
-            heap.push(new LayerCursor(cur, skip, minPoint, i2));
+        for (let cur2 = sets[i2]; !cur2.isEmpty; cur2 = cur2.nextLayer) {
+          if (cur2.maxPoint >= minPoint)
+            heap.push(new LayerCursor(cur2, skip, minPoint, i2));
         }
       }
       return heap.length == 1 ? heap[0] : new _HeapCursor(heap);
@@ -3531,16 +3614,16 @@ var DWCodeMirror = (() => {
       return this.value ? this.value.startSide : 0;
     }
     goto(pos, side = -1e9) {
-      for (let cur of this.heap)
-        cur.goto(pos, side);
+      for (let cur2 of this.heap)
+        cur2.goto(pos, side);
       for (let i2 = this.heap.length >> 1; i2 >= 0; i2--)
         heapBubble(this.heap, i2);
       this.next();
       return this;
     }
     forward(pos, side) {
-      for (let cur of this.heap)
-        cur.forward(pos, side);
+      for (let cur2 of this.heap)
+        cur2.forward(pos, side);
       for (let i2 = this.heap.length >> 1; i2 >= 0; i2--)
         heapBubble(this.heap, i2);
       if ((this.to - pos || this.value.endSide - side) < 0)
@@ -3564,7 +3647,7 @@ var DWCodeMirror = (() => {
     }
   };
   function heapBubble(heap, index) {
-    for (let cur = heap[index]; ; ) {
+    for (let cur2 = heap[index]; ; ) {
       let childIndex = (index << 1) + 1;
       if (childIndex >= heap.length)
         break;
@@ -3573,9 +3656,9 @@ var DWCodeMirror = (() => {
         child = heap[childIndex + 1];
         childIndex++;
       }
-      if (cur.compare(child) < 0)
+      if (cur2.compare(child) < 0)
         break;
-      heap[childIndex] = cur;
+      heap[childIndex] = cur2;
       heap[index] = child;
       index = childIndex;
     }
@@ -4531,31 +4614,31 @@ var DWCodeMirror = (() => {
   }
   function scrollRectIntoView(dom, rect, margins, side, x, y, xMargin, yMargin, ltr) {
     let doc2 = dom.ownerDocument, win = doc2.defaultView || window;
-    for (let cur = dom, stop = false; cur && !stop; ) {
-      if (isElt(cur)) {
-        let bounding, top2 = cur == doc2.body;
+    for (let cur2 = dom, stop = false; cur2 && !stop; ) {
+      if (isElt(cur2)) {
+        let bounding, top2 = cur2 == doc2.body;
         let scaleX = 1, scaleY = 1, xScroll = true, yScroll = true;
         if (top2) {
           bounding = windowRect(win);
         } else {
-          let style = getComputedStyle(cur);
+          let style = getComputedStyle(cur2);
           if (/^(fixed|sticky)$/.test(style.position))
             stop = true;
-          if (cur.scrollHeight <= cur.clientHeight || !/auto|scroll/.test(style.overflowY))
+          if (cur2.scrollHeight <= cur2.clientHeight || !/auto|scroll/.test(style.overflowY))
             yScroll = false;
-          if (cur.scrollWidth <= cur.clientWidth || !/auto|scroll/.test(style.overflowX))
+          if (cur2.scrollWidth <= cur2.clientWidth || !/auto|scroll/.test(style.overflowX))
             xScroll = false;
           if (!xScroll && !yScroll) {
-            cur = cur.assignedSlot || cur.parentNode;
+            cur2 = cur2.assignedSlot || cur2.parentNode;
             continue;
           }
-          let eltRect = cur.getBoundingClientRect();
-          ({ scaleX, scaleY } = getScale(cur, eltRect));
+          let eltRect = cur2.getBoundingClientRect();
+          ({ scaleX, scaleY } = getScale(cur2, eltRect));
           bounding = {
             left: eltRect.left,
-            right: eltRect.left + cur.clientWidth * scaleX,
+            right: eltRect.left + cur2.clientWidth * scaleX,
             top: eltRect.top,
-            bottom: eltRect.top + cur.clientHeight * scaleY
+            bottom: eltRect.top + cur2.clientHeight * scaleY
           };
         }
         let clip2 = clipMargins(bounding, margins);
@@ -4597,14 +4680,14 @@ var DWCodeMirror = (() => {
           } else {
             let movedX = 0, movedY = 0;
             if (moveY) {
-              let start = cur.scrollTop;
-              cur.scrollTop += moveY / scaleY;
-              movedY = (cur.scrollTop - start) * scaleY;
+              let start = cur2.scrollTop;
+              cur2.scrollTop += moveY / scaleY;
+              movedY = (cur2.scrollTop - start) * scaleY;
             }
             if (moveX) {
-              let start = cur.scrollLeft;
-              cur.scrollLeft += moveX / scaleX;
-              movedX = (cur.scrollLeft - start) * scaleX;
+              let start = cur2.scrollLeft;
+              cur2.scrollLeft += moveX / scaleX;
+              movedX = (cur2.scrollLeft - start) * scaleX;
             }
             rect = {
               left: rect.left - movedX,
@@ -4627,10 +4710,10 @@ var DWCodeMirror = (() => {
             top: Math.max(rect.top, bounding.top),
             bottom: Math.min(rect.bottom, bounding.bottom)
           };
-        margins = margins.filter((m) => !cur.contains(m.elt));
-        cur = cur.assignedSlot || cur.parentNode;
-      } else if (cur.nodeType == 11) {
-        cur = cur.host;
+        margins = margins.filter((m) => !cur2.contains(m.elt));
+        cur2 = cur2.assignedSlot || cur2.parentNode;
+      } else if (cur2.nodeType == 11) {
+        cur2 = cur2.host;
       } else {
         break;
       }
@@ -4638,17 +4721,17 @@ var DWCodeMirror = (() => {
   }
   function scrollableParents(dom, getX = true) {
     let doc2 = dom.ownerDocument, x = null, y = null;
-    for (let cur = dom.parentNode; cur; ) {
-      if (cur == doc2.body || (!getX || x) && y) {
+    for (let cur2 = dom.parentNode; cur2; ) {
+      if (cur2 == doc2.body || (!getX || x) && y) {
         break;
-      } else if (isElt(cur)) {
-        if (!y && cur.scrollHeight > cur.clientHeight && /scroll|auto/.test(getComputedStyle(cur).overflowY))
-          y = cur;
-        if (getX && !x && cur.scrollWidth > cur.clientWidth && /scroll|auto/.test(getComputedStyle(cur).overflowX))
-          x = cur;
-        cur = cur.assignedSlot || cur.parentNode;
-      } else if (cur.nodeType == 11) {
-        cur = cur.host;
+      } else if (isElt(cur2)) {
+        if (!y && cur2.scrollHeight > cur2.clientHeight && /scroll|auto/.test(getComputedStyle(cur2).overflowY))
+          y = cur2;
+        if (getX && !x && cur2.scrollWidth > cur2.clientWidth && /scroll|auto/.test(getComputedStyle(cur2).overflowX))
+          x = cur2;
+        cur2 = cur2.assignedSlot || cur2.parentNode;
+      } else if (cur2.nodeType == 11) {
+        cur2 = cur2.host;
       } else {
         break;
       }
@@ -4678,9 +4761,9 @@ var DWCodeMirror = (() => {
   };
   function getScrollStack(target) {
     let stack = [];
-    for (let cur = target; cur; cur = cur.nodeType == 11 ? cur.host : cur.parentNode) {
-      if (isElt(cur))
-        stack.push({ node: cur, left: cur.scrollLeft, top: cur.scrollTop });
+    for (let cur2 = target; cur2; cur2 = cur2.nodeType == 11 ? cur2.host : cur2.parentNode) {
+      if (isElt(cur2))
+        stack.push({ node: cur2, left: cur2.scrollLeft, top: cur2.scrollTop });
     }
     return stack;
   }
@@ -4719,8 +4802,8 @@ var DWCodeMirror = (() => {
     range.setStart(node, from);
     return range;
   }
-  function dispatchKey(elt, name2, code2, mods) {
-    let options = { key: name2, code: name2, keyCode: code2, which: code2, cancelable: true };
+  function dispatchKey(elt, name2, code3, mods) {
+    let options = { key: name2, code: name2, keyCode: code3, which: code3, cancelable: true };
     if (mods)
       ({ altKey: options.altKey, ctrlKey: options.ctrlKey, shiftKey: options.shiftKey, metaKey: options.metaKey } = mods);
     let down = new KeyboardEvent("keydown", options);
@@ -4965,13 +5048,13 @@ var DWCodeMirror = (() => {
           let embed = type == outerType;
           context = embed ? 0 : 1;
           for (let sJ = sI - 3; sJ >= 0; sJ -= 3) {
-            let cur = BracketStack[sJ + 2];
-            if (cur & 2)
+            let cur2 = BracketStack[sJ + 2];
+            if (cur2 & 2)
               break;
             if (embed) {
               BracketStack[sJ + 2] |= 2;
             } else {
-              if (cur & 4)
+              if (cur2 & 4)
                 break;
               BracketStack[sJ + 2] |= 4;
             }
@@ -5753,19 +5836,19 @@ var DWCodeMirror = (() => {
       }
     }
     blockTiles(f) {
-      for (let stack = [], cur = this, i2 = 0, pos = 0; ; ) {
-        if (i2 == cur.children.length) {
+      for (let stack = [], cur2 = this, i2 = 0, pos = 0; ; ) {
+        if (i2 == cur2.children.length) {
           if (!stack.length)
             return;
-          cur = cur.parent;
-          if (cur.breakAfter)
+          cur2 = cur2.parent;
+          if (cur2.breakAfter)
             pos++;
           i2 = stack.pop();
         } else {
-          let next = cur.children[i2++];
+          let next = cur2.children[i2++];
           if (next instanceof BlockWrapperTile) {
             stack.push(i2);
-            cur = next;
+            cur2 = next;
             i2 = 0;
           } else {
             let end = pos + next.length;
@@ -6317,10 +6400,10 @@ var DWCodeMirror = (() => {
       for (let i2 = this.wrappers.length - 1; i2 >= 0; i2--)
         if (this.wrappers[i2].to < this.pos)
           this.wrappers.splice(i2, 1);
-      for (let cur = this.blockWrappers; cur.value && cur.from <= this.pos; cur.next())
-        if (cur.to >= this.pos) {
-          let rank = cur.rank * 102 + cur.value.rank;
-          let wrap = new OpenWrapper(cur.from, cur.to, cur.value, rank), i2 = this.wrappers.length;
+      for (let cur2 = this.blockWrappers; cur2.value && cur2.from <= this.pos; cur2.next())
+        if (cur2.to >= this.pos) {
+          let rank = cur2.rank * 102 + cur2.value.rank;
+          let wrap = new OpenWrapper(cur2.from, cur2.to, cur2.value, rank), i2 = this.wrappers.length;
           while (i2 > 0 && (this.wrappers[i2 - 1].rank - wrap.rank || this.wrappers[i2 - 1].to - wrap.to) < 0)
             i2--;
           this.wrappers.splice(i2, 0, wrap);
@@ -7411,8 +7494,8 @@ var DWCodeMirror = (() => {
     return comp.changes;
   }
   function inUneditable(node, inside) {
-    for (let cur = node; cur && cur != inside; cur = cur.assignedSlot || cur.parentNode) {
-      if (isElt(cur) && cur.contentEditable == "false")
+    for (let cur2 = node; cur2 && cur2 != inside; cur2 = cur2.assignedSlot || cur2.parentNode) {
+      if (isElt(cur2) && cur2.contentEditable == "false")
         return true;
     }
     return false;
@@ -7529,11 +7612,11 @@ var DWCodeMirror = (() => {
   function moveByChar(view, start, forward, by) {
     let line = view.state.doc.lineAt(start.head), spans = view.bidiSpans(line);
     let direction = view.textDirectionAt(line.from);
-    for (let cur = start, check = null; ; ) {
-      let next = moveVisually(line, spans, direction, cur, forward), char = movedOver;
+    for (let cur2 = start, check = null; ; ) {
+      let next = moveVisually(line, spans, direction, cur2, forward), char = movedOver;
       if (!next) {
         if (line.number == (forward ? view.state.doc.lines : 1))
-          return cur;
+          return cur2;
         char = "\n";
         line = view.state.doc.line(line.number + (forward ? 1 : -1));
         spans = view.bidiSpans(line);
@@ -7544,9 +7627,9 @@ var DWCodeMirror = (() => {
           return next;
         check = by(char);
       } else if (!check(char)) {
-        return cur;
+        return cur2;
       }
-      cur = next;
+      cur2 = next;
     }
   }
   function byGroup(view, pos, start) {
@@ -7846,50 +7929,50 @@ var DWCodeMirror = (() => {
       this.afterBreak = true;
     }
     readRange(start, after, end) {
-      for (let cur = start; cur; ) {
+      for (let cur2 = start; cur2; ) {
         if (after) {
-          let next = cur.nextSibling;
+          let next = cur2.nextSibling;
           if (!next) {
-            cur = cur.parentNode;
-            let tile = Tile.get(cur);
+            cur2 = cur2.parentNode;
+            let tile = Tile.get(cur2);
             if (tile && !tile.parent)
               break;
-            this.findPointAtEnd(cur);
-            if (tile ? tile.breakAfter : isBlockElement(cur) && !isEmptyToEnd(cur, end)) {
+            this.findPointAtEnd(cur2);
+            if (tile ? tile.breakAfter : isBlockElement(cur2) && !isEmptyToEnd(cur2, end)) {
               this.lineBreak();
             }
           } else if (next == end) {
             break;
           } else {
-            cur = next;
+            cur2 = next;
             after = false;
           }
         } else {
-          this.findPointBefore(cur);
-          let tile = Tile.get(cur), fromTile = tile && tile.overrideDOMText;
+          this.findPointBefore(cur2);
+          let tile = Tile.get(cur2), fromTile = tile && tile.overrideDOMText;
           if (fromTile != null) {
-            this.findPointInside(cur, fromTile.length);
+            this.findPointInside(cur2, fromTile.length);
             for (let i2 = fromTile.iter(); !i2.next().done; ) {
               if (i2.lineBreak)
                 this.lineBreak();
               else
                 this.append(i2.value);
             }
-          } else if (isText(cur)) {
-            this.readTextNode(cur);
-          } else if (cur.nodeName == "BR") {
-            if (cur.nextSibling)
+          } else if (isText(cur2)) {
+            this.readTextNode(cur2);
+          } else if (cur2.nodeName == "BR") {
+            if (cur2.nextSibling)
               this.lineBreak();
-          } else if (isElt(cur)) {
-            if ((tile ? tile.isBlock() : isBlockElement(cur)) && !this.afterBreak)
+          } else if (isElt(cur2)) {
+            if ((tile ? tile.isBlock() : isBlockElement(cur2)) && !this.afterBreak)
               this.lineBreak();
-            let child = cur.firstChild;
+            let child = cur2.firstChild;
             if (child) {
               if (child == end)
                 break;
-              cur = child;
+              cur2 = child;
               continue;
-            } else if (tile ? tile.breakAfter : isBlockElement(cur) && !isEmptyToEnd(cur, end)) {
+            } else if (tile ? tile.breakAfter : isBlockElement(cur2) && !isEmptyToEnd(cur2, end)) {
               this.lineBreak();
             }
           }
@@ -7953,7 +8036,7 @@ var DWCodeMirror = (() => {
   }
   function isEmptyToEnd(node, end) {
     let widgets;
-    for (let cur = node.nextSibling; cur && node != end; cur = cur.nextSibling) {
+    for (let cur2 = node.nextSibling; cur2 && node != end; cur2 = cur2.nextSibling) {
       let tile = Tile.get(node);
       if (!(tile === null || tile === void 0 ? void 0 : tile.isWidget()))
         return false;
@@ -8093,15 +8176,15 @@ var DWCodeMirror = (() => {
     if (change) {
       return applyDOMChangeInner(view, change, newSel, lastKey);
     } else if (newSel && !sameSelPos(newSel, sel)) {
-      let scrollIntoView2 = false, userEvent = "select";
+      let scrollIntoView3 = false, userEvent = "select";
       if (view.inputState.lastSelectionTime > Date.now() - 50) {
         if (view.inputState.lastSelectionOrigin == "select")
-          scrollIntoView2 = true;
+          scrollIntoView3 = true;
         userEvent = view.inputState.lastSelectionOrigin;
         if (userEvent == "select.pointer")
           newSel = skipAtomsForSelection(state.facet(atomicRanges).map((f) => f(view)), newSel);
       }
-      view.dispatch({ selection: newSel, scrollIntoView: scrollIntoView2, userEvent });
+      view.dispatch({ selection: newSel, scrollIntoView: scrollIntoView3, userEvent });
       return true;
     } else {
       return false;
@@ -8757,16 +8840,16 @@ var DWCodeMirror = (() => {
         }
       },
       get(event2, extend, multiple) {
-        let cur = view.posAndSideAtCoords({ x: event2.clientX, y: event2.clientY }, false), removed;
-        let range = rangeForClick(view, cur.pos, cur.assoc, type);
-        if (start.pos != cur.pos && !extend) {
+        let cur2 = view.posAndSideAtCoords({ x: event2.clientX, y: event2.clientY }, false), removed;
+        let range = rangeForClick(view, cur2.pos, cur2.assoc, type);
+        if (start.pos != cur2.pos && !extend) {
           let startRange = rangeForClick(view, start.pos, start.assoc, type);
           let from = Math.min(startRange.from, range.from), to = Math.max(startRange.to, range.to);
           range = from < range.from ? EditorSelection.range(from, to, range.assoc) : EditorSelection.range(to, from, range.assoc);
         }
         if (extend)
           return startSel.replaceRange(startSel.main.extend(range.from, range.to, range.assoc));
-        else if (multiple && type == 1 && startSel.ranges.length > 1 && (removed = removeRangeAround(startSel, cur.pos)))
+        else if (multiple && type == 1 && startSel.ranges.length > 1 && (removed = removeRangeAround(startSel, cur2.pos)))
           return removed;
         else if (multiple)
           return startSel.addRange(range);
@@ -12475,7 +12558,7 @@ var DWCodeMirror = (() => {
       else if (current != is)
         throw new Error("Key binding " + name2 + " is used both as a regular binding and as a multi-stroke prefix");
     };
-    let add = (scope, key, command, preventDefault, stopPropagation) => {
+    let add = (scope, key, command2, preventDefault, stopPropagation) => {
       var _a2, _b;
       let scopeObj = bound[scope] || (bound[scope] = /* @__PURE__ */ Object.create(null));
       let parts = key.split(/ (?!$)/).map((k) => normalizeKeyName(k, platform));
@@ -12503,8 +12586,8 @@ var DWCodeMirror = (() => {
         stopPropagation: false,
         run: ((_b = (_a2 = scopeObj._any) === null || _a2 === void 0 ? void 0 : _a2.run) === null || _b === void 0 ? void 0 : _b.slice()) || []
       });
-      if (command)
-        binding.run.push(command);
+      if (command2)
+        binding.run.push(command2);
       if (preventDefault)
         binding.preventDefault = true;
       if (stopPropagation)
@@ -12655,6 +12738,330 @@ var DWCodeMirror = (() => {
       EditorView.contentAttributes.of({ "aria-placeholder": content2 })
     ] : plugin;
   }
+  var Outside = "-10000px";
+  var TooltipViewManager = class {
+    constructor(view, facet, createTooltipView, removeTooltipView) {
+      this.facet = facet;
+      this.createTooltipView = createTooltipView;
+      this.removeTooltipView = removeTooltipView;
+      this.input = view.state.facet(facet);
+      this.tooltips = this.input.filter((t2) => t2);
+      let prev = null;
+      this.tooltipViews = this.tooltips.map((t2) => prev = createTooltipView(t2, prev));
+    }
+    update(update, above) {
+      var _a2;
+      let input = update.state.facet(this.facet);
+      let tooltips = input.filter((x) => x);
+      if (input === this.input) {
+        for (let t2 of this.tooltipViews)
+          if (t2.update)
+            t2.update(update);
+        return false;
+      }
+      let tooltipViews = [], newAbove = above ? [] : null;
+      for (let i2 = 0; i2 < tooltips.length; i2++) {
+        let tip = tooltips[i2], known = -1;
+        if (!tip)
+          continue;
+        for (let i3 = 0; i3 < this.tooltips.length; i3++) {
+          let other = this.tooltips[i3];
+          if (other && other.create == tip.create)
+            known = i3;
+        }
+        if (known < 0) {
+          tooltipViews[i2] = this.createTooltipView(tip, i2 ? tooltipViews[i2 - 1] : null);
+          if (newAbove)
+            newAbove[i2] = !!tip.above;
+        } else {
+          let tooltipView = tooltipViews[i2] = this.tooltipViews[known];
+          if (newAbove)
+            newAbove[i2] = above[known];
+          if (tooltipView.update)
+            tooltipView.update(update);
+        }
+      }
+      for (let t2 of this.tooltipViews)
+        if (tooltipViews.indexOf(t2) < 0) {
+          this.removeTooltipView(t2);
+          (_a2 = t2.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t2);
+        }
+      if (above) {
+        newAbove.forEach((val, i2) => above[i2] = val);
+        above.length = newAbove.length;
+      }
+      this.input = input;
+      this.tooltips = tooltips;
+      this.tooltipViews = tooltipViews;
+      return true;
+    }
+  };
+  function fixedRange(view) {
+    let docElt = view.dom.ownerDocument.documentElement, width = docElt.clientWidth;
+    let style = getComputedStyle(docElt);
+    if (!/stable/.test(style.scrollbarGutter || ""))
+      return { left: 0, right: width };
+    let rect = docElt.getBoundingClientRect(), scrollX = view.win.scrollX;
+    return {
+      left: Math.max(0, rect.left + scrollX - parseFloat(style.marginLeft)),
+      right: Math.min(width, rect.right + scrollX + parseFloat(style.marginRight))
+    };
+  }
+  function windowSpace(view) {
+    let { left, right } = fixedRange(view);
+    return { top: 0, left, right, bottom: view.dom.ownerDocument.documentElement.clientHeight };
+  }
+  var tooltipConfig = /* @__PURE__ */ Facet.define({
+    combine: (values) => {
+      var _a2, _b, _c;
+      return {
+        position: browser.ios ? "absolute" : ((_a2 = values.find((conf) => conf.position)) === null || _a2 === void 0 ? void 0 : _a2.position) || "fixed",
+        parent: ((_b = values.find((conf) => conf.parent)) === null || _b === void 0 ? void 0 : _b.parent) || null,
+        tooltipSpace: ((_c = values.find((conf) => conf.tooltipSpace)) === null || _c === void 0 ? void 0 : _c.tooltipSpace) || windowSpace
+      };
+    }
+  });
+  var knownHeight = /* @__PURE__ */ new WeakMap();
+  var tooltipPlugin = /* @__PURE__ */ ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.view = view;
+      this.above = [];
+      this.inView = true;
+      this.madeAbsolute = false;
+      this.lastTransaction = 0;
+      this.measureTimeout = -1;
+      let config = view.state.facet(tooltipConfig);
+      this.position = config.position;
+      this.parent = config.parent;
+      this.classes = view.themeClasses;
+      this.createContainer();
+      this.measureReq = { read: this.readMeasure.bind(this), write: this.writeMeasure.bind(this), key: this };
+      this.resizeObserver = typeof ResizeObserver == "function" ? new ResizeObserver(() => this.measureSoon()) : null;
+      this.manager = new TooltipViewManager(view, showTooltip, (t2, p) => this.createTooltip(t2, p), (t2) => {
+        if (this.resizeObserver)
+          this.resizeObserver.unobserve(t2.dom);
+        t2.dom.remove();
+      });
+      this.above = this.manager.tooltips.map((t2) => !!t2.above);
+      this.intersectionObserver = typeof IntersectionObserver == "function" ? new IntersectionObserver((entries) => {
+        if (Date.now() > this.lastTransaction - 50 && entries.length > 0 && entries[entries.length - 1].intersectionRatio < 1)
+          this.measureSoon();
+      }, { threshold: [1] }) : null;
+      this.observeIntersection();
+      view.win.addEventListener("resize", this.measureSoon = this.measureSoon.bind(this));
+      this.maybeMeasure();
+    }
+    createContainer() {
+      if (this.parent) {
+        this.container = document.createElement("div");
+        this.container.style.position = "relative";
+        this.container.className = this.view.themeClasses;
+        this.parent.appendChild(this.container);
+      } else {
+        this.container = this.view.dom;
+      }
+    }
+    observeIntersection() {
+      if (this.intersectionObserver) {
+        this.intersectionObserver.disconnect();
+        for (let tooltip of this.manager.tooltipViews)
+          this.intersectionObserver.observe(tooltip.dom);
+      }
+    }
+    measureSoon() {
+      if (this.measureTimeout < 0)
+        this.measureTimeout = setTimeout(() => {
+          this.measureTimeout = -1;
+          this.maybeMeasure();
+        }, 50);
+    }
+    update(update) {
+      if (update.transactions.length)
+        this.lastTransaction = Date.now();
+      let updated = this.manager.update(update, this.above);
+      if (updated)
+        this.observeIntersection();
+      let shouldMeasure = updated || update.geometryChanged;
+      let newConfig = update.state.facet(tooltipConfig);
+      if (newConfig.position != this.position && !this.madeAbsolute) {
+        this.position = newConfig.position;
+        for (let t2 of this.manager.tooltipViews)
+          t2.dom.style.position = this.position;
+        shouldMeasure = true;
+      }
+      if (newConfig.parent != this.parent) {
+        if (this.parent)
+          this.container.remove();
+        this.parent = newConfig.parent;
+        this.createContainer();
+        for (let t2 of this.manager.tooltipViews)
+          this.container.appendChild(t2.dom);
+        shouldMeasure = true;
+      } else if (this.parent && this.view.themeClasses != this.classes) {
+        this.classes = this.container.className = this.view.themeClasses;
+      }
+      if (shouldMeasure)
+        this.maybeMeasure();
+    }
+    createTooltip(tooltip, prev) {
+      let tooltipView = tooltip.create(this.view);
+      let before = prev ? prev.dom : null;
+      tooltipView.dom.classList.add("cm-tooltip");
+      if (tooltip.arrow && !tooltipView.dom.querySelector(".cm-tooltip > .cm-tooltip-arrow")) {
+        let arrow = document.createElement("div");
+        arrow.className = "cm-tooltip-arrow";
+        tooltipView.dom.appendChild(arrow);
+      }
+      tooltipView.dom.style.position = this.position;
+      tooltipView.dom.style.top = Outside;
+      tooltipView.dom.style.left = "0px";
+      this.container.insertBefore(tooltipView.dom, before);
+      if (tooltipView.mount)
+        tooltipView.mount(this.view);
+      if (this.resizeObserver)
+        this.resizeObserver.observe(tooltipView.dom);
+      return tooltipView;
+    }
+    destroy() {
+      var _a2, _b, _c;
+      this.view.win.removeEventListener("resize", this.measureSoon);
+      for (let tooltipView of this.manager.tooltipViews) {
+        tooltipView.dom.remove();
+        (_a2 = tooltipView.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(tooltipView);
+      }
+      if (this.parent)
+        this.container.remove();
+      (_b = this.resizeObserver) === null || _b === void 0 ? void 0 : _b.disconnect();
+      (_c = this.intersectionObserver) === null || _c === void 0 ? void 0 : _c.disconnect();
+      clearTimeout(this.measureTimeout);
+    }
+    readMeasure() {
+      let scaleX = 1, scaleY = 1, makeAbsolute = false, fixedLeft = 0;
+      if (this.position == "fixed" && this.manager.tooltipViews.length) {
+        let { dom } = this.manager.tooltipViews[0];
+        if (browser.safari) {
+          if (dom.style.top == Outside && dom.style.left == "0px") {
+            let rect = dom.getBoundingClientRect();
+            makeAbsolute = Math.abs(rect.top + 1e4) > 1 || Math.abs(rect.left) > 1;
+          }
+        } else {
+          makeAbsolute = !!dom.offsetParent && dom.offsetParent != this.container.ownerDocument.body;
+        }
+      }
+      if (makeAbsolute || this.position == "absolute") {
+        if (this.parent) {
+          let rect = this.parent.getBoundingClientRect();
+          if (rect.width && rect.height) {
+            scaleX = rect.width / this.parent.offsetWidth;
+            scaleY = rect.height / this.parent.offsetHeight;
+          }
+        } else {
+          ({ scaleX, scaleY } = this.view.viewState);
+        }
+      } else {
+        fixedLeft = fixedRange(this.view).left;
+      }
+      return {
+        visible: clipMargins(this.view.scrollDOM.getBoundingClientRect(), getCoveredMargins(this.view)),
+        parent: this.parent ? this.container.getBoundingClientRect() : this.view.dom.getBoundingClientRect(),
+        pos: this.manager.tooltips.map((t2, i2) => {
+          let tv = this.manager.tooltipViews[i2];
+          return tv.getCoords ? tv.getCoords(t2.pos) : this.view.coordsAtPos(t2.pos);
+        }),
+        size: this.manager.tooltipViews.map(({ dom }) => dom.getBoundingClientRect()),
+        space: this.view.state.facet(tooltipConfig).tooltipSpace(this.view),
+        scaleX,
+        scaleY,
+        makeAbsolute,
+        fixedLeft
+      };
+    }
+    writeMeasure(measured) {
+      var _a2;
+      if (measured.makeAbsolute) {
+        this.madeAbsolute = true;
+        this.position = "absolute";
+        for (let t2 of this.manager.tooltipViews)
+          t2.dom.style.position = "absolute";
+      }
+      let { visible, space, scaleX, scaleY } = measured;
+      let others = [];
+      for (let i2 = 0; i2 < this.manager.tooltips.length; i2++) {
+        let tooltip = this.manager.tooltips[i2], tView = this.manager.tooltipViews[i2], { dom } = tView;
+        let pos = measured.pos[i2], size = measured.size[i2];
+        if (!pos || tooltip.clip !== false && (pos.bottom <= Math.max(visible.top, space.top) || pos.top >= Math.min(visible.bottom, space.bottom) || pos.right < Math.max(visible.left, space.left) - 0.1 || pos.left > Math.min(visible.right, space.right) + 0.1)) {
+          dom.style.top = Outside;
+          continue;
+        }
+        let arrow = tooltip.arrow ? tView.dom.querySelector(".cm-tooltip-arrow") : null;
+        let arrowHeight = arrow ? 7 : 0;
+        let width = size.right - size.left, height = (_a2 = knownHeight.get(tView)) !== null && _a2 !== void 0 ? _a2 : size.bottom - size.top;
+        let offset = tView.offset || noOffset, ltr = this.view.textDirection == Direction.LTR;
+        let left = size.width > space.right - space.left ? ltr ? space.left : space.right - size.width : ltr ? Math.max(space.left, Math.min(pos.left - (arrow ? 14 : 0) + offset.x, space.right - width)) : Math.min(Math.max(space.left, pos.left - width + (arrow ? 14 : 0) - offset.x), space.right - width);
+        let above = this.above[i2];
+        if (!tooltip.strictSide && (above ? pos.top - height - arrowHeight - offset.y < space.top : pos.bottom + height + arrowHeight + offset.y > space.bottom) && above == space.bottom - pos.bottom > pos.top - space.top)
+          above = this.above[i2] = !above;
+        let spaceVert = (above ? pos.top - space.top : space.bottom - pos.bottom) - arrowHeight;
+        if (spaceVert < height && tView.resize !== false) {
+          if (spaceVert < this.view.defaultLineHeight) {
+            dom.style.top = Outside;
+            continue;
+          }
+          knownHeight.set(tView, height);
+          dom.style.height = (height = spaceVert) / scaleY + "px";
+        } else if (dom.style.height) {
+          dom.style.height = "";
+        }
+        let top2 = above ? pos.top - height - arrowHeight - offset.y : pos.bottom + arrowHeight + offset.y;
+        let right = left + width;
+        if (tView.overlap !== true) {
+          for (let r of others)
+            if (r.left < right && r.right > left && r.top < top2 + height && r.bottom > top2)
+              top2 = above ? r.top - height - 2 - arrowHeight : r.bottom + arrowHeight + 2;
+        }
+        if (this.position == "absolute") {
+          dom.style.top = (top2 - measured.parent.top) / scaleY + "px";
+          setLeftStyle(dom, (left - measured.parent.left) / scaleX);
+        } else {
+          dom.style.top = top2 / scaleY + "px";
+          setLeftStyle(dom, (left - measured.fixedLeft) / scaleX);
+        }
+        if (arrow) {
+          let arrowLeft = pos.left + (ltr ? offset.x : -offset.x) - (left + 14 - 7);
+          arrow.style.left = arrowLeft / scaleX + "px";
+        }
+        if (tView.overlap !== true)
+          others.push({ left, top: top2, right, bottom: top2 + height });
+        dom.classList.toggle("cm-tooltip-above", above);
+        dom.classList.toggle("cm-tooltip-below", !above);
+        if (tView.positioned)
+          tView.positioned(measured.space);
+      }
+    }
+    maybeMeasure() {
+      if (this.manager.tooltips.length) {
+        if (this.view.inView)
+          this.view.requestMeasure(this.measureReq);
+        if (this.inView != this.view.inView) {
+          this.inView = this.view.inView;
+          if (!this.inView)
+            for (let tv of this.manager.tooltipViews)
+              tv.dom.style.top = Outside;
+        }
+      }
+    }
+  }, {
+    eventObservers: {
+      scroll() {
+        this.maybeMeasure();
+      }
+    }
+  });
+  function setLeftStyle(elt, value) {
+    let current = parseInt(elt.style.left, 10);
+    if (isNaN(current) || Math.abs(value - current) > 1)
+      elt.style.left = value + "px";
+  }
   var baseTheme = /* @__PURE__ */ EditorView.baseTheme({
     ".cm-tooltip": {
       zIndex: 500,
@@ -12717,6 +13124,17 @@ var DWCodeMirror = (() => {
       }
     }
   });
+  var noOffset = { x: 0, y: 0 };
+  var showTooltip = /* @__PURE__ */ Facet.define({
+    enables: [tooltipPlugin, baseTheme]
+  });
+  function getTooltip(view, tooltip) {
+    let plugin = view.plugin(tooltipPlugin);
+    if (!plugin)
+      return null;
+    let found = plugin.manager.tooltips.indexOf(tooltip);
+    return found < 0 ? null : plugin.manager.tooltipViews[found];
+  }
   var GutterMarker = class extends RangeValue {
     /**
     @internal
@@ -12742,6 +13160,422 @@ var DWCodeMirror = (() => {
   GutterMarker.prototype.mapMode = MapMode.TrackBefore;
   GutterMarker.prototype.startSide = GutterMarker.prototype.endSide = -1;
   GutterMarker.prototype.point = true;
+  var gutterLineClass = /* @__PURE__ */ Facet.define();
+  var gutterWidgetClass = /* @__PURE__ */ Facet.define();
+  var activeGutters = /* @__PURE__ */ Facet.define();
+  var unfixGutters = /* @__PURE__ */ Facet.define({
+    combine: (values) => values.some((x) => x)
+  });
+  function gutters(config) {
+    let result = [
+      gutterView
+    ];
+    if (config && config.fixed === false)
+      result.push(unfixGutters.of(true));
+    return result;
+  }
+  var gutterView = /* @__PURE__ */ ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.view = view;
+      this.domAfter = null;
+      this.prevViewport = view.viewport;
+      this.dom = document.createElement("div");
+      this.dom.className = "cm-gutters cm-gutters-before";
+      this.dom.setAttribute("aria-hidden", "true");
+      this.dom.style.minHeight = this.view.contentHeight / this.view.scaleY + "px";
+      this.gutters = view.state.facet(activeGutters).map((conf) => new SingleGutterView(view, conf));
+      this.fixed = !view.state.facet(unfixGutters);
+      for (let gutter2 of this.gutters) {
+        if (gutter2.config.side == "after")
+          this.getDOMAfter().appendChild(gutter2.dom);
+        else
+          this.dom.appendChild(gutter2.dom);
+      }
+      if (this.fixed) {
+        this.dom.style.position = "sticky";
+      }
+      this.syncGutters(false);
+      view.scrollDOM.insertBefore(this.dom, view.contentDOM);
+    }
+    getDOMAfter() {
+      if (!this.domAfter) {
+        this.domAfter = document.createElement("div");
+        this.domAfter.className = "cm-gutters cm-gutters-after";
+        this.domAfter.setAttribute("aria-hidden", "true");
+        this.domAfter.style.minHeight = this.view.contentHeight / this.view.scaleY + "px";
+        this.domAfter.style.position = this.fixed ? "sticky" : "";
+        this.view.scrollDOM.appendChild(this.domAfter);
+      }
+      return this.domAfter;
+    }
+    update(update) {
+      if (this.updateGutters(update)) {
+        let vpA = this.prevViewport, vpB = update.view.viewport;
+        let vpOverlap = Math.min(vpA.to, vpB.to) - Math.max(vpA.from, vpB.from);
+        this.syncGutters(vpOverlap < (vpB.to - vpB.from) * 0.8);
+      }
+      if (update.geometryChanged) {
+        let min = this.view.contentHeight / this.view.scaleY + "px";
+        this.dom.style.minHeight = min;
+        if (this.domAfter)
+          this.domAfter.style.minHeight = min;
+      }
+      if (this.view.state.facet(unfixGutters) != !this.fixed) {
+        this.fixed = !this.fixed;
+        this.dom.style.position = this.fixed ? "sticky" : "";
+        if (this.domAfter)
+          this.domAfter.style.position = this.fixed ? "sticky" : "";
+      }
+      this.prevViewport = update.view.viewport;
+    }
+    syncGutters(detach) {
+      let after = this.dom.nextSibling;
+      if (detach) {
+        this.dom.remove();
+        if (this.domAfter)
+          this.domAfter.remove();
+      }
+      let lineClasses = RangeSet.iter(this.view.state.facet(gutterLineClass), this.view.viewport.from);
+      let classSet = [];
+      let contexts = this.gutters.map((gutter2) => new UpdateContext(gutter2, this.view.viewport, -this.view.documentPadding.top));
+      for (let line of this.view.viewportLineBlocks) {
+        if (classSet.length)
+          classSet = [];
+        if (Array.isArray(line.type)) {
+          let first = true;
+          for (let b of line.type) {
+            if (b.type == BlockType.Text && first) {
+              advanceCursor(lineClasses, classSet, b.from);
+              for (let cx of contexts)
+                cx.line(this.view, b, classSet);
+              first = false;
+            } else if (b.widget) {
+              for (let cx of contexts)
+                cx.widget(this.view, b);
+            }
+          }
+        } else if (line.type == BlockType.Text) {
+          advanceCursor(lineClasses, classSet, line.from);
+          for (let cx of contexts)
+            cx.line(this.view, line, classSet);
+        } else if (line.widget) {
+          for (let cx of contexts)
+            cx.widget(this.view, line);
+        }
+      }
+      for (let cx of contexts)
+        cx.finish();
+      if (detach) {
+        this.view.scrollDOM.insertBefore(this.dom, after);
+        if (this.domAfter)
+          this.view.scrollDOM.appendChild(this.domAfter);
+      }
+    }
+    updateGutters(update) {
+      let prev = update.startState.facet(activeGutters), cur2 = update.state.facet(activeGutters);
+      let change = update.docChanged || update.heightChanged || update.viewportChanged || !RangeSet.eq(update.startState.facet(gutterLineClass), update.state.facet(gutterLineClass), update.view.viewport.from, update.view.viewport.to);
+      if (prev == cur2) {
+        for (let gutter2 of this.gutters)
+          if (gutter2.update(update))
+            change = true;
+      } else {
+        change = true;
+        let gutters2 = [];
+        for (let conf of cur2) {
+          let known = prev.indexOf(conf);
+          if (known < 0) {
+            gutters2.push(new SingleGutterView(this.view, conf));
+          } else {
+            this.gutters[known].update(update);
+            gutters2.push(this.gutters[known]);
+          }
+        }
+        for (let g of this.gutters) {
+          g.dom.remove();
+          if (gutters2.indexOf(g) < 0)
+            g.destroy();
+        }
+        for (let g of gutters2) {
+          if (g.config.side == "after")
+            this.getDOMAfter().appendChild(g.dom);
+          else
+            this.dom.appendChild(g.dom);
+        }
+        this.gutters = gutters2;
+      }
+      return change;
+    }
+    destroy() {
+      for (let view of this.gutters)
+        view.destroy();
+      this.dom.remove();
+      if (this.domAfter)
+        this.domAfter.remove();
+    }
+  }, {
+    provide: (plugin) => EditorView.coveredMargins.of((view) => {
+      var _a2;
+      let value = view.plugin(plugin);
+      if (!value || value.gutters.length == 0 || !value.fixed)
+        return null;
+      let before = value.dom.getBoundingClientRect();
+      let after = (_a2 = value.domAfter) === null || _a2 === void 0 ? void 0 : _a2.getBoundingClientRect();
+      return view.textDirection == Direction.LTR ? { left: before.right, right: after === null || after === void 0 ? void 0 : after.left, elt: value.dom } : { right: before.left, left: after === null || after === void 0 ? void 0 : after.right, elt: value.dom };
+    })
+  });
+  function asArray2(val) {
+    return Array.isArray(val) ? val : [val];
+  }
+  function advanceCursor(cursor, collect, pos) {
+    while (cursor.value && cursor.from <= pos) {
+      if (cursor.from == pos)
+        collect.push(cursor.value);
+      cursor.next();
+    }
+  }
+  var UpdateContext = class {
+    constructor(gutter2, viewport, height) {
+      this.gutter = gutter2;
+      this.height = height;
+      this.i = 0;
+      this.cursor = RangeSet.iter(gutter2.markers, viewport.from);
+    }
+    addElement(view, block, markers) {
+      let { gutter: gutter2 } = this, above = (block.top - this.height) / view.scaleY, height = block.height / view.scaleY;
+      if (this.i == gutter2.elements.length) {
+        let newElt = new GutterElement(view, height, above, markers);
+        gutter2.elements.push(newElt);
+        gutter2.dom.appendChild(newElt.dom);
+      } else {
+        gutter2.elements[this.i].update(view, height, above, markers);
+      }
+      this.height = block.bottom;
+      this.i++;
+    }
+    line(view, line, extraMarkers) {
+      let localMarkers = [];
+      advanceCursor(this.cursor, localMarkers, line.from);
+      if (extraMarkers.length)
+        localMarkers = localMarkers.concat(extraMarkers);
+      let forLine = this.gutter.config.lineMarker(view, line, localMarkers);
+      if (forLine)
+        localMarkers.unshift(forLine);
+      let gutter2 = this.gutter;
+      if (localMarkers.length == 0 && !gutter2.config.renderEmptyElements)
+        return;
+      this.addElement(view, line, localMarkers);
+    }
+    widget(view, block) {
+      let marker = this.gutter.config.widgetMarker(view, block.widget, block), markers = marker ? [marker] : null;
+      for (let cls of view.state.facet(gutterWidgetClass)) {
+        let marker2 = cls(view, block.widget, block);
+        if (marker2)
+          (markers || (markers = [])).push(marker2);
+      }
+      if (markers)
+        this.addElement(view, block, markers);
+    }
+    finish() {
+      let gutter2 = this.gutter;
+      while (gutter2.elements.length > this.i) {
+        let last2 = gutter2.elements.pop();
+        gutter2.dom.removeChild(last2.dom);
+        last2.destroy();
+      }
+    }
+  };
+  var SingleGutterView = class {
+    constructor(view, config) {
+      this.view = view;
+      this.config = config;
+      this.elements = [];
+      this.spacer = null;
+      this.dom = document.createElement("div");
+      this.dom.className = "cm-gutter" + (this.config.class ? " " + this.config.class : "");
+      for (let prop in config.domEventHandlers) {
+        this.dom.addEventListener(prop, (event) => {
+          let target = event.target, y;
+          if (target != this.dom && this.dom.contains(target)) {
+            while (target.parentNode != this.dom)
+              target = target.parentNode;
+            let rect = target.getBoundingClientRect();
+            y = (rect.top + rect.bottom) / 2;
+          } else {
+            y = event.clientY;
+          }
+          let line = view.lineBlockAtHeight(y - view.documentTop);
+          if (config.domEventHandlers[prop](view, line, event))
+            event.preventDefault();
+        });
+      }
+      this.markers = asArray2(config.markers(view));
+      if (config.initialSpacer) {
+        this.spacer = new GutterElement(view, 0, 0, [config.initialSpacer(view)]);
+        this.dom.appendChild(this.spacer.dom);
+        this.spacer.dom.style.cssText += "visibility: hidden; pointer-events: none";
+      }
+    }
+    update(update) {
+      let prevMarkers = this.markers;
+      this.markers = asArray2(this.config.markers(update.view));
+      if (this.spacer && this.config.updateSpacer) {
+        let updated = this.config.updateSpacer(this.spacer.markers[0], update);
+        if (updated != this.spacer.markers[0])
+          this.spacer.update(update.view, 0, 0, [updated]);
+      }
+      let vp = update.view.viewport;
+      return !RangeSet.eq(this.markers, prevMarkers, vp.from, vp.to) || (this.config.lineMarkerChange ? this.config.lineMarkerChange(update) : false);
+    }
+    destroy() {
+      for (let elt of this.elements)
+        elt.destroy();
+    }
+  };
+  var GutterElement = class {
+    constructor(view, height, above, markers) {
+      this.height = -1;
+      this.above = 0;
+      this.markers = [];
+      this.dom = document.createElement("div");
+      this.dom.className = "cm-gutterElement";
+      this.update(view, height, above, markers);
+    }
+    update(view, height, above, markers) {
+      if (this.height != height) {
+        this.height = height;
+        this.dom.style.height = height + "px";
+      }
+      if (this.above != above)
+        this.dom.style.marginTop = (this.above = above) ? above + "px" : "";
+      if (!sameMarkers(this.markers, markers))
+        this.setMarkers(view, markers);
+    }
+    setMarkers(view, markers) {
+      let cls = "cm-gutterElement", domPos = this.dom.firstChild;
+      for (let iNew = 0, iOld = 0; ; ) {
+        let skipTo = iOld, marker = iNew < markers.length ? markers[iNew++] : null, matched = false;
+        if (marker) {
+          let c = marker.elementClass;
+          if (c)
+            cls += " " + c;
+          for (let i2 = iOld; i2 < this.markers.length; i2++)
+            if (this.markers[i2].compare(marker)) {
+              skipTo = i2;
+              matched = true;
+              break;
+            }
+        } else {
+          skipTo = this.markers.length;
+        }
+        while (iOld < skipTo) {
+          let next = this.markers[iOld++];
+          if (next.toDOM) {
+            next.destroy(domPos);
+            let after = domPos.nextSibling;
+            domPos.remove();
+            domPos = after;
+          }
+        }
+        if (!marker)
+          break;
+        if (marker.toDOM) {
+          if (matched)
+            domPos = domPos.nextSibling;
+          else
+            this.dom.insertBefore(marker.toDOM(view), domPos);
+        }
+        if (matched)
+          iOld++;
+      }
+      this.dom.className = cls;
+      this.markers = markers;
+    }
+    destroy() {
+      this.setMarkers(null, []);
+    }
+  };
+  function sameMarkers(a, b) {
+    if (a.length != b.length)
+      return false;
+    for (let i2 = 0; i2 < a.length; i2++)
+      if (!a[i2].compare(b[i2]))
+        return false;
+    return true;
+  }
+  var lineNumberMarkers = /* @__PURE__ */ Facet.define();
+  var lineNumberWidgetMarker = /* @__PURE__ */ Facet.define();
+  var lineNumberConfig = /* @__PURE__ */ Facet.define({
+    combine(values) {
+      return combineConfig(values, { formatNumber: String, domEventHandlers: {} }, {
+        domEventHandlers(a, b) {
+          let result = Object.assign({}, a);
+          for (let event in b) {
+            let exists = result[event], add = b[event];
+            result[event] = exists ? (view, line, event2) => exists(view, line, event2) || add(view, line, event2) : add;
+          }
+          return result;
+        }
+      });
+    }
+  });
+  var NumberMarker = class extends GutterMarker {
+    constructor(number2) {
+      super();
+      this.number = number2;
+    }
+    eq(other) {
+      return this.number == other.number;
+    }
+    toDOM() {
+      return document.createTextNode(this.number);
+    }
+  };
+  function formatNumber(view, number2) {
+    return view.state.facet(lineNumberConfig).formatNumber(number2, view.state);
+  }
+  var lineNumberGutter = /* @__PURE__ */ activeGutters.compute([lineNumberConfig], (state) => ({
+    class: "cm-lineNumbers",
+    renderEmptyElements: false,
+    markers(view) {
+      return view.state.facet(lineNumberMarkers);
+    },
+    lineMarker(view, line, others) {
+      if (others.some((m) => m.toDOM))
+        return null;
+      return new NumberMarker(formatNumber(view, view.state.doc.lineAt(line.from).number));
+    },
+    widgetMarker: (view, widget, block) => {
+      for (let m of view.state.facet(lineNumberWidgetMarker)) {
+        let result = m(view, widget, block);
+        if (result)
+          return result;
+      }
+      return null;
+    },
+    lineMarkerChange: (update) => update.startState.facet(lineNumberConfig) != update.state.facet(lineNumberConfig),
+    initialSpacer(view) {
+      return new NumberMarker(formatNumber(view, maxLineNumber(view.state.doc.lines)));
+    },
+    updateSpacer(spacer, update) {
+      let max = formatNumber(update.view, maxLineNumber(update.view.state.doc.lines));
+      return max == spacer.number ? spacer : new NumberMarker(max);
+    },
+    domEventHandlers: state.facet(lineNumberConfig).domEventHandlers,
+    side: "before"
+  }));
+  function lineNumbers(config = {}) {
+    return [
+      lineNumberConfig.of(config),
+      gutters(),
+      lineNumberGutter
+    ];
+  }
+  function maxLineNumber(lines) {
+    let last2 = 9;
+    while (last2 < lines)
+      last2 = last2 * 10 + 9;
+    return last2;
+  }
 
   // node_modules/@lezer/common/dist/index.js
   var DefaultBufferLength = 1024;
@@ -12796,10 +13630,10 @@ var DWCodeMirror = (() => {
   NodeProp.lookAhead = new NodeProp({ perNode: true });
   NodeProp.mounted = new NodeProp({ perNode: true });
   var MountedTree = class {
-    constructor(tree, overlay, parser2, bracketed = false) {
+    constructor(tree, overlay, parser3, bracketed = false) {
       this.tree = tree;
       this.overlay = overlay;
-      this.parser = parser2;
+      this.parser = parser3;
       this.bracketed = bracketed;
     }
     /**
@@ -13212,15 +14046,15 @@ var DWCodeMirror = (() => {
     */
     slice(startI, endI, from) {
       let b = this.buffer;
-      let copy = new Uint16Array(endI - startI), len = 0;
+      let copy2 = new Uint16Array(endI - startI), len = 0;
       for (let i2 = startI, j = 0; i2 < endI; ) {
-        copy[j++] = b[i2++];
-        copy[j++] = b[i2++] - from;
-        let to = copy[j++] = b[i2++] - from;
-        copy[j++] = b[i2++] - startI;
+        copy2[j++] = b[i2++];
+        copy2[j++] = b[i2++] - from;
+        let to = copy2[j++] = b[i2++] - from;
+        copy2[j++] = b[i2++] - startI;
         len = Math.max(len, to);
       }
-      return new _TreeBuffer(copy, len, this.set);
+      return new _TreeBuffer(copy2, len, this.set);
     }
   };
   function checkSide(side, pos, from, to) {
@@ -13254,10 +14088,10 @@ var DWCodeMirror = (() => {
           node = parent;
       }
     for (; ; ) {
-      let inner = node.enter(pos, side, mode);
-      if (!inner)
+      let inner2 = node.enter(pos, side, mode);
+      if (!inner2)
         return node;
-      node = inner;
+      node = inner2;
     }
   }
   var BaseNode = class {
@@ -13335,8 +14169,8 @@ var DWCodeMirror = (() => {
             let mounted2;
             if (!(mode & IterMode.IgnoreMounts) && (mounted2 = MountedTree.get(next)) && !mounted2.overlay)
               return new _TreeNode(mounted2.tree, start, i2, parent);
-            let inner = new _TreeNode(next, start, i2, parent);
-            return mode & IterMode.IncludeAnonymous || !inner.type.isAnonymous ? inner : inner.nextChild(dir < 0 ? next.children.length - 1 : 0, dir, pos, side, mode);
+            let inner2 = new _TreeNode(next, start, i2, parent);
+            return mode & IterMode.IncludeAnonymous || !inner2.type.isAnonymous ? inner2 : inner2.nextChild(dir < 0 ? next.children.length - 1 : 0, dir, pos, side, mode);
           }
         }
         if (mode & IterMode.IncludeAnonymous || !parent.type.isAnonymous)
@@ -13441,21 +14275,21 @@ var DWCodeMirror = (() => {
     }
   };
   function getChildren(node, type, before, after) {
-    let cur = node.cursor(), result = [];
-    if (!cur.firstChild())
+    let cur2 = node.cursor(), result = [];
+    if (!cur2.firstChild())
       return result;
     if (before != null)
       for (let found = false; !found; ) {
-        found = cur.type.is(before);
-        if (!cur.nextSibling())
+        found = cur2.type.is(before);
+        if (!cur2.nextSibling())
           return result;
       }
     for (; ; ) {
-      if (after != null && cur.type.is(after))
+      if (after != null && cur2.type.is(after))
         return result;
-      if (cur.type.is(type))
-        result.push(cur.node);
-      if (!cur.nextSibling())
+      if (cur2.type.is(type))
+        result.push(cur2.node);
+      if (!cur2.nextSibling())
         return after == null ? result : [];
     }
   }
@@ -13626,21 +14460,21 @@ var DWCodeMirror = (() => {
     }
   };
   function stackIterator(tree, pos, side) {
-    let inner = tree.resolveInner(pos, side), layers = null;
-    for (let scan = inner instanceof TreeNode ? inner : inner.context.parent; scan; scan = scan.parent) {
+    let inner2 = tree.resolveInner(pos, side), layers = null;
+    for (let scan = inner2 instanceof TreeNode ? inner2 : inner2.context.parent; scan; scan = scan.parent) {
       if (scan.index < 0) {
         let parent = scan.parent;
-        (layers || (layers = [inner])).push(parent.resolve(pos, side));
+        (layers || (layers = [inner2])).push(parent.resolve(pos, side));
         scan = parent;
       } else {
         let mount = MountedTree.get(scan.tree);
         if (mount && mount.overlay && mount.overlay[0].from <= pos && mount.overlay[mount.overlay.length - 1].to >= pos) {
           let root = new TreeNode(mount.tree, mount.overlay[0].from + scan.from, -1, scan);
-          (layers || (layers = [inner])).push(resolveNode(root, pos, side, false));
+          (layers || (layers = [inner2])).push(resolveNode(root, pos, side, false));
         }
       }
     }
-    return layers ? iterStack(layers) : inner;
+    return layers ? iterStack(layers) : inner2;
   }
   var TreeCursor = class {
     /**
@@ -13987,9 +14821,9 @@ var DWCodeMirror = (() => {
   }
   function buildTree(data) {
     var _a2;
-    let { buffer, nodeSet, maxBufferLength = DefaultBufferLength, reused = [], minRepeatType = nodeSet.types.length } = data;
+    let { buffer, nodeSet: nodeSet2, maxBufferLength = DefaultBufferLength, reused = [], minRepeatType = nodeSet2.types.length } = data;
     let cursor = Array.isArray(buffer) ? new FlatBufferCursor(buffer, buffer.length) : buffer;
-    let types2 = nodeSet.types;
+    let types2 = nodeSet2.types;
     let contextHash = 0, lookAhead = 0;
     function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth) {
       let { id: id2, start, end, size } = cursor;
@@ -14017,7 +14851,7 @@ var DWCodeMirror = (() => {
         let endPos = cursor.pos - buffer2.size, index = data2.length;
         while (cursor.pos > endPos)
           index = copyToBuffer(buffer2.start, data2, index);
-        node = new TreeBuffer(data2, end - buffer2.start, nodeSet);
+        node = new TreeBuffer(data2, end - buffer2.start, nodeSet2);
         startPos = buffer2.start - parentStart;
       } else {
         let lookAheadAtStart = lookAhead, contextAtStart = contextHash;
@@ -14038,7 +14872,7 @@ var DWCodeMirror = (() => {
           } else if (depth > 2500) {
             takeFlatNode(start, endPos, localChildren, localPositions);
           } else {
-            if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet.types[localInRepeat]) {
+            if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet2.types[localInRepeat]) {
               if (lastGroup < localChildren.length)
                 makeRepeatLeaf(localChildren, localPositions, start, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
               lastGroup = localChildren.length + 1;
@@ -14088,7 +14922,7 @@ var DWCodeMirror = (() => {
           buffer2[j++] = nodes[i2 + 2] - start;
           buffer2[j++] = j;
         }
-        children2.push(new TreeBuffer(buffer2, nodes[2] - start, nodeSet));
+        children2.push(new TreeBuffer(buffer2, nodes[2] - start, nodeSet2));
         positions2.push(start - parentStart);
       }
     }
@@ -14117,7 +14951,7 @@ var DWCodeMirror = (() => {
         localChildren.push(children2.pop());
         localPositions.push(positions2.pop() + base2 - from);
       }
-      children2.push(makeTree(nodeSet.types[type], localChildren, localPositions, to - from, lookAhead2 - to, contextHash2));
+      children2.push(makeTree(nodeSet2.types[type], localChildren, localPositions, to - from, lookAhead2 - to, contextHash2));
       positions2.push(from - base2);
     }
     function makeTree(type, children2, positions2, length2, lookAhead2, contextHash2, props) {
@@ -14502,18 +15336,18 @@ var DWCodeMirror = (() => {
               throw new RangeError("Invalid path: " + part);
             rest = part.slice(pos);
           }
-          let last2 = pieces.length - 1, inner = pieces[last2];
-          if (!inner)
+          let last2 = pieces.length - 1, inner2 = pieces[last2];
+          if (!inner2)
             throw new RangeError("Invalid path: " + part);
           let rule = new Rule(tags2, mode, last2 > 0 ? pieces.slice(0, last2) : null);
-          byName[inner] = rule.sort(byName[inner]);
+          byName[inner2] = rule.sort(byName[inner2]);
         }
     }
     return ruleNodeProp.add(byName);
   }
   var ruleNodeProp = new NodeProp({
     combine(a, b) {
-      let cur, root, take;
+      let cur2, root, take;
       while (a || b) {
         if (!a || b && a.depth <= b.depth) {
           take = b;
@@ -14522,14 +15356,14 @@ var DWCodeMirror = (() => {
           take = a;
           a = a.next;
         }
-        if (cur && cur.mode == take.mode && !take.context && !cur.context)
+        if (cur2 && cur2.mode == take.mode && !take.context && !cur2.context)
           continue;
-        let copy = new Rule(take.tags, take.mode, take.context);
-        if (cur)
-          cur.next = copy;
+        let copy2 = new Rule(take.tags, take.mode, take.context);
+        if (cur2)
+          cur2.next = copy2;
         else
-          root = copy;
-        cur = copy;
+          root = copy2;
+        cur2 = copy2;
       }
       return root;
     }
@@ -14589,15 +15423,15 @@ var DWCodeMirror = (() => {
   }
   function highlightTags(highlighters, tags2) {
     let result = null;
-    for (let highlighter2 of highlighters) {
-      let value = highlighter2.style(tags2);
+    for (let highlighter3 of highlighters) {
+      let value = highlighter3.style(tags2);
       if (value)
         result = result ? result + " " + value : value;
     }
     return result;
   }
-  function highlightTree(tree, highlighter2, putStyle, from = 0, to = tree.length) {
-    let builder = new HighlightBuilder(from, Array.isArray(highlighter2) ? highlighter2 : [highlighter2], putStyle);
+  function highlightTree(tree, highlighter3, putStyle, from = 0, to = tree.length) {
+    let builder = new HighlightBuilder(from, Array.isArray(highlighter3) ? highlighter3 : [highlighter3], putStyle);
     builder.highlightRange(tree.cursor(), from, to, "", builder.highlighters);
     builder.flush(to);
   }
@@ -14641,7 +15475,7 @@ var DWCodeMirror = (() => {
         return;
       let mounted = cursor.tree && cursor.tree.prop(NodeProp.mounted);
       if (mounted && mounted.overlay) {
-        let inner = cursor.node.enter(mounted.overlay[0].from + start, 1);
+        let inner2 = cursor.node.enter(mounted.overlay[0].from + start, 1);
         let innerHighlighters = this.highlighters.filter((h) => !h.scope || h.scope(mounted.tree.type));
         let hasChild2 = cursor.firstChild();
         for (let i2 = 0, pos = start; ; i2++) {
@@ -14660,7 +15494,7 @@ var DWCodeMirror = (() => {
             break;
           pos = next.to + start;
           if (pos > from) {
-            this.highlightRange(inner.cursor(), Math.max(from, next.from + start), Math.min(to, pos), "", innerHighlighters);
+            this.highlightRange(inner2.cursor(), Math.max(from, next.from + start), Math.min(to, pos), "", innerHighlighters);
             this.startSpan(Math.min(to, pos), cls);
           }
         }
@@ -15106,6 +15940,177 @@ var DWCodeMirror = (() => {
     { tag: tags.punctuation, class: "tok-punctuation" }
   ]);
 
+  // node_modules/@codemirror/streamparser/dist/index.js
+  function countCol(string2, end, tabSize, startIndex = 0, startValue = 0) {
+    if (end == null) {
+      end = string2.search(/[^\s\u00a0]/);
+      if (end == -1)
+        end = string2.length;
+    }
+    let n = startValue;
+    for (let i2 = startIndex; i2 < end; i2++) {
+      if (string2.charCodeAt(i2) == 9)
+        n += tabSize - n % tabSize;
+      else
+        n++;
+    }
+    return n;
+  }
+  var StringStream = class {
+    /**
+    Create a stream.
+    */
+    constructor(string2, tabSize, indentUnit2, overrideIndent) {
+      this.string = string2;
+      this.tabSize = tabSize;
+      this.indentUnit = indentUnit2;
+      this.overrideIndent = overrideIndent;
+      this.pos = 0;
+      this.start = 0;
+      this.lastColumnPos = 0;
+      this.lastColumnValue = 0;
+    }
+    /**
+    True if we are at the end of the line.
+    */
+    eol() {
+      return this.pos >= this.string.length;
+    }
+    /**
+    True if we are at the start of the line.
+    */
+    sol() {
+      return this.pos == 0;
+    }
+    /**
+    Get the next code unit after the current position, or undefined
+    if we're at the end of the line.
+    */
+    peek() {
+      return this.string.charAt(this.pos) || void 0;
+    }
+    /**
+    Read the next code unit and advance `this.pos`.
+    */
+    next() {
+      if (this.pos < this.string.length)
+        return this.string.charAt(this.pos++);
+    }
+    /**
+    Match the next character against the given string, regular
+    expression, or predicate. Consume and return it if it matches.
+    */
+    eat(match) {
+      let ch = this.string.charAt(this.pos);
+      let ok;
+      if (typeof match == "string")
+        ok = ch == match;
+      else
+        ok = ch && (match instanceof RegExp ? match.test(ch) : match(ch));
+      if (ok) {
+        ++this.pos;
+        return ch;
+      }
+    }
+    /**
+    Continue matching characters that match the given string,
+    regular expression, or predicate function. Return true if any
+    characters were consumed.
+    */
+    eatWhile(match) {
+      let start = this.pos;
+      while (this.eat(match)) {
+      }
+      return this.pos > start;
+    }
+    /**
+    Consume whitespace ahead of `this.pos`. Return true if any was
+    found.
+    */
+    eatSpace() {
+      let start = this.pos;
+      while (/[\s\u00a0]/.test(this.string.charAt(this.pos)))
+        ++this.pos;
+      return this.pos > start;
+    }
+    /**
+    Move to the end of the line.
+    */
+    skipToEnd() {
+      this.pos = this.string.length;
+    }
+    /**
+    Move to directly before the given character, if found on the
+    current line.
+    */
+    skipTo(ch) {
+      let found = this.string.indexOf(ch, this.pos);
+      if (found > -1) {
+        this.pos = found;
+        return true;
+      }
+    }
+    /**
+    Move back `n` characters.
+    */
+    backUp(n) {
+      this.pos -= n;
+    }
+    /**
+    Get the column position at `this.pos`.
+    */
+    column() {
+      if (this.lastColumnPos < this.start) {
+        this.lastColumnValue = countCol(this.string, this.start, this.tabSize, this.lastColumnPos, this.lastColumnValue);
+        this.lastColumnPos = this.start;
+      }
+      return this.lastColumnValue;
+    }
+    /**
+    Get the indentation column of the current line.
+    */
+    indentation() {
+      var _a2;
+      return (_a2 = this.overrideIndent) !== null && _a2 !== void 0 ? _a2 : countCol(this.string, null, this.tabSize);
+    }
+    /**
+    Match the input against the given string or regular expression
+    (which should start with a `^`). Return true or the regexp match
+    if it matches.
+    
+    Unless `consume` is set to `false`, this will move `this.pos`
+    past the matched text.
+    
+    When matching a string `caseInsensitive` can be set to true to
+    make the match case-insensitive.
+    */
+    match(pattern, consume, caseInsensitive) {
+      if (typeof pattern == "string") {
+        let cased = (str) => caseInsensitive ? str.toLowerCase() : str;
+        let substr = this.string.substr(this.pos, pattern.length);
+        if (cased(substr) == cased(pattern)) {
+          if (consume !== false)
+            this.pos += pattern.length;
+          return true;
+        } else
+          return null;
+      } else {
+        let match = this.string.slice(this.pos).match(pattern);
+        if (match && match.index > 0)
+          return null;
+        if (match && consume !== false)
+          this.pos += match[0].length;
+        return match;
+      }
+    }
+    /**
+    Get the current token.
+    */
+    current() {
+      return this.string.slice(this.start, this.pos);
+    }
+  };
+
   // node_modules/@codemirror/language/dist/index.js
   var _a;
   var languageDataProp = /* @__PURE__ */ new NodeProp();
@@ -15123,14 +16128,14 @@ var DWCodeMirror = (() => {
     configure your parser to [attach](https://codemirror.net/6/docs/ref/#language.languageDataProp) it
     to the language's outer syntax node.
     */
-    constructor(data, parser2, extraExtensions = [], name2 = "") {
+    constructor(data, parser3, extraExtensions = [], name2 = "") {
       this.data = data;
       this.name = name2;
       if (!EditorState.prototype.hasOwnProperty("tree"))
         Object.defineProperty(EditorState.prototype, "tree", { get() {
           return syntaxTree(this);
         } });
-      this.parser = parser2;
+      this.parser = parser3;
       this.extension = [
         language.of(this),
         EditorState.languageData.of((state, pos, side) => {
@@ -15217,9 +16222,9 @@ var DWCodeMirror = (() => {
     return tree;
   }
   var LRLanguage = class _LRLanguage extends Language {
-    constructor(data, parser2, name2) {
-      super(data, parser2, [], name2);
-      this.parser = parser2;
+    constructor(data, parser3, name2) {
+      super(data, parser3, [], name2);
+      this.parser = parser3;
     }
     /**
     Define a language from a parser.
@@ -15280,8 +16285,8 @@ var DWCodeMirror = (() => {
   };
   var currentContext = null;
   var ParseContext = class _ParseContext {
-    constructor(parser2, state, fragments = [], tree, treeLen, viewport, skipped, scheduleOn) {
-      this.parser = parser2;
+    constructor(parser3, state, fragments = [], tree, treeLen, viewport, skipped, scheduleOn) {
+      this.parser = parser3;
       this.state = state;
       this.fragments = fragments;
       this.tree = tree;
@@ -15295,8 +16300,8 @@ var DWCodeMirror = (() => {
     /**
     @internal
     */
-    static create(parser2, state, viewport) {
-      return new _ParseContext(parser2, state, [], Tree.empty, 0, viewport, [], null);
+    static create(parser3, state, viewport) {
+      return new _ParseContext(parser3, state, [], Tree.empty, 0, viewport, [], null);
     }
     startParse() {
       return this.parser.startParse(new DocInput(this.state.doc), this.fragments);
@@ -15444,7 +16449,7 @@ var DWCodeMirror = (() => {
       return new class extends Parser {
         createParse(input, fragments, ranges) {
           let from = ranges[0].from, to = ranges[ranges.length - 1].to;
-          let parser2 = {
+          let parser3 = {
             parsedPos: from,
             advance() {
               let cx = currentContext;
@@ -15461,7 +16466,7 @@ var DWCodeMirror = (() => {
             stopAt() {
             }
           };
-          return parser2;
+          return parser3;
         }
       }();
     }
@@ -15620,11 +16625,11 @@ var DWCodeMirror = (() => {
     combine(languages) {
       return languages.length ? languages[0] : null;
     },
-    enables: (language3) => [
+    enables: (language4) => [
       Language.state,
       parseWorker,
-      EditorView.contentAttributes.compute([language3], (state) => {
-        let lang = state.facet(language3);
+      EditorView.contentAttributes.compute([language4], (state) => {
+        let lang = state.facet(language4);
         return lang && lang.name ? { "data-language": lang.name } : {};
       })
     ]
@@ -15751,21 +16756,21 @@ var DWCodeMirror = (() => {
   var indentNodeProp = /* @__PURE__ */ new NodeProp();
   function syntaxIndentation(cx, ast, pos) {
     let stack = ast.resolveStack(pos);
-    let inner = ast.resolveInner(pos, -1).resolve(pos, 0).enterUnfinishedNodesBefore(pos);
-    if (inner != stack.node) {
+    let inner2 = ast.resolveInner(pos, -1).resolve(pos, 0).enterUnfinishedNodesBefore(pos);
+    if (inner2 != stack.node) {
       let add = [];
-      for (let cur = inner; cur && !(cur.from < stack.node.from || cur.to > stack.node.to || cur.from == stack.node.from && cur.type == stack.node.type); cur = cur.parent)
-        add.push(cur);
+      for (let cur2 = inner2; cur2 && !(cur2.from < stack.node.from || cur2.to > stack.node.to || cur2.from == stack.node.from && cur2.type == stack.node.type); cur2 = cur2.parent)
+        add.push(cur2);
       for (let i2 = add.length - 1; i2 >= 0; i2--)
         stack = { node: add[i2], next: stack };
     }
     return indentFor(stack, cx, pos);
   }
   function indentFor(stack, cx, pos) {
-    for (let cur = stack; cur; cur = cur.next) {
-      let strategy = indentStrategy(cur.node);
+    for (let cur2 = stack; cur2; cur2 = cur2.next) {
+      let strategy = indentStrategy(cur2.node);
       if (strategy)
-        return strategy(TreeIndentContext.create(cx, pos, cur));
+        return strategy(TreeIndentContext.create(cx, pos, cur2));
     }
     return 0;
   }
@@ -15848,8 +16853,8 @@ var DWCodeMirror = (() => {
     }
   };
   function isParent(parent, of) {
-    for (let cur = of; cur; cur = cur.parent)
-      if (parent == cur)
+    for (let cur2 = of; cur2; cur2 = cur2.parent)
+      if (parent == cur2)
         return true;
     return false;
   }
@@ -15881,6 +16886,37 @@ var DWCodeMirror = (() => {
     if (aligned)
       return closed ? context.column(aligned.from) : context.column(aligned.to);
     return context.baseIndent + (closed ? 0 : context.unit * units);
+  }
+  var DontIndentBeyond = 200;
+  function indentOnInput() {
+    return EditorState.transactionFilter.of((tr) => {
+      if (!tr.docChanged || !tr.isUserEvent("input.type") && !tr.isUserEvent("input.complete"))
+        return tr;
+      let rules = tr.startState.languageDataAt("indentOnInput", tr.startState.selection.main.head);
+      if (!rules.length)
+        return tr;
+      let doc2 = tr.newDoc, { head } = tr.newSelection.main, line = doc2.lineAt(head);
+      if (head > line.from + DontIndentBeyond)
+        return tr;
+      let lineStart = doc2.sliceString(line.from, head);
+      if (!rules.some((r) => r.test(lineStart)))
+        return tr;
+      let { state } = tr, last2 = -1, changes = [];
+      for (let { head: head2 } of state.selection.ranges) {
+        let line2 = state.doc.lineAt(head2);
+        if (line2.from == last2)
+          continue;
+        last2 = line2.from;
+        let indent = getIndentation(state, line2.from);
+        if (indent == null)
+          continue;
+        let cur2 = /^\s*/.exec(line2.text)[0];
+        let norm = indentString(state, indent);
+        if (cur2 != norm)
+          changes.push({ from: line2.from, to: line2.from + cur2.length, insert: norm });
+      }
+      return changes.length ? [tr, { changes, sequential: true }] : tr;
+    });
   }
   var HighlightStyle = class _HighlightStyle {
     constructor(specs, options) {
@@ -15932,21 +16968,21 @@ var DWCodeMirror = (() => {
     let main = state.facet(highlighterFacet);
     return main.length ? main : state.facet(fallbackHighlighter);
   }
-  function syntaxHighlighting(highlighter2, options) {
+  function syntaxHighlighting(highlighter3, options) {
     let ext = [treeHighlighter], themeType;
-    if (highlighter2 instanceof HighlightStyle) {
-      if (highlighter2.module)
-        ext.push(EditorView.styleModule.of(highlighter2.module));
-      themeType = highlighter2.themeType;
+    if (highlighter3 instanceof HighlightStyle) {
+      if (highlighter3.module)
+        ext.push(EditorView.styleModule.of(highlighter3.module));
+      themeType = highlighter3.themeType;
     }
     if (options === null || options === void 0 ? void 0 : options.fallback)
-      ext.push(fallbackHighlighter.of(highlighter2));
+      ext.push(fallbackHighlighter.of(highlighter3));
     else if (themeType)
       ext.push(highlighterFacet.computeN([EditorView.darkTheme], (state) => {
-        return state.facet(EditorView.darkTheme) == (themeType == "dark") ? [highlighter2] : [];
+        return state.facet(EditorView.darkTheme) == (themeType == "dark") ? [highlighter3] : [];
       }));
     else
-      ext.push(highlighterFacet.of(highlighter2));
+      ext.push(highlighterFacet.of(highlighter3));
     return ext;
   }
   var TreeHighlighter = class {
@@ -16063,8 +17099,385 @@ var DWCodeMirror = (() => {
       color: "#f00"
     }
   ]);
+  var DefaultScanDist = 1e4;
+  var DefaultBrackets = "()[]{}";
+  var bracketMatchingHandle = /* @__PURE__ */ new NodeProp();
+  function matchingNodes(node, dir, brackets) {
+    let byProp = node.prop(dir < 0 ? NodeProp.openedBy : NodeProp.closedBy);
+    if (byProp)
+      return byProp;
+    if (node.name.length == 1) {
+      let index = brackets.indexOf(node.name);
+      if (index > -1 && index % 2 == (dir < 0 ? 1 : 0))
+        return [brackets[index + dir]];
+    }
+    return null;
+  }
+  function findHandle(node) {
+    let hasHandle = node.type.prop(bracketMatchingHandle);
+    return hasHandle ? hasHandle(node.node) : node;
+  }
+  function matchBrackets(state, pos, dir, config = {}) {
+    let maxScanDistance = config.maxScanDistance || DefaultScanDist, brackets = config.brackets || DefaultBrackets;
+    let tree = syntaxTree(state), node = tree.resolveInner(pos, dir);
+    for (let cur2 = node; cur2; cur2 = cur2.parent) {
+      let matches = matchingNodes(cur2.type, dir, brackets);
+      if (matches && cur2.from < cur2.to) {
+        let handle = findHandle(cur2);
+        if (handle && (dir > 0 ? pos >= handle.from && pos < handle.to : pos > handle.from && pos <= handle.to))
+          return matchMarkedBrackets(state, pos, dir, cur2, handle, matches, brackets);
+      }
+    }
+    return matchPlainBrackets(state, pos, dir, tree, node.type, maxScanDistance, brackets);
+  }
+  function matchMarkedBrackets(_state, _pos, dir, token, handle, matching, brackets) {
+    let parent = token.parent, firstToken = { from: handle.from, to: handle.to };
+    let depth = 0, cursor = parent === null || parent === void 0 ? void 0 : parent.cursor();
+    if (cursor && (dir < 0 ? cursor.childBefore(token.from) : cursor.childAfter(token.to)))
+      do {
+        if (dir < 0 ? cursor.to <= token.from : cursor.from >= token.to) {
+          if (depth == 0 && matching.indexOf(cursor.type.name) > -1 && cursor.from < cursor.to) {
+            let endHandle = findHandle(cursor);
+            return { start: firstToken, end: endHandle ? { from: endHandle.from, to: endHandle.to } : void 0, matched: true };
+          } else if (matchingNodes(cursor.type, dir, brackets)) {
+            depth++;
+          } else if (matchingNodes(cursor.type, -dir, brackets)) {
+            if (depth == 0) {
+              let endHandle = findHandle(cursor);
+              return {
+                start: firstToken,
+                end: endHandle && endHandle.from < endHandle.to ? { from: endHandle.from, to: endHandle.to } : void 0,
+                matched: false
+              };
+            }
+            depth--;
+          }
+        }
+      } while (dir < 0 ? cursor.prevSibling() : cursor.nextSibling());
+    return { start: firstToken, matched: false };
+  }
+  function matchPlainBrackets(state, pos, dir, tree, tokenType, maxScanDistance, brackets) {
+    if (dir < 0 ? !pos : pos == state.doc.length)
+      return null;
+    let startCh = dir < 0 ? state.sliceDoc(pos - 1, pos) : state.sliceDoc(pos, pos + 1);
+    let bracket2 = brackets.indexOf(startCh);
+    if (bracket2 < 0 || bracket2 % 2 == 0 != dir > 0)
+      return null;
+    let startToken = { from: dir < 0 ? pos - 1 : pos, to: dir > 0 ? pos + 1 : pos };
+    let iter = state.doc.iterRange(pos, dir > 0 ? state.doc.length : 0), depth = 0;
+    for (let distance = 0; !iter.next().done && distance <= maxScanDistance; ) {
+      let text = iter.value;
+      if (dir < 0)
+        distance += text.length;
+      let basePos = pos + distance * dir;
+      for (let pos2 = dir > 0 ? 0 : text.length - 1, end = dir > 0 ? text.length : -1; pos2 != end; pos2 += dir) {
+        let found = brackets.indexOf(text[pos2]);
+        if (found < 0 || tree.resolveInner(basePos + pos2, 1).type != tokenType)
+          continue;
+        if (found % 2 == 0 == dir > 0) {
+          depth++;
+        } else if (depth == 1) {
+          return { start: startToken, end: { from: basePos + pos2, to: basePos + pos2 + 1 }, matched: found >> 1 == bracket2 >> 1 };
+        } else {
+          depth--;
+        }
+      }
+      if (dir > 0)
+        distance += text.length;
+    }
+    return iter.done ? { start: startToken, matched: false } : null;
+  }
+  function fullParser(spec) {
+    return {
+      name: spec.name || "",
+      token: spec.token,
+      blankLine: spec.blankLine || (() => {
+      }),
+      startState: spec.startState || (() => true),
+      copyState: spec.copyState || defaultCopyState,
+      indent: spec.indent || (() => null),
+      languageData: spec.languageData || {},
+      tokenTable: spec.tokenTable || noTokens,
+      mergeTokens: spec.mergeTokens !== false
+    };
+  }
+  function defaultCopyState(state) {
+    if (typeof state != "object")
+      return state;
+    let newState = {};
+    for (let prop in state) {
+      let val = state[prop];
+      newState[prop] = val instanceof Array ? val.slice() : val;
+    }
+    return newState;
+  }
+  var IndentedFrom = /* @__PURE__ */ new WeakMap();
+  var StreamLanguage = class _StreamLanguage extends Language {
+    constructor(parser3) {
+      let data = defineLanguageFacet(parser3.languageData);
+      let p = fullParser(parser3), self;
+      let impl = new class extends Parser {
+        createParse(input, fragments, ranges) {
+          return new Parse(self, input, fragments, ranges);
+        }
+      }();
+      super(data, impl, [], parser3.name);
+      this.topNode = docID(data, this);
+      self = this;
+      this.streamParser = p;
+      this.stateAfter = new NodeProp({ perNode: true });
+      this.tokenTable = parser3.tokenTable ? new TokenTable(p.tokenTable) : defaultTokenTable;
+    }
+    /**
+    Define a stream language.
+    */
+    static define(spec) {
+      return new _StreamLanguage(spec);
+    }
+    /**
+    @internal
+    */
+    getIndent(cx) {
+      let from = void 0;
+      let { overrideIndentation } = cx.options;
+      if (overrideIndentation) {
+        from = IndentedFrom.get(cx.state);
+        if (from != null && from < cx.pos - 1e4)
+          from = void 0;
+      }
+      let start = findState(this, cx.node.tree, cx.node.from, cx.node.from, from !== null && from !== void 0 ? from : cx.pos), statePos, state;
+      if (start) {
+        state = start.state;
+        statePos = start.pos + 1;
+      } else {
+        state = this.streamParser.startState(cx.unit);
+        statePos = cx.node.from;
+      }
+      if (cx.pos - statePos > 1e4)
+        return null;
+      while (statePos < cx.pos) {
+        let line2 = cx.state.doc.lineAt(statePos), end = Math.min(cx.pos, line2.to);
+        if (line2.length) {
+          let indentation = overrideIndentation ? overrideIndentation(line2.from) : -1;
+          let stream = new StringStream(line2.text, cx.state.tabSize, cx.unit, indentation < 0 ? void 0 : indentation);
+          while (stream.pos < end - line2.from)
+            readToken(this.streamParser.token, stream, state);
+        } else {
+          this.streamParser.blankLine(state, cx.unit);
+        }
+        if (end == cx.pos)
+          break;
+        statePos = line2.to + 1;
+      }
+      let line = cx.lineAt(cx.pos);
+      if (overrideIndentation && from == null)
+        IndentedFrom.set(cx.state, line.from);
+      return this.streamParser.indent(state, /^\s*(.*)/.exec(line.text)[1], cx);
+    }
+    get allowsNesting() {
+      return false;
+    }
+  };
+  function findState(lang, tree, off, startPos, before) {
+    let state = off >= startPos && off + tree.length <= before && tree.prop(lang.stateAfter);
+    if (state)
+      return { state: lang.streamParser.copyState(state), pos: off + tree.length };
+    for (let i2 = tree.children.length - 1; i2 >= 0; i2--) {
+      let child = tree.children[i2], pos = off + tree.positions[i2];
+      let found = child instanceof Tree && pos < before && findState(lang, child, pos, startPos, before);
+      if (found)
+        return found;
+    }
+    return null;
+  }
+  function cutTree(lang, tree, from, to, inside) {
+    if (inside && from <= 0 && to >= tree.length)
+      return tree;
+    if (!inside && from == 0 && tree.type == lang.topNode)
+      inside = true;
+    for (let i2 = tree.children.length - 1; i2 >= 0; i2--) {
+      let pos = tree.positions[i2], child = tree.children[i2], inner2;
+      if (pos < to && child instanceof Tree) {
+        if (!(inner2 = cutTree(lang, child, from - pos, to - pos, inside)))
+          break;
+        return !inside ? inner2 : new Tree(tree.type, tree.children.slice(0, i2).concat(inner2), tree.positions.slice(0, i2 + 1), pos + inner2.length);
+      }
+    }
+    return null;
+  }
+  function findStartInFragments(lang, fragments, startPos, endPos, editorState) {
+    for (let f of fragments) {
+      let from = f.from + (f.openStart ? 25 : 0), to = f.to - (f.openEnd ? 25 : 0);
+      let found = from <= startPos && to > startPos && findState(lang, f.tree, 0 - f.offset, startPos, to), tree;
+      if (found && found.pos <= endPos && (tree = cutTree(lang, f.tree, startPos + f.offset, found.pos + f.offset, false)))
+        return { state: found.state, tree };
+    }
+    return { state: lang.streamParser.startState(editorState ? getIndentUnit(editorState) : 4), tree: Tree.empty };
+  }
+  var Parse = class {
+    constructor(lang, input, fragments, ranges) {
+      this.lang = lang;
+      this.input = input;
+      this.fragments = fragments;
+      this.ranges = ranges;
+      this.stoppedAt = null;
+      this.chunks = [];
+      this.chunkPos = [];
+      this.chunk = [];
+      this.chunkReused = void 0;
+      this.rangeIndex = 0;
+      this.to = ranges[ranges.length - 1].to;
+      let context = ParseContext.get(), from = ranges[0].from;
+      let { state, tree } = findStartInFragments(lang, fragments, from, this.to, context === null || context === void 0 ? void 0 : context.state);
+      this.state = state;
+      this.parsedPos = this.chunkStart = from + tree.length;
+      for (let i2 = 0; i2 < tree.children.length; i2++) {
+        this.chunks.push(tree.children[i2]);
+        this.chunkPos.push(tree.positions[i2]);
+      }
+      if (context && this.parsedPos < context.viewport.from - 1e5 && ranges.some((r) => r.from <= context.viewport.from && r.to >= context.viewport.from)) {
+        this.state = this.lang.streamParser.startState(getIndentUnit(context.state));
+        context.skipUntilInView(this.parsedPos, context.viewport.from);
+        this.parsedPos = context.viewport.from;
+      }
+      this.moveRangeIndex();
+    }
+    advance() {
+      let context = ParseContext.get();
+      let parseEnd = this.stoppedAt == null ? this.to : Math.min(this.to, this.stoppedAt);
+      let end = Math.min(
+        parseEnd,
+        this.chunkStart + 512
+        /* C.ChunkSize */
+      );
+      if (context)
+        end = Math.min(end, context.viewport.to);
+      while (this.parsedPos < end)
+        this.parseLine(context);
+      if (this.chunkStart < this.parsedPos)
+        this.finishChunk();
+      if (this.parsedPos >= parseEnd)
+        return this.finish();
+      if (context && this.parsedPos >= context.viewport.to) {
+        context.skipUntilInView(this.parsedPos, parseEnd);
+        return this.finish();
+      }
+      return null;
+    }
+    stopAt(pos) {
+      this.stoppedAt = pos;
+    }
+    lineAfter(pos) {
+      let chunk = this.input.chunk(pos);
+      if (!this.input.lineChunks) {
+        let eol = chunk.indexOf("\n");
+        if (eol > -1)
+          chunk = chunk.slice(0, eol);
+      } else if (chunk == "\n") {
+        chunk = "";
+      }
+      return pos + chunk.length <= this.to ? chunk : chunk.slice(0, this.to - pos);
+    }
+    nextLine() {
+      let from = this.parsedPos, line = this.lineAfter(from), end = from + line.length;
+      for (let index = this.rangeIndex; ; ) {
+        let rangeEnd2 = this.ranges[index].to;
+        if (rangeEnd2 >= end)
+          break;
+        line = line.slice(0, rangeEnd2 - (end - line.length));
+        index++;
+        if (index == this.ranges.length)
+          break;
+        let rangeStart = this.ranges[index].from;
+        let after = this.lineAfter(rangeStart);
+        line += after;
+        end = rangeStart + after.length;
+      }
+      return { line, end };
+    }
+    skipGapsTo(pos, offset, side) {
+      for (; ; ) {
+        let end = this.ranges[this.rangeIndex].to, offPos = pos + offset;
+        if (side > 0 ? end > offPos : end >= offPos)
+          break;
+        let start = this.ranges[++this.rangeIndex].from;
+        offset += start - end;
+      }
+      return offset;
+    }
+    moveRangeIndex() {
+      while (this.ranges[this.rangeIndex].to < this.parsedPos)
+        this.rangeIndex++;
+    }
+    emitToken(id2, from, to, offset) {
+      let size = 4;
+      if (this.ranges.length > 1) {
+        offset = this.skipGapsTo(from, offset, 1);
+        from += offset;
+        let len0 = this.chunk.length;
+        offset = this.skipGapsTo(to, offset, -1);
+        to += offset;
+        size += this.chunk.length - len0;
+      }
+      let last2 = this.chunk.length - 4;
+      if (this.lang.streamParser.mergeTokens && size == 4 && last2 >= 0 && this.chunk[last2] == id2 && this.chunk[last2 + 2] == from)
+        this.chunk[last2 + 2] = to;
+      else
+        this.chunk.push(id2, from, to, size);
+      return offset;
+    }
+    parseLine(context) {
+      let { line, end } = this.nextLine(), offset = 0, { streamParser } = this.lang;
+      let stream = new StringStream(line, context ? context.state.tabSize : 4, context ? getIndentUnit(context.state) : 2);
+      if (stream.eol()) {
+        streamParser.blankLine(this.state, stream.indentUnit);
+      } else {
+        while (!stream.eol()) {
+          let token = readToken(streamParser.token, stream, this.state);
+          if (token)
+            offset = this.emitToken(this.lang.tokenTable.resolve(token), this.parsedPos + stream.start, this.parsedPos + stream.pos, offset);
+          if (stream.start > 1e4)
+            break;
+        }
+      }
+      this.parsedPos = end;
+      this.moveRangeIndex();
+      if (this.parsedPos < this.to)
+        this.parsedPos++;
+    }
+    finishChunk() {
+      let tree = Tree.build({
+        buffer: this.chunk,
+        start: this.chunkStart,
+        length: this.parsedPos - this.chunkStart,
+        nodeSet,
+        topID: 0,
+        maxBufferLength: 512,
+        reused: this.chunkReused
+      });
+      tree = new Tree(tree.type, tree.children, tree.positions, tree.length, [[this.lang.stateAfter, this.lang.streamParser.copyState(this.state)]]);
+      this.chunks.push(tree);
+      this.chunkPos.push(this.chunkStart - this.ranges[0].from);
+      this.chunk = [];
+      this.chunkReused = void 0;
+      this.chunkStart = this.parsedPos;
+    }
+    finish() {
+      return new Tree(this.lang.topNode, this.chunks, this.chunkPos, this.parsedPos - this.ranges[0].from).balance();
+    }
+  };
+  function readToken(token, stream, state) {
+    stream.start = stream.pos;
+    for (let i2 = 0; i2 < 10; i2++) {
+      let result = token(stream, state);
+      if (stream.pos > stream.start)
+        return result;
+    }
+    throw new Error("Stream parser failed to advance stream.");
+  }
   var noTokens = /* @__PURE__ */ Object.create(null);
   var typeArray = [NodeType.none];
+  var nodeSet = /* @__PURE__ */ new NodeSet(typeArray);
   var warned = [];
   var byTag = /* @__PURE__ */ Object.create(null);
   var defaultTable = /* @__PURE__ */ Object.create(null);
@@ -16083,6 +17496,16 @@ var DWCodeMirror = (() => {
     ["property", "propertyName"]
   ])
     defaultTable[legacyName] = /* @__PURE__ */ createTokenType(noTokens, name2);
+  var TokenTable = class {
+    constructor(extra) {
+      this.extra = extra;
+      this.table = Object.assign(/* @__PURE__ */ Object.create(null), defaultTable);
+    }
+    resolve(tag) {
+      return !tag ? 0 : this.table[tag] || (this.table[tag] = createTokenType(this.extra, tag));
+    }
+  };
+  var defaultTokenTable = /* @__PURE__ */ new TokenTable(noTokens);
   function warnForPart(part, msg) {
     if (warned.indexOf(part) > -1)
       return;
@@ -16126,6 +17549,14 @@ var DWCodeMirror = (() => {
     typeArray.push(type);
     return type.id;
   }
+  function docID(data, lang) {
+    let type = NodeType.define({ id: typeArray.length, name: "Document", props: [
+      languageDataProp.add(() => data),
+      indentNodeProp.add(() => (cx) => lang.getIndent(cx))
+    ], top: true });
+    typeArray.push(type);
+    return type;
+  }
   var marks = {
     rtl: /* @__PURE__ */ Decoration.mark({ class: "cm-iso", inclusive: true, attributes: { dir: "rtl" }, bidiIsolate: Direction.RTL }),
     ltr: /* @__PURE__ */ Decoration.mark({ class: "cm-iso", inclusive: true, attributes: { dir: "ltr" }, bidiIsolate: Direction.LTR }),
@@ -16133,6 +17564,163 @@ var DWCodeMirror = (() => {
   };
 
   // node_modules/@codemirror/commands/dist/index.js
+  var toggleComment = (target) => {
+    let { state } = target, line = state.doc.lineAt(state.selection.main.from), config = getConfig(target.state, line.from);
+    return config.line ? toggleLineComment(target) : config.block ? toggleBlockCommentByLine(target) : false;
+  };
+  function command(f, option) {
+    return ({ state, dispatch }) => {
+      if (state.readOnly)
+        return false;
+      let tr = f(option, state);
+      if (!tr)
+        return false;
+      dispatch(state.update(tr));
+      return true;
+    };
+  }
+  var toggleLineComment = /* @__PURE__ */ command(
+    changeLineComment,
+    0
+    /* CommentOption.Toggle */
+  );
+  var toggleBlockComment = /* @__PURE__ */ command(
+    changeBlockComment,
+    0
+    /* CommentOption.Toggle */
+  );
+  var toggleBlockCommentByLine = /* @__PURE__ */ command(
+    (o, s) => changeBlockComment(o, s, selectedLineRanges(s)),
+    0
+    /* CommentOption.Toggle */
+  );
+  function getConfig(state, pos) {
+    let data = state.languageDataAt("commentTokens", pos, 1);
+    return data.length ? data[0] : {};
+  }
+  var SearchMargin = 50;
+  function findBlockComment(state, { open, close }, from, to) {
+    let textBefore = state.sliceDoc(from - SearchMargin, from);
+    let textAfter = state.sliceDoc(to, to + SearchMargin);
+    let spaceBefore = /\s*$/.exec(textBefore)[0].length, spaceAfter = /^\s*/.exec(textAfter)[0].length;
+    let beforeOff = textBefore.length - spaceBefore;
+    if (textBefore.slice(beforeOff - open.length, beforeOff) == open && textAfter.slice(spaceAfter, spaceAfter + close.length) == close) {
+      return {
+        open: { pos: from - spaceBefore, margin: spaceBefore && 1 },
+        close: { pos: to + spaceAfter, margin: spaceAfter && 1 }
+      };
+    }
+    let startText, endText;
+    if (to - from <= 2 * SearchMargin) {
+      startText = endText = state.sliceDoc(from, to);
+    } else {
+      startText = state.sliceDoc(from, from + SearchMargin);
+      endText = state.sliceDoc(to - SearchMargin, to);
+    }
+    let startSpace = /^\s*/.exec(startText)[0].length, endSpace = /\s*$/.exec(endText)[0].length;
+    let endOff = endText.length - endSpace - close.length;
+    if (startText.slice(startSpace, startSpace + open.length) == open && endText.slice(endOff, endOff + close.length) == close) {
+      return {
+        open: {
+          pos: from + startSpace + open.length,
+          margin: /\s/.test(startText.charAt(startSpace + open.length)) ? 1 : 0
+        },
+        close: {
+          pos: to - endSpace - close.length,
+          margin: /\s/.test(endText.charAt(endOff - 1)) ? 1 : 0
+        }
+      };
+    }
+    return null;
+  }
+  function selectedLineRanges(state) {
+    let ranges = [];
+    for (let r of state.selection.ranges) {
+      let fromLine = state.doc.lineAt(r.from);
+      let toLine = r.to <= fromLine.to ? fromLine : state.doc.lineAt(r.to);
+      if (toLine.from > fromLine.from && toLine.from == r.to)
+        toLine = r.to == fromLine.to + 1 ? fromLine : state.doc.lineAt(r.to - 1);
+      let last2 = ranges.length - 1;
+      if (last2 >= 0 && ranges[last2].to > fromLine.from)
+        ranges[last2].to = toLine.to;
+      else
+        ranges.push({ from: fromLine.from + /^\s*/.exec(fromLine.text)[0].length, to: toLine.to });
+    }
+    return ranges;
+  }
+  function changeBlockComment(option, state, ranges = state.selection.ranges) {
+    let tokens = ranges.map((r) => getConfig(state, r.from).block);
+    if (!tokens.every((c) => c))
+      return null;
+    let comments = ranges.map((r, i2) => findBlockComment(state, tokens[i2], r.from, r.to));
+    if (option != 2 && !comments.every((c) => c)) {
+      return { changes: state.changes(ranges.map((range, i2) => {
+        if (comments[i2])
+          return [];
+        return [{ from: range.from, insert: tokens[i2].open + " " }, { from: range.to, insert: " " + tokens[i2].close }];
+      })) };
+    } else if (option != 1 && comments.some((c) => c)) {
+      let changes = [];
+      for (let i2 = 0, comment2; i2 < comments.length; i2++)
+        if (comment2 = comments[i2]) {
+          let token = tokens[i2], { open, close } = comment2;
+          changes.push({ from: open.pos - token.open.length, to: open.pos + open.margin }, { from: close.pos - close.margin, to: close.pos + token.close.length });
+        }
+      return { changes };
+    }
+    return null;
+  }
+  function changeLineComment(option, state, ranges = state.selection.ranges) {
+    let lines = [];
+    let prevLine = -1;
+    ranges: for (let { from, to } of ranges) {
+      let startI = lines.length, minIndent = 1e9, token;
+      for (let pos = from; pos <= to; ) {
+        let line = state.doc.lineAt(pos);
+        if (token == void 0) {
+          token = getConfig(state, line.from).line;
+          if (!token)
+            continue ranges;
+        }
+        if (line.from > prevLine && (from == to || to > line.from)) {
+          prevLine = line.from;
+          let indent = /^\s*/.exec(line.text)[0].length;
+          let empty = indent == line.length;
+          let comment2 = line.text.slice(indent, indent + token.length) == token ? indent : -1;
+          if (indent < line.text.length && indent < minIndent)
+            minIndent = indent;
+          lines.push({ line, comment: comment2, token, indent, empty, single: false });
+        }
+        pos = line.to + 1;
+      }
+      if (minIndent < 1e9) {
+        for (let i2 = startI; i2 < lines.length; i2++)
+          if (lines[i2].indent < lines[i2].line.text.length)
+            lines[i2].indent = minIndent;
+      }
+      if (lines.length == startI + 1)
+        lines[startI].single = true;
+    }
+    if (option != 2 && lines.some((l) => l.comment < 0 && (!l.empty || l.single))) {
+      let changes = [];
+      for (let { line, token, indent, empty, single } of lines)
+        if (single || !empty)
+          changes.push({ from: line.from + indent, insert: token + " " });
+      let changeSet = state.changes(changes);
+      return { changes: changeSet, selection: state.selection.map(changeSet, 1) };
+    } else if (option != 1 && lines.some((l) => l.comment >= 0)) {
+      let changes = [];
+      for (let { line, comment: comment2, token } of lines)
+        if (comment2 >= 0) {
+          let from = line.from + comment2, to = from + token.length;
+          if (line.text[to - line.from] == " ")
+            to++;
+          changes.push({ from, to });
+        }
+      return { changes };
+    }
+    return null;
+  }
   var fromHistory = /* @__PURE__ */ Annotation.define();
   var isolateHistory = /* @__PURE__ */ Annotation.define();
   var invertedEffects = /* @__PURE__ */ Facet.define();
@@ -16193,11 +17781,11 @@ var DWCodeMirror = (() => {
       historyConfig.of(config),
       EditorView.domEventHandlers({
         beforeinput(e, view) {
-          let command = e.inputType == "historyUndo" ? undo : e.inputType == "historyRedo" ? redo : null;
-          if (!command)
+          let command2 = e.inputType == "historyUndo" ? undo : e.inputType == "historyRedo" ? redo : null;
+          if (!command2)
             return false;
           e.preventDefault();
-          return command(view);
+          return command2(view);
         }
       })
     ];
@@ -16429,6 +18017,33 @@ var DWCodeMirror = (() => {
   var cursorGroupLeft = (view) => cursorByGroup(view, !ltrAtCursor(view));
   var cursorGroupRight = (view) => cursorByGroup(view, ltrAtCursor(view));
   var segmenter = typeof Intl != "undefined" && Intl.Segmenter ? /* @__PURE__ */ new Intl.Segmenter(void 0, { granularity: "word" }) : null;
+  function interestingNode(state, node, bracketProp) {
+    if (node.type.prop(bracketProp))
+      return true;
+    let len = node.to - node.from;
+    return len && (len > 2 || /[^\s,.;:]/.test(state.sliceDoc(node.from, node.to))) || node.firstChild;
+  }
+  function moveBySyntax(state, start, forward) {
+    let pos = syntaxTree(state).resolveInner(start.head);
+    let bracketProp = forward ? NodeProp.closedBy : NodeProp.openedBy;
+    for (let at = start.head; ; ) {
+      let next = forward ? pos.childAfter(at) : pos.childBefore(at);
+      if (!next)
+        break;
+      if (interestingNode(state, next, bracketProp))
+        pos = next;
+      else
+        at = forward ? next.to : next.from;
+    }
+    let bracket2 = pos.type.prop(bracketProp), match, newPos;
+    if (bracket2 && (match = forward ? matchBrackets(state, pos.from, 1) : matchBrackets(state, pos.to, -1)) && match.matched)
+      newPos = forward ? match.end.to : match.end.from;
+    else
+      newPos = forward ? pos.to : pos.from;
+    return EditorSelection.cursor(newPos, forward ? -1 : 1);
+  }
+  var cursorSyntaxLeft = (view) => moveSel(view, (range) => moveBySyntax(view.state, range, !ltrAtCursor(view)));
+  var cursorSyntaxRight = (view) => moveSel(view, (range) => moveBySyntax(view.state, range, ltrAtCursor(view)));
   function cursorByLine(view, forward) {
     return moveSel(view, (range) => {
       if (!range.empty)
@@ -16498,6 +18113,21 @@ var DWCodeMirror = (() => {
   var cursorLineBoundaryRight = (view) => moveSel(view, (range) => moveByLineBoundary(view, range, ltrAtCursor(view)));
   var cursorLineStart = (view) => moveSel(view, (range) => view.moveToLineBoundary(range, false, false));
   var cursorLineEnd = (view) => moveSel(view, (range) => view.moveToLineBoundary(range, true, false));
+  function toMatchingBracket(state, dispatch, extend) {
+    let found = false, selection = updateSel(state.selection, (range) => {
+      let matching = matchBrackets(state, range.head, -1) || matchBrackets(state, range.head, 1) || range.head > 0 && matchBrackets(state, range.head - 1, 1) || range.head < state.doc.length && matchBrackets(state, range.head + 1, -1);
+      if (!matching || !matching.end)
+        return range;
+      found = true;
+      let head = matching.start.from == range.head ? matching.end.to : matching.end.from;
+      return extend ? EditorSelection.range(range.anchor, head) : EditorSelection.cursor(head);
+    });
+    if (!found)
+      return false;
+    dispatch(setSel(state, selection));
+    return true;
+  }
+  var cursorMatchingBracket = ({ state, dispatch }) => toMatchingBracket(state, dispatch, false);
   function extendSel(target, forward, how) {
     let selection = updateSel(target.state.selection, (range) => {
       if (range.undirectional && range.head >= range.anchor != forward)
@@ -16520,6 +18150,14 @@ var DWCodeMirror = (() => {
   }
   var selectGroupLeft = (view) => selectByGroup(view, !ltrAtCursor(view));
   var selectGroupRight = (view) => selectByGroup(view, ltrAtCursor(view));
+  var selectSyntaxLeft = (view) => {
+    let forward = !ltrAtCursor(view);
+    return extendSel(view, forward, (range) => moveBySyntax(view.state, range, forward));
+  };
+  var selectSyntaxRight = (view) => {
+    let forward = ltrAtCursor(view);
+    return extendSel(view, forward, (range) => moveBySyntax(view.state, range, forward));
+  };
   function selectByLine(view, forward) {
     return extendSel(view, forward, (range) => view.moveVertically(range, forward));
   }
@@ -16560,6 +18198,67 @@ var DWCodeMirror = (() => {
   };
   var selectAll = ({ state, dispatch }) => {
     dispatch(state.update({ selection: { anchor: 0, head: state.doc.length }, userEvent: "select" }));
+    return true;
+  };
+  var selectLine = ({ state, dispatch }) => {
+    let ranges = selectedLineBlocks(state).map(({ from, to }) => EditorSelection.undirectionalRange(from, Math.min(to + 1, state.doc.length)));
+    dispatch(state.update({ selection: EditorSelection.create(ranges), userEvent: "select" }));
+    return true;
+  };
+  var selectParentSyntax = ({ state, dispatch }) => {
+    let selection = updateSel(state.selection, (range) => {
+      let tree = syntaxTree(state), stack = tree.resolveStack(range.from, 1);
+      if (range.empty) {
+        let stackBefore = tree.resolveStack(range.from, -1);
+        if (stackBefore.node.from >= stack.node.from && stackBefore.node.to <= stack.node.to)
+          stack = stackBefore;
+      }
+      for (let cur2 = stack; cur2; cur2 = cur2.next) {
+        let { node } = cur2;
+        if ((node.from < range.from && node.to >= range.to || node.to > range.to && node.from <= range.from) && cur2.next)
+          return EditorSelection.undirectionalRange(node.from, node.to);
+      }
+      return range;
+    });
+    if (selection.eq(state.selection))
+      return false;
+    dispatch(setSel(state, selection));
+    return true;
+  };
+  function addCursorVertically(view, forward) {
+    let { state } = view, sel = state.selection, ranges = state.selection.ranges.slice();
+    for (let range of state.selection.ranges) {
+      let line = state.doc.lineAt(range.head);
+      if (forward ? line.to < view.state.doc.length : line.from > 0)
+        for (let cur2 = range; ; ) {
+          let next = view.moveVertically(cur2, forward);
+          if (next.head < line.from || next.head > line.to) {
+            if (!ranges.some((r) => r.head == next.head))
+              ranges.push(next);
+            break;
+          } else if (next.head == cur2.head) {
+            break;
+          } else {
+            cur2 = next;
+          }
+        }
+    }
+    if (ranges.length == sel.ranges.length)
+      return false;
+    view.dispatch(setSel(state, EditorSelection.create(ranges, ranges.length - 1)));
+    return true;
+  }
+  var addCursorAbove = (view) => addCursorVertically(view, false);
+  var addCursorBelow = (view) => addCursorVertically(view, true);
+  var simplifySelection = ({ state, dispatch }) => {
+    let cur2 = state.selection, selection = null;
+    if (cur2.ranges.length > 1)
+      selection = EditorSelection.create([cur2.main]);
+    else if (!cur2.main.empty)
+      selection = EditorSelection.create([EditorSelection.cursor(cur2.main.head)]);
+    if (!selection)
+      return false;
+    dispatch(setSel(state, selection));
     return true;
   };
   function deleteBy(target, by) {
@@ -16688,6 +18387,97 @@ var DWCodeMirror = (() => {
     dispatch(state.update(changes, { scrollIntoView: true, userEvent: "move.character" }));
     return true;
   };
+  function selectedLineBlocks(state) {
+    let blocks = [], upto = -1;
+    for (let range of state.selection.ranges) {
+      let startLine = state.doc.lineAt(range.from), endLine = state.doc.lineAt(range.to);
+      if (!range.empty && range.to == endLine.from)
+        endLine = state.doc.lineAt(range.to - 1);
+      if (upto >= startLine.number) {
+        let prev = blocks[blocks.length - 1];
+        prev.to = endLine.to;
+        prev.ranges.push(range);
+      } else {
+        blocks.push({ from: startLine.from, to: endLine.to, ranges: [range] });
+      }
+      upto = endLine.number + 1;
+    }
+    return blocks;
+  }
+  function moveLine(state, dispatch, forward) {
+    if (state.readOnly)
+      return false;
+    let changes = [], ranges = [];
+    for (let block of selectedLineBlocks(state)) {
+      if (forward ? block.to == state.doc.length : block.from == 0)
+        continue;
+      let nextLine = state.doc.lineAt(forward ? block.to + 1 : block.from - 1);
+      let size = nextLine.length + 1;
+      if (forward) {
+        changes.push({ from: block.to, to: nextLine.to }, { from: block.from, insert: nextLine.text + state.lineBreak });
+        for (let r of block.ranges)
+          ranges.push(EditorSelection.range(Math.min(state.doc.length, r.anchor + size), Math.min(state.doc.length, r.head + size)));
+      } else {
+        changes.push({ from: nextLine.from, to: block.from }, { from: block.to, insert: state.lineBreak + nextLine.text });
+        for (let r of block.ranges)
+          ranges.push(EditorSelection.range(r.anchor - size, r.head - size));
+      }
+    }
+    if (!changes.length)
+      return false;
+    dispatch(state.update({
+      changes,
+      scrollIntoView: true,
+      selection: EditorSelection.create(ranges, state.selection.mainIndex),
+      userEvent: "move.line"
+    }));
+    return true;
+  }
+  var moveLineUp = ({ state, dispatch }) => moveLine(state, dispatch, false);
+  var moveLineDown = ({ state, dispatch }) => moveLine(state, dispatch, true);
+  function copyLine(state, dispatch, forward) {
+    if (state.readOnly)
+      return false;
+    let changes = [];
+    for (let block of selectedLineBlocks(state)) {
+      if (forward)
+        changes.push({ from: block.from, insert: state.doc.slice(block.from, block.to) + state.lineBreak });
+      else
+        changes.push({ from: block.to, insert: state.lineBreak + state.doc.slice(block.from, block.to) });
+    }
+    let changeSet = state.changes(changes);
+    dispatch(state.update({
+      changes: changeSet,
+      selection: state.selection.map(changeSet, forward ? 1 : -1),
+      scrollIntoView: true,
+      userEvent: "input.copyline"
+    }));
+    return true;
+  }
+  var copyLineUp = ({ state, dispatch }) => copyLine(state, dispatch, false);
+  var copyLineDown = ({ state, dispatch }) => copyLine(state, dispatch, true);
+  var deleteLine = (view) => {
+    if (view.state.readOnly)
+      return false;
+    let { state } = view, changes = state.changes(selectedLineBlocks(state).map(({ from, to }) => {
+      if (from > 0)
+        from--;
+      else if (to < state.doc.length)
+        to++;
+      return { from, to };
+    }));
+    let selection = updateSel(state.selection, (range) => {
+      let dist2 = void 0;
+      if (view.lineWrapping) {
+        let block = view.lineBlockAt(range.head), pos = view.coordsAtPos(range.head, range.assoc || 1);
+        if (pos)
+          dist2 = block.bottom + view.documentTop - pos.bottom + view.defaultLineHeight / 2;
+      }
+      return view.moveVertically(range, true, dist2);
+    }).map(changes);
+    view.dispatch({ changes, selection, scrollIntoView: true, userEvent: "delete.line" });
+    return true;
+  };
   var insertNewline = ({ state, dispatch }) => {
     dispatch(state.update(state.replaceSelection(state.lineBreak), { scrollIntoView: true, userEvent: "input" }));
     return true;
@@ -16702,6 +18492,7 @@ var DWCodeMirror = (() => {
     return null;
   }
   var insertNewlineAndIndent = /* @__PURE__ */ newlineAndIndent(false);
+  var insertBlankLine = /* @__PURE__ */ newlineAndIndent(true);
   function newlineAndIndent(atEof) {
     return ({ state, dispatch }) => {
       if (state.readOnly)
@@ -16733,6 +18524,77 @@ var DWCodeMirror = (() => {
       return true;
     };
   }
+  function changeBySelectedLine(state, f) {
+    let atLine = -1;
+    return state.changeByRange((range) => {
+      let changes = [];
+      for (let pos = range.from; pos <= range.to; ) {
+        let line = state.doc.lineAt(pos);
+        if (line.number > atLine && (range.empty || range.to > line.from)) {
+          f(line, changes, range);
+          atLine = line.number;
+        }
+        pos = line.to + 1;
+      }
+      let changeSet = state.changes(changes);
+      return {
+        changes,
+        range: EditorSelection.range(changeSet.mapPos(range.anchor, 1), changeSet.mapPos(range.head, 1))
+      };
+    });
+  }
+  var indentSelection = ({ state, dispatch }) => {
+    if (state.readOnly)
+      return false;
+    let updated = /* @__PURE__ */ Object.create(null);
+    let context = new IndentContext(state, { overrideIndentation: (start) => {
+      let found = updated[start];
+      return found == null ? -1 : found;
+    } });
+    let changes = changeBySelectedLine(state, (line, changes2, range) => {
+      let indent = getIndentation(context, line.from);
+      if (indent == null)
+        return;
+      if (!/\S/.test(line.text))
+        indent = 0;
+      let cur2 = /^\s*/.exec(line.text)[0];
+      let norm = indentString(state, indent);
+      if (cur2 != norm || range.from < line.from + cur2.length) {
+        updated[line.from] = indent;
+        changes2.push({ from: line.from, to: line.from + cur2.length, insert: norm });
+      }
+    });
+    if (!changes.changes.empty)
+      dispatch(state.update(changes, { userEvent: "indent" }));
+    return true;
+  };
+  var indentMore = ({ state, dispatch }) => {
+    if (state.readOnly)
+      return false;
+    dispatch(state.update(changeBySelectedLine(state, (line, changes) => {
+      changes.push({ from: line.from, insert: state.facet(indentUnit) });
+    }), { userEvent: "input.indent" }));
+    return true;
+  };
+  var indentLess = ({ state, dispatch }) => {
+    if (state.readOnly)
+      return false;
+    dispatch(state.update(changeBySelectedLine(state, (line, changes) => {
+      let space = /^\s*/.exec(line.text)[0];
+      if (!space)
+        return;
+      let col = countColumn(space, state.tabSize), keep = 0;
+      let insert2 = indentString(state, Math.max(0, col - getIndentUnit(state)));
+      while (keep < space.length && keep < insert2.length && space.charCodeAt(keep) == insert2.charCodeAt(keep))
+        keep++;
+      changes.push({ from: line.from + keep, to: line.from + space.length, insert: insert2.slice(keep) });
+    }), { userEvent: "delete.dedent" }));
+    return true;
+  };
+  var toggleTabFocusMode = (view) => {
+    view.setTabFocusMode();
+    return true;
+  };
   var emacsStyleKeymap = [
     { key: "Ctrl-b", run: cursorCharLeft, shift: selectCharLeft, preventDefault: true },
     { key: "Ctrl-f", run: cursorCharRight, shift: selectCharRight },
@@ -16776,6 +18638,28 @@ var DWCodeMirror = (() => {
     { mac: "Mod-Backspace", run: deleteLineBoundaryBackward, preventDefault: true },
     { mac: "Mod-Delete", run: deleteLineBoundaryForward, preventDefault: true }
   ].concat(/* @__PURE__ */ emacsStyleKeymap.map((b) => ({ mac: b.key, run: b.run, shift: b.shift })));
+  var defaultKeymap = /* @__PURE__ */ [
+    { key: "Alt-ArrowLeft", mac: "Ctrl-ArrowLeft", run: cursorSyntaxLeft, shift: selectSyntaxLeft },
+    { key: "Alt-ArrowRight", mac: "Ctrl-ArrowRight", run: cursorSyntaxRight, shift: selectSyntaxRight },
+    { key: "Alt-ArrowUp", run: moveLineUp },
+    { key: "Shift-Alt-ArrowUp", run: copyLineUp },
+    { key: "Alt-ArrowDown", run: moveLineDown },
+    { key: "Shift-Alt-ArrowDown", run: copyLineDown },
+    { key: "Mod-Alt-ArrowUp", run: addCursorAbove },
+    { key: "Mod-Alt-ArrowDown", run: addCursorBelow },
+    { key: "Escape", run: simplifySelection },
+    { key: "Mod-Enter", run: insertBlankLine },
+    { key: "Alt-l", mac: "Ctrl-l", run: selectLine },
+    { key: "Mod-i", run: selectParentSyntax, preventDefault: true },
+    { key: "Mod-[", run: indentLess },
+    { key: "Mod-]", run: indentMore },
+    { key: "Mod-Alt-\\", run: indentSelection },
+    { key: "Shift-Mod-k", run: deleteLine },
+    { key: "Shift-Mod-\\", run: cursorMatchingBracket },
+    { key: "Mod-/", run: toggleComment },
+    { key: "Alt-A", mac: "Ctrl-A", run: toggleBlockComment },
+    { key: "Ctrl-m", mac: "Shift-Alt-m", run: toggleTabFocusMode }
+  ].concat(standardKeymap);
 
   // src/common.js
   var highlighter = tagHighlighter([
@@ -16785,6 +18669,9 @@ var DWCodeMirror = (() => {
     { tag: tags.comment, class: "dw-tok-comment" }
   ]);
   var mirrored = Annotation.define();
+  function nothingSelected(event, view) {
+    return view.state.selection.ranges.every((range) => range.empty);
+  }
   function createEditor(parent, options) {
     const length = options.doc.length;
     const within = (pos) => Math.max(0, Math.min(pos || 0, length));
@@ -16804,13 +18691,19 @@ var DWCodeMirror = (() => {
           ]),
           EditorView.lineWrapping,
           EditorState.tabSize.of(8),
-          syntaxHighlighting(highlighter),
+          syntaxHighlighting(options.highlighter || highlighter),
           EditorView.contentAttributes.of(options.attributes || {}),
           options.placeholder ? placeholder(options.placeholder) : [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged || !options.onChange) return;
             if (update.transactions.some((tr) => tr.annotation(mirrored))) return;
             options.onChange();
+          }),
+          // As in a textarea, Copy and Cut with nothing selected do
+          // nothing, instead of taking the whole line.
+          EditorView.domEventHandlers({
+            copy: nothingSelected,
+            cut: nothingSelected
           }),
           // Straight from the DOM event: the view's own focus updates come
           // later, which can be after the page has started to leave.
@@ -16824,6 +18717,7 @@ var DWCodeMirror = (() => {
       })
     });
     return {
+      view,
       dom: view.dom,
       value: () => view.state.doc.toString(),
       selection: () => {
@@ -16856,18 +18750,3432 @@ var DWCodeMirror = (() => {
     };
   }
 
+  // node_modules/@codemirror/legacy-modes/mode/css.js
+  function mkCSS(parserConfig) {
+    parserConfig = { ...defaults, ...parserConfig };
+    var inline = parserConfig.inline;
+    var tokenHooks = parserConfig.tokenHooks, documentTypes2 = parserConfig.documentTypes || {}, mediaTypes2 = parserConfig.mediaTypes || {}, mediaFeatures2 = parserConfig.mediaFeatures || {}, mediaValueKeywords2 = parserConfig.mediaValueKeywords || {}, propertyKeywords2 = parserConfig.propertyKeywords || {}, nonStandardPropertyKeywords2 = parserConfig.nonStandardPropertyKeywords || {}, fontProperties2 = parserConfig.fontProperties || {}, counterDescriptors2 = parserConfig.counterDescriptors || {}, colorKeywords2 = parserConfig.colorKeywords || {}, valueKeywords2 = parserConfig.valueKeywords || {}, allowNested = parserConfig.allowNested, lineComment = parserConfig.lineComment, supportsAtComponent = parserConfig.supportsAtComponent === true, highlightNonStandardPropertyKeywords = parserConfig.highlightNonStandardPropertyKeywords !== false;
+    var type, override;
+    function ret(style, tp) {
+      type = tp;
+      return style;
+    }
+    function tokenBase(stream, state) {
+      var ch = stream.next();
+      if (tokenHooks[ch]) {
+        var result = tokenHooks[ch](stream, state);
+        if (result !== false) return result;
+      }
+      if (ch == "@") {
+        stream.eatWhile(/[\w\\\-]/);
+        return ret("def", stream.current());
+      } else if (ch == "=" || (ch == "~" || ch == "|") && stream.eat("=")) {
+        return ret(null, "compare");
+      } else if (ch == '"' || ch == "'") {
+        state.tokenize = tokenString(ch);
+        return state.tokenize(stream, state);
+      } else if (ch == "#") {
+        stream.eatWhile(/[\w\\\-]/);
+        return ret("atom", "hash");
+      } else if (ch == "!") {
+        stream.match(/^\s*\w*/);
+        return ret("keyword", "important");
+      } else if (/\d/.test(ch) || ch == "." && stream.eat(/\d/)) {
+        stream.eatWhile(/[\w.%]/);
+        return ret("number", "unit");
+      } else if (ch === "-") {
+        if (/[\d.]/.test(stream.peek())) {
+          stream.eatWhile(/[\w.%]/);
+          return ret("number", "unit");
+        } else if (stream.match(/^-[\w\\\-]*/)) {
+          stream.eatWhile(/[\w\\\-]/);
+          if (stream.match(/^\s*:/, false))
+            return ret("def", "variable-definition");
+          return ret("variableName", "variable");
+        } else if (stream.match(/^\w+-/)) {
+          return ret("meta", "meta");
+        }
+      } else if (/[,+>*\/]/.test(ch)) {
+        return ret(null, "select-op");
+      } else if (ch == "." && stream.match(/^-?[_a-z][_a-z0-9-]*/i)) {
+        return ret("qualifier", "qualifier");
+      } else if (/[:;{}\[\]\(\)]/.test(ch)) {
+        return ret(null, ch);
+      } else if (stream.match(/^[\w-.]+(?=\()/)) {
+        if (/^(url(-prefix)?|domain|regexp)$/i.test(stream.current())) {
+          state.tokenize = tokenParenthesized;
+        }
+        return ret("variableName.function", "variable");
+      } else if (/[\w\\\-]/.test(ch)) {
+        stream.eatWhile(/[\w\\\-]/);
+        return ret("property", "word");
+      } else {
+        return ret(null, null);
+      }
+    }
+    function tokenString(quote) {
+      return function(stream, state) {
+        var escaped = false, ch;
+        while ((ch = stream.next()) != null) {
+          if (ch == quote && !escaped) {
+            if (quote == ")") stream.backUp(1);
+            break;
+          }
+          escaped = !escaped && ch == "\\";
+        }
+        if (ch == quote || !escaped && quote != ")") state.tokenize = null;
+        return ret("string", "string");
+      };
+    }
+    function tokenParenthesized(stream, state) {
+      stream.next();
+      if (!stream.match(/^\s*[\"\')]/, false))
+        state.tokenize = tokenString(")");
+      else
+        state.tokenize = null;
+      return ret(null, "(");
+    }
+    function Context(type2, indent, prev) {
+      this.type = type2;
+      this.indent = indent;
+      this.prev = prev;
+    }
+    function pushContext(state, stream, type2, indent) {
+      state.context = new Context(type2, stream.indentation() + (indent === false ? 0 : stream.indentUnit), state.context);
+      return type2;
+    }
+    function popContext(state) {
+      if (state.context.prev)
+        state.context = state.context.prev;
+      return state.context.type;
+    }
+    function pass(type2, stream, state) {
+      return states[state.context.type](type2, stream, state);
+    }
+    function popAndPass(type2, stream, state, n) {
+      for (var i2 = n || 1; i2 > 0; i2--)
+        state.context = state.context.prev;
+      return pass(type2, stream, state);
+    }
+    function wordAsValue(stream) {
+      var word = stream.current().toLowerCase();
+      if (valueKeywords2.hasOwnProperty(word))
+        override = "atom";
+      else if (colorKeywords2.hasOwnProperty(word))
+        override = "keyword";
+      else
+        override = "variable";
+    }
+    var states = {};
+    states.top = function(type2, stream, state) {
+      if (type2 == "{") {
+        return pushContext(state, stream, "block");
+      } else if (type2 == "}" && state.context.prev) {
+        return popContext(state);
+      } else if (supportsAtComponent && /@component/i.test(type2)) {
+        return pushContext(state, stream, "atComponentBlock");
+      } else if (/^@(-moz-)?document$/i.test(type2)) {
+        return pushContext(state, stream, "documentTypes");
+      } else if (/^@(media|supports|(-moz-)?document|import)$/i.test(type2)) {
+        return pushContext(state, stream, "atBlock");
+      } else if (/^@(font-face|counter-style)/i.test(type2)) {
+        state.stateArg = type2;
+        return "restricted_atBlock_before";
+      } else if (/^@(-(moz|ms|o|webkit)-)?keyframes$/i.test(type2)) {
+        return "keyframes";
+      } else if (type2 && type2.charAt(0) == "@") {
+        return pushContext(state, stream, "at");
+      } else if (type2 == "hash") {
+        override = "builtin";
+      } else if (type2 == "word") {
+        override = "tag";
+      } else if (type2 == "variable-definition") {
+        return "maybeprop";
+      } else if (type2 == "interpolation") {
+        return pushContext(state, stream, "interpolation");
+      } else if (type2 == ":") {
+        return "pseudo";
+      } else if (allowNested && type2 == "(") {
+        return pushContext(state, stream, "parens");
+      }
+      return state.context.type;
+    };
+    states.block = function(type2, stream, state) {
+      if (type2 == "word") {
+        var word = stream.current().toLowerCase();
+        if (propertyKeywords2.hasOwnProperty(word)) {
+          override = "property";
+          return "maybeprop";
+        } else if (nonStandardPropertyKeywords2.hasOwnProperty(word)) {
+          override = highlightNonStandardPropertyKeywords ? "string.special" : "property";
+          return "maybeprop";
+        } else if (allowNested) {
+          override = stream.match(/^\s*:(?:\s|$)/, false) ? "property" : "tag";
+          return "block";
+        } else {
+          override = "error";
+          return "maybeprop";
+        }
+      } else if (type2 == "meta") {
+        return "block";
+      } else if (!allowNested && (type2 == "hash" || type2 == "qualifier")) {
+        override = "error";
+        return "block";
+      } else {
+        return states.top(type2, stream, state);
+      }
+    };
+    states.maybeprop = function(type2, stream, state) {
+      if (type2 == ":") return pushContext(state, stream, "prop");
+      return pass(type2, stream, state);
+    };
+    states.prop = function(type2, stream, state) {
+      if (type2 == ";") return popContext(state);
+      if (type2 == "{" && allowNested) return pushContext(state, stream, "propBlock");
+      if (type2 == "}" || type2 == "{") return popAndPass(type2, stream, state);
+      if (type2 == "(") return pushContext(state, stream, "parens");
+      if (type2 == "hash" && !/^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(stream.current())) {
+        override = "error";
+      } else if (type2 == "word") {
+        wordAsValue(stream);
+      } else if (type2 == "interpolation") {
+        return pushContext(state, stream, "interpolation");
+      }
+      return "prop";
+    };
+    states.propBlock = function(type2, _stream, state) {
+      if (type2 == "}") return popContext(state);
+      if (type2 == "word") {
+        override = "property";
+        return "maybeprop";
+      }
+      return state.context.type;
+    };
+    states.parens = function(type2, stream, state) {
+      if (type2 == "{" || type2 == "}") return popAndPass(type2, stream, state);
+      if (type2 == ")") return popContext(state);
+      if (type2 == "(") return pushContext(state, stream, "parens");
+      if (type2 == "interpolation") return pushContext(state, stream, "interpolation");
+      if (type2 == "word") wordAsValue(stream);
+      return "parens";
+    };
+    states.pseudo = function(type2, stream, state) {
+      if (type2 == "meta") return "pseudo";
+      if (type2 == "word") {
+        override = "variableName.constant";
+        return state.context.type;
+      }
+      return pass(type2, stream, state);
+    };
+    states.documentTypes = function(type2, stream, state) {
+      if (type2 == "word" && documentTypes2.hasOwnProperty(stream.current())) {
+        override = "tag";
+        return state.context.type;
+      } else {
+        return states.atBlock(type2, stream, state);
+      }
+    };
+    states.atBlock = function(type2, stream, state) {
+      if (type2 == "(") return pushContext(state, stream, "atBlock_parens");
+      if (type2 == "}" || type2 == ";") return popAndPass(type2, stream, state);
+      if (type2 == "{") return popContext(state) && pushContext(state, stream, allowNested ? "block" : "top");
+      if (type2 == "interpolation") return pushContext(state, stream, "interpolation");
+      if (type2 == "word") {
+        var word = stream.current().toLowerCase();
+        if (word == "only" || word == "not" || word == "and" || word == "or")
+          override = "keyword";
+        else if (mediaTypes2.hasOwnProperty(word))
+          override = "attribute";
+        else if (mediaFeatures2.hasOwnProperty(word))
+          override = "property";
+        else if (mediaValueKeywords2.hasOwnProperty(word))
+          override = "keyword";
+        else if (propertyKeywords2.hasOwnProperty(word))
+          override = "property";
+        else if (nonStandardPropertyKeywords2.hasOwnProperty(word))
+          override = highlightNonStandardPropertyKeywords ? "string.special" : "property";
+        else if (valueKeywords2.hasOwnProperty(word))
+          override = "atom";
+        else if (colorKeywords2.hasOwnProperty(word))
+          override = "keyword";
+        else
+          override = "error";
+      }
+      return state.context.type;
+    };
+    states.atComponentBlock = function(type2, stream, state) {
+      if (type2 == "}")
+        return popAndPass(type2, stream, state);
+      if (type2 == "{")
+        return popContext(state) && pushContext(state, stream, allowNested ? "block" : "top", false);
+      if (type2 == "word")
+        override = "error";
+      return state.context.type;
+    };
+    states.atBlock_parens = function(type2, stream, state) {
+      if (type2 == ")") return popContext(state);
+      if (type2 == "{" || type2 == "}") return popAndPass(type2, stream, state, 2);
+      return states.atBlock(type2, stream, state);
+    };
+    states.restricted_atBlock_before = function(type2, stream, state) {
+      if (type2 == "{")
+        return pushContext(state, stream, "restricted_atBlock");
+      if (type2 == "word" && state.stateArg == "@counter-style") {
+        override = "variable";
+        return "restricted_atBlock_before";
+      }
+      return pass(type2, stream, state);
+    };
+    states.restricted_atBlock = function(type2, stream, state) {
+      if (type2 == "}") {
+        state.stateArg = null;
+        return popContext(state);
+      }
+      if (type2 == "word") {
+        if (state.stateArg == "@font-face" && !fontProperties2.hasOwnProperty(stream.current().toLowerCase()) || state.stateArg == "@counter-style" && !counterDescriptors2.hasOwnProperty(stream.current().toLowerCase()))
+          override = "error";
+        else
+          override = "property";
+        return "maybeprop";
+      }
+      return "restricted_atBlock";
+    };
+    states.keyframes = function(type2, stream, state) {
+      if (type2 == "word") {
+        override = "variable";
+        return "keyframes";
+      }
+      if (type2 == "{") return pushContext(state, stream, "top");
+      return pass(type2, stream, state);
+    };
+    states.at = function(type2, stream, state) {
+      if (type2 == ";") return popContext(state);
+      if (type2 == "{" || type2 == "}") return popAndPass(type2, stream, state);
+      if (type2 == "word") override = "tag";
+      else if (type2 == "hash") override = "builtin";
+      return "at";
+    };
+    states.interpolation = function(type2, stream, state) {
+      if (type2 == "}") return popContext(state);
+      if (type2 == "{" || type2 == ";") return popAndPass(type2, stream, state);
+      if (type2 == "word") override = "variable";
+      else if (type2 != "variable" && type2 != "(" && type2 != ")") override = "error";
+      return "interpolation";
+    };
+    return {
+      name: parserConfig.name,
+      startState: function() {
+        return {
+          tokenize: null,
+          state: inline ? "block" : "top",
+          stateArg: null,
+          context: new Context(inline ? "block" : "top", 0, null)
+        };
+      },
+      token: function(stream, state) {
+        if (!state.tokenize && stream.eatSpace()) return null;
+        var style = (state.tokenize || tokenBase)(stream, state);
+        if (style && typeof style == "object") {
+          type = style[1];
+          style = style[0];
+        }
+        override = style;
+        if (type != "comment")
+          state.state = states[state.state](type, stream, state);
+        return override;
+      },
+      indent: function(state, textAfter, iCx) {
+        var cx = state.context, ch = textAfter && textAfter.charAt(0);
+        var indent = cx.indent;
+        if (cx.type == "prop" && (ch == "}" || ch == ")")) cx = cx.prev;
+        if (cx.prev) {
+          if (ch == "}" && (cx.type == "block" || cx.type == "top" || cx.type == "interpolation" || cx.type == "restricted_atBlock")) {
+            cx = cx.prev;
+            indent = cx.indent;
+          } else if (ch == ")" && (cx.type == "parens" || cx.type == "atBlock_parens") || ch == "{" && (cx.type == "at" || cx.type == "atBlock")) {
+            indent = Math.max(0, cx.indent - iCx.unit);
+          }
+        }
+        return indent;
+      },
+      languageData: {
+        indentOnInput: /^\s*\}$/,
+        commentTokens: { line: lineComment, block: { open: "/*", close: "*/" } },
+        autocomplete: allWords
+      }
+    };
+  }
+  function keySet(array) {
+    var keys = {};
+    for (var i2 = 0; i2 < array.length; ++i2) {
+      keys[array[i2].toLowerCase()] = true;
+    }
+    return keys;
+  }
+  var documentTypes_ = [
+    "domain",
+    "regexp",
+    "url",
+    "url-prefix"
+  ];
+  var documentTypes = keySet(documentTypes_);
+  var mediaTypes_ = [
+    "all",
+    "aural",
+    "braille",
+    "handheld",
+    "print",
+    "projection",
+    "screen",
+    "tty",
+    "tv",
+    "embossed"
+  ];
+  var mediaTypes = keySet(mediaTypes_);
+  var mediaFeatures_ = [
+    "width",
+    "min-width",
+    "max-width",
+    "height",
+    "min-height",
+    "max-height",
+    "device-width",
+    "min-device-width",
+    "max-device-width",
+    "device-height",
+    "min-device-height",
+    "max-device-height",
+    "aspect-ratio",
+    "min-aspect-ratio",
+    "max-aspect-ratio",
+    "device-aspect-ratio",
+    "min-device-aspect-ratio",
+    "max-device-aspect-ratio",
+    "color",
+    "min-color",
+    "max-color",
+    "color-index",
+    "min-color-index",
+    "max-color-index",
+    "monochrome",
+    "min-monochrome",
+    "max-monochrome",
+    "resolution",
+    "min-resolution",
+    "max-resolution",
+    "scan",
+    "grid",
+    "orientation",
+    "device-pixel-ratio",
+    "min-device-pixel-ratio",
+    "max-device-pixel-ratio",
+    "pointer",
+    "any-pointer",
+    "hover",
+    "any-hover",
+    "prefers-color-scheme",
+    "dynamic-range",
+    "video-dynamic-range"
+  ];
+  var mediaFeatures = keySet(mediaFeatures_);
+  var mediaValueKeywords_ = [
+    "landscape",
+    "portrait",
+    "none",
+    "coarse",
+    "fine",
+    "on-demand",
+    "hover",
+    "interlace",
+    "progressive",
+    "dark",
+    "light",
+    "standard",
+    "high"
+  ];
+  var mediaValueKeywords = keySet(mediaValueKeywords_);
+  var propertyKeywords_ = [
+    "align-content",
+    "align-items",
+    "align-self",
+    "alignment-adjust",
+    "alignment-baseline",
+    "all",
+    "anchor-point",
+    "animation",
+    "animation-delay",
+    "animation-direction",
+    "animation-duration",
+    "animation-fill-mode",
+    "animation-iteration-count",
+    "animation-name",
+    "animation-play-state",
+    "animation-timing-function",
+    "appearance",
+    "azimuth",
+    "backdrop-filter",
+    "backface-visibility",
+    "background",
+    "background-attachment",
+    "background-blend-mode",
+    "background-clip",
+    "background-color",
+    "background-image",
+    "background-origin",
+    "background-position",
+    "background-position-x",
+    "background-position-y",
+    "background-repeat",
+    "background-size",
+    "baseline-shift",
+    "binding",
+    "bleed",
+    "block-size",
+    "bookmark-label",
+    "bookmark-level",
+    "bookmark-state",
+    "bookmark-target",
+    "border",
+    "border-bottom",
+    "border-bottom-color",
+    "border-bottom-left-radius",
+    "border-bottom-right-radius",
+    "border-bottom-style",
+    "border-bottom-width",
+    "border-collapse",
+    "border-color",
+    "border-image",
+    "border-image-outset",
+    "border-image-repeat",
+    "border-image-slice",
+    "border-image-source",
+    "border-image-width",
+    "border-left",
+    "border-left-color",
+    "border-left-style",
+    "border-left-width",
+    "border-radius",
+    "border-right",
+    "border-right-color",
+    "border-right-style",
+    "border-right-width",
+    "border-spacing",
+    "border-style",
+    "border-top",
+    "border-top-color",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-top-style",
+    "border-top-width",
+    "border-width",
+    "bottom",
+    "box-decoration-break",
+    "box-shadow",
+    "box-sizing",
+    "break-after",
+    "break-before",
+    "break-inside",
+    "caption-side",
+    "caret-color",
+    "clear",
+    "clip",
+    "color",
+    "color-profile",
+    "column-count",
+    "column-fill",
+    "column-gap",
+    "column-rule",
+    "column-rule-color",
+    "column-rule-style",
+    "column-rule-width",
+    "column-span",
+    "column-width",
+    "columns",
+    "contain",
+    "content",
+    "counter-increment",
+    "counter-reset",
+    "crop",
+    "cue",
+    "cue-after",
+    "cue-before",
+    "cursor",
+    "direction",
+    "display",
+    "dominant-baseline",
+    "drop-initial-after-adjust",
+    "drop-initial-after-align",
+    "drop-initial-before-adjust",
+    "drop-initial-before-align",
+    "drop-initial-size",
+    "drop-initial-value",
+    "elevation",
+    "empty-cells",
+    "fit",
+    "fit-content",
+    "fit-position",
+    "flex",
+    "flex-basis",
+    "flex-direction",
+    "flex-flow",
+    "flex-grow",
+    "flex-shrink",
+    "flex-wrap",
+    "float",
+    "float-offset",
+    "flow-from",
+    "flow-into",
+    "font",
+    "font-family",
+    "font-feature-settings",
+    "font-kerning",
+    "font-language-override",
+    "font-optical-sizing",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-synthesis",
+    "font-variant",
+    "font-variant-alternates",
+    "font-variant-caps",
+    "font-variant-east-asian",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-position",
+    "font-variation-settings",
+    "font-weight",
+    "gap",
+    "grid",
+    "grid-area",
+    "grid-auto-columns",
+    "grid-auto-flow",
+    "grid-auto-rows",
+    "grid-column",
+    "grid-column-end",
+    "grid-column-gap",
+    "grid-column-start",
+    "grid-gap",
+    "grid-row",
+    "grid-row-end",
+    "grid-row-gap",
+    "grid-row-start",
+    "grid-template",
+    "grid-template-areas",
+    "grid-template-columns",
+    "grid-template-rows",
+    "hanging-punctuation",
+    "height",
+    "hyphens",
+    "icon",
+    "image-orientation",
+    "image-rendering",
+    "image-resolution",
+    "inline-box-align",
+    "inset",
+    "inset-block",
+    "inset-block-end",
+    "inset-block-start",
+    "inset-inline",
+    "inset-inline-end",
+    "inset-inline-start",
+    "isolation",
+    "justify-content",
+    "justify-items",
+    "justify-self",
+    "left",
+    "letter-spacing",
+    "line-break",
+    "line-height",
+    "line-height-step",
+    "line-stacking",
+    "line-stacking-ruby",
+    "line-stacking-shift",
+    "line-stacking-strategy",
+    "list-style",
+    "list-style-image",
+    "list-style-position",
+    "list-style-type",
+    "margin",
+    "margin-bottom",
+    "margin-left",
+    "margin-right",
+    "margin-top",
+    "marks",
+    "marquee-direction",
+    "marquee-loop",
+    "marquee-play-count",
+    "marquee-speed",
+    "marquee-style",
+    "mask-clip",
+    "mask-composite",
+    "mask-image",
+    "mask-mode",
+    "mask-origin",
+    "mask-position",
+    "mask-repeat",
+    "mask-size",
+    "mask-type",
+    "max-block-size",
+    "max-height",
+    "max-inline-size",
+    "max-width",
+    "min-block-size",
+    "min-height",
+    "min-inline-size",
+    "min-width",
+    "mix-blend-mode",
+    "move-to",
+    "nav-down",
+    "nav-index",
+    "nav-left",
+    "nav-right",
+    "nav-up",
+    "object-fit",
+    "object-position",
+    "offset",
+    "offset-anchor",
+    "offset-distance",
+    "offset-path",
+    "offset-position",
+    "offset-rotate",
+    "opacity",
+    "order",
+    "orphans",
+    "outline",
+    "outline-color",
+    "outline-offset",
+    "outline-style",
+    "outline-width",
+    "overflow",
+    "overflow-style",
+    "overflow-wrap",
+    "overflow-x",
+    "overflow-y",
+    "padding",
+    "padding-bottom",
+    "padding-left",
+    "padding-right",
+    "padding-top",
+    "page",
+    "page-break-after",
+    "page-break-before",
+    "page-break-inside",
+    "page-policy",
+    "pause",
+    "pause-after",
+    "pause-before",
+    "perspective",
+    "perspective-origin",
+    "pitch",
+    "pitch-range",
+    "place-content",
+    "place-items",
+    "place-self",
+    "play-during",
+    "position",
+    "presentation-level",
+    "punctuation-trim",
+    "quotes",
+    "region-break-after",
+    "region-break-before",
+    "region-break-inside",
+    "region-fragment",
+    "rendering-intent",
+    "resize",
+    "rest",
+    "rest-after",
+    "rest-before",
+    "richness",
+    "right",
+    "rotate",
+    "rotation",
+    "rotation-point",
+    "row-gap",
+    "ruby-align",
+    "ruby-overhang",
+    "ruby-position",
+    "ruby-span",
+    "scale",
+    "scroll-behavior",
+    "scroll-margin",
+    "scroll-margin-block",
+    "scroll-margin-block-end",
+    "scroll-margin-block-start",
+    "scroll-margin-bottom",
+    "scroll-margin-inline",
+    "scroll-margin-inline-end",
+    "scroll-margin-inline-start",
+    "scroll-margin-left",
+    "scroll-margin-right",
+    "scroll-margin-top",
+    "scroll-padding",
+    "scroll-padding-block",
+    "scroll-padding-block-end",
+    "scroll-padding-block-start",
+    "scroll-padding-bottom",
+    "scroll-padding-inline",
+    "scroll-padding-inline-end",
+    "scroll-padding-inline-start",
+    "scroll-padding-left",
+    "scroll-padding-right",
+    "scroll-padding-top",
+    "scroll-snap-align",
+    "scroll-snap-type",
+    "shape-image-threshold",
+    "shape-inside",
+    "shape-margin",
+    "shape-outside",
+    "size",
+    "speak",
+    "speak-as",
+    "speak-header",
+    "speak-numeral",
+    "speak-punctuation",
+    "speech-rate",
+    "stress",
+    "string-set",
+    "tab-size",
+    "table-layout",
+    "target",
+    "target-name",
+    "target-new",
+    "target-position",
+    "text-align",
+    "text-align-last",
+    "text-combine-upright",
+    "text-decoration",
+    "text-decoration-color",
+    "text-decoration-line",
+    "text-decoration-skip",
+    "text-decoration-skip-ink",
+    "text-decoration-style",
+    "text-emphasis",
+    "text-emphasis-color",
+    "text-emphasis-position",
+    "text-emphasis-style",
+    "text-height",
+    "text-indent",
+    "text-justify",
+    "text-orientation",
+    "text-outline",
+    "text-overflow",
+    "text-rendering",
+    "text-shadow",
+    "text-size-adjust",
+    "text-space-collapse",
+    "text-transform",
+    "text-underline-position",
+    "text-wrap",
+    "top",
+    "touch-action",
+    "transform",
+    "transform-origin",
+    "transform-style",
+    "transition",
+    "transition-delay",
+    "transition-duration",
+    "transition-property",
+    "transition-timing-function",
+    "translate",
+    "unicode-bidi",
+    "user-select",
+    "vertical-align",
+    "visibility",
+    "voice-balance",
+    "voice-duration",
+    "voice-family",
+    "voice-pitch",
+    "voice-range",
+    "voice-rate",
+    "voice-stress",
+    "voice-volume",
+    "volume",
+    "white-space",
+    "widows",
+    "width",
+    "will-change",
+    "word-break",
+    "word-spacing",
+    "word-wrap",
+    "writing-mode",
+    "z-index",
+    // SVG-specific
+    "clip-path",
+    "clip-rule",
+    "mask",
+    "enable-background",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+    "stop-color",
+    "stop-opacity",
+    "pointer-events",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "color-rendering",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "image-rendering",
+    "marker",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "paint-order",
+    "shape-rendering",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-rendering",
+    "baseline-shift",
+    "dominant-baseline",
+    "glyph-orientation-horizontal",
+    "glyph-orientation-vertical",
+    "text-anchor",
+    "writing-mode"
+  ];
+  var propertyKeywords = keySet(propertyKeywords_);
+  var nonStandardPropertyKeywords_ = [
+    "accent-color",
+    "aspect-ratio",
+    "border-block",
+    "border-block-color",
+    "border-block-end",
+    "border-block-end-color",
+    "border-block-end-style",
+    "border-block-end-width",
+    "border-block-start",
+    "border-block-start-color",
+    "border-block-start-style",
+    "border-block-start-width",
+    "border-block-style",
+    "border-block-width",
+    "border-inline",
+    "border-inline-color",
+    "border-inline-end",
+    "border-inline-end-color",
+    "border-inline-end-style",
+    "border-inline-end-width",
+    "border-inline-start",
+    "border-inline-start-color",
+    "border-inline-start-style",
+    "border-inline-start-width",
+    "border-inline-style",
+    "border-inline-width",
+    "content-visibility",
+    "margin-block",
+    "margin-block-end",
+    "margin-block-start",
+    "margin-inline",
+    "margin-inline-end",
+    "margin-inline-start",
+    "overflow-anchor",
+    "overscroll-behavior",
+    "padding-block",
+    "padding-block-end",
+    "padding-block-start",
+    "padding-inline",
+    "padding-inline-end",
+    "padding-inline-start",
+    "scroll-snap-stop",
+    "scrollbar-3d-light-color",
+    "scrollbar-arrow-color",
+    "scrollbar-base-color",
+    "scrollbar-dark-shadow-color",
+    "scrollbar-face-color",
+    "scrollbar-highlight-color",
+    "scrollbar-shadow-color",
+    "scrollbar-track-color",
+    "searchfield-cancel-button",
+    "searchfield-decoration",
+    "searchfield-results-button",
+    "searchfield-results-decoration",
+    "shape-inside",
+    "zoom"
+  ];
+  var nonStandardPropertyKeywords = keySet(nonStandardPropertyKeywords_);
+  var fontProperties_ = [
+    "font-display",
+    "font-family",
+    "src",
+    "unicode-range",
+    "font-variant",
+    "font-feature-settings",
+    "font-stretch",
+    "font-weight",
+    "font-style"
+  ];
+  var fontProperties = keySet(fontProperties_);
+  var counterDescriptors_ = [
+    "additive-symbols",
+    "fallback",
+    "negative",
+    "pad",
+    "prefix",
+    "range",
+    "speak-as",
+    "suffix",
+    "symbols",
+    "system"
+  ];
+  var counterDescriptors = keySet(counterDescriptors_);
+  var colorKeywords_ = [
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "grey",
+    "green",
+    "greenyellow",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen"
+  ];
+  var colorKeywords = keySet(colorKeywords_);
+  var valueKeywords_ = [
+    "above",
+    "absolute",
+    "activeborder",
+    "additive",
+    "activecaption",
+    "afar",
+    "after-white-space",
+    "ahead",
+    "alias",
+    "all",
+    "all-scroll",
+    "alphabetic",
+    "alternate",
+    "always",
+    "amharic",
+    "amharic-abegede",
+    "antialiased",
+    "appworkspace",
+    "arabic-indic",
+    "armenian",
+    "asterisks",
+    "attr",
+    "auto",
+    "auto-flow",
+    "avoid",
+    "avoid-column",
+    "avoid-page",
+    "avoid-region",
+    "axis-pan",
+    "background",
+    "backwards",
+    "baseline",
+    "below",
+    "bidi-override",
+    "binary",
+    "bengali",
+    "blink",
+    "block",
+    "block-axis",
+    "blur",
+    "bold",
+    "bolder",
+    "border",
+    "border-box",
+    "both",
+    "bottom",
+    "break",
+    "break-all",
+    "break-word",
+    "brightness",
+    "bullets",
+    "button",
+    "buttonface",
+    "buttonhighlight",
+    "buttonshadow",
+    "buttontext",
+    "calc",
+    "cambodian",
+    "capitalize",
+    "caps-lock-indicator",
+    "caption",
+    "captiontext",
+    "caret",
+    "cell",
+    "center",
+    "checkbox",
+    "circle",
+    "cjk-decimal",
+    "cjk-earthly-branch",
+    "cjk-heavenly-stem",
+    "cjk-ideographic",
+    "clear",
+    "clip",
+    "close-quote",
+    "col-resize",
+    "collapse",
+    "color",
+    "color-burn",
+    "color-dodge",
+    "column",
+    "column-reverse",
+    "compact",
+    "condensed",
+    "conic-gradient",
+    "contain",
+    "content",
+    "contents",
+    "content-box",
+    "context-menu",
+    "continuous",
+    "contrast",
+    "copy",
+    "counter",
+    "counters",
+    "cover",
+    "crop",
+    "cross",
+    "crosshair",
+    "cubic-bezier",
+    "currentcolor",
+    "cursive",
+    "cyclic",
+    "darken",
+    "dashed",
+    "decimal",
+    "decimal-leading-zero",
+    "default",
+    "default-button",
+    "dense",
+    "destination-atop",
+    "destination-in",
+    "destination-out",
+    "destination-over",
+    "devanagari",
+    "difference",
+    "disc",
+    "discard",
+    "disclosure-closed",
+    "disclosure-open",
+    "document",
+    "dot-dash",
+    "dot-dot-dash",
+    "dotted",
+    "double",
+    "down",
+    "drop-shadow",
+    "e-resize",
+    "ease",
+    "ease-in",
+    "ease-in-out",
+    "ease-out",
+    "element",
+    "ellipse",
+    "ellipsis",
+    "embed",
+    "end",
+    "ethiopic",
+    "ethiopic-abegede",
+    "ethiopic-abegede-am-et",
+    "ethiopic-abegede-gez",
+    "ethiopic-abegede-ti-er",
+    "ethiopic-abegede-ti-et",
+    "ethiopic-halehame-aa-er",
+    "ethiopic-halehame-aa-et",
+    "ethiopic-halehame-am-et",
+    "ethiopic-halehame-gez",
+    "ethiopic-halehame-om-et",
+    "ethiopic-halehame-sid-et",
+    "ethiopic-halehame-so-et",
+    "ethiopic-halehame-ti-er",
+    "ethiopic-halehame-ti-et",
+    "ethiopic-halehame-tig",
+    "ethiopic-numeric",
+    "ew-resize",
+    "exclusion",
+    "expanded",
+    "extends",
+    "extra-condensed",
+    "extra-expanded",
+    "fantasy",
+    "fast",
+    "fill",
+    "fill-box",
+    "fixed",
+    "flat",
+    "flex",
+    "flex-end",
+    "flex-start",
+    "footnotes",
+    "forwards",
+    "from",
+    "geometricPrecision",
+    "georgian",
+    "grayscale",
+    "graytext",
+    "grid",
+    "groove",
+    "gujarati",
+    "gurmukhi",
+    "hand",
+    "hangul",
+    "hangul-consonant",
+    "hard-light",
+    "hebrew",
+    "help",
+    "hidden",
+    "hide",
+    "higher",
+    "highlight",
+    "highlighttext",
+    "hiragana",
+    "hiragana-iroha",
+    "horizontal",
+    "hsl",
+    "hsla",
+    "hue",
+    "hue-rotate",
+    "icon",
+    "ignore",
+    "inactiveborder",
+    "inactivecaption",
+    "inactivecaptiontext",
+    "infinite",
+    "infobackground",
+    "infotext",
+    "inherit",
+    "initial",
+    "inline",
+    "inline-axis",
+    "inline-block",
+    "inline-flex",
+    "inline-grid",
+    "inline-table",
+    "inset",
+    "inside",
+    "intrinsic",
+    "invert",
+    "italic",
+    "japanese-formal",
+    "japanese-informal",
+    "justify",
+    "kannada",
+    "katakana",
+    "katakana-iroha",
+    "keep-all",
+    "khmer",
+    "korean-hangul-formal",
+    "korean-hanja-formal",
+    "korean-hanja-informal",
+    "landscape",
+    "lao",
+    "large",
+    "larger",
+    "left",
+    "level",
+    "lighter",
+    "lighten",
+    "line-through",
+    "linear",
+    "linear-gradient",
+    "lines",
+    "list-item",
+    "listbox",
+    "listitem",
+    "local",
+    "logical",
+    "loud",
+    "lower",
+    "lower-alpha",
+    "lower-armenian",
+    "lower-greek",
+    "lower-hexadecimal",
+    "lower-latin",
+    "lower-norwegian",
+    "lower-roman",
+    "lowercase",
+    "ltr",
+    "luminosity",
+    "malayalam",
+    "manipulation",
+    "match",
+    "matrix",
+    "matrix3d",
+    "media-play-button",
+    "media-slider",
+    "media-sliderthumb",
+    "media-volume-slider",
+    "media-volume-sliderthumb",
+    "medium",
+    "menu",
+    "menulist",
+    "menulist-button",
+    "menutext",
+    "message-box",
+    "middle",
+    "min-intrinsic",
+    "mix",
+    "mongolian",
+    "monospace",
+    "move",
+    "multiple",
+    "multiple_mask_images",
+    "multiply",
+    "myanmar",
+    "n-resize",
+    "narrower",
+    "ne-resize",
+    "nesw-resize",
+    "no-close-quote",
+    "no-drop",
+    "no-open-quote",
+    "no-repeat",
+    "none",
+    "normal",
+    "not-allowed",
+    "nowrap",
+    "ns-resize",
+    "numbers",
+    "numeric",
+    "nw-resize",
+    "nwse-resize",
+    "oblique",
+    "octal",
+    "opacity",
+    "open-quote",
+    "optimizeLegibility",
+    "optimizeSpeed",
+    "oriya",
+    "oromo",
+    "outset",
+    "outside",
+    "outside-shape",
+    "overlay",
+    "overline",
+    "padding",
+    "padding-box",
+    "painted",
+    "page",
+    "paused",
+    "persian",
+    "perspective",
+    "pinch-zoom",
+    "plus-darker",
+    "plus-lighter",
+    "pointer",
+    "polygon",
+    "portrait",
+    "pre",
+    "pre-line",
+    "pre-wrap",
+    "preserve-3d",
+    "progress",
+    "push-button",
+    "radial-gradient",
+    "radio",
+    "read-only",
+    "read-write",
+    "read-write-plaintext-only",
+    "rectangle",
+    "region",
+    "relative",
+    "repeat",
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+    "repeating-conic-gradient",
+    "repeat-x",
+    "repeat-y",
+    "reset",
+    "reverse",
+    "rgb",
+    "rgba",
+    "ridge",
+    "right",
+    "rotate",
+    "rotate3d",
+    "rotateX",
+    "rotateY",
+    "rotateZ",
+    "round",
+    "row",
+    "row-resize",
+    "row-reverse",
+    "rtl",
+    "run-in",
+    "running",
+    "s-resize",
+    "sans-serif",
+    "saturate",
+    "saturation",
+    "scale",
+    "scale3d",
+    "scaleX",
+    "scaleY",
+    "scaleZ",
+    "screen",
+    "scroll",
+    "scrollbar",
+    "scroll-position",
+    "se-resize",
+    "searchfield",
+    "searchfield-cancel-button",
+    "searchfield-decoration",
+    "searchfield-results-button",
+    "searchfield-results-decoration",
+    "self-start",
+    "self-end",
+    "semi-condensed",
+    "semi-expanded",
+    "separate",
+    "sepia",
+    "serif",
+    "show",
+    "sidama",
+    "simp-chinese-formal",
+    "simp-chinese-informal",
+    "single",
+    "skew",
+    "skewX",
+    "skewY",
+    "skip-white-space",
+    "slide",
+    "slider-horizontal",
+    "slider-vertical",
+    "sliderthumb-horizontal",
+    "sliderthumb-vertical",
+    "slow",
+    "small",
+    "small-caps",
+    "small-caption",
+    "smaller",
+    "soft-light",
+    "solid",
+    "somali",
+    "source-atop",
+    "source-in",
+    "source-out",
+    "source-over",
+    "space",
+    "space-around",
+    "space-between",
+    "space-evenly",
+    "spell-out",
+    "square",
+    "square-button",
+    "start",
+    "static",
+    "status-bar",
+    "stretch",
+    "stroke",
+    "stroke-box",
+    "sub",
+    "subpixel-antialiased",
+    "svg_masks",
+    "super",
+    "sw-resize",
+    "symbolic",
+    "symbols",
+    "system-ui",
+    "table",
+    "table-caption",
+    "table-cell",
+    "table-column",
+    "table-column-group",
+    "table-footer-group",
+    "table-header-group",
+    "table-row",
+    "table-row-group",
+    "tamil",
+    "telugu",
+    "text",
+    "text-bottom",
+    "text-top",
+    "textarea",
+    "textfield",
+    "thai",
+    "thick",
+    "thin",
+    "threeddarkshadow",
+    "threedface",
+    "threedhighlight",
+    "threedlightshadow",
+    "threedshadow",
+    "tibetan",
+    "tigre",
+    "tigrinya-er",
+    "tigrinya-er-abegede",
+    "tigrinya-et",
+    "tigrinya-et-abegede",
+    "to",
+    "top",
+    "trad-chinese-formal",
+    "trad-chinese-informal",
+    "transform",
+    "translate",
+    "translate3d",
+    "translateX",
+    "translateY",
+    "translateZ",
+    "transparent",
+    "ultra-condensed",
+    "ultra-expanded",
+    "underline",
+    "unidirectional-pan",
+    "unset",
+    "up",
+    "upper-alpha",
+    "upper-armenian",
+    "upper-greek",
+    "upper-hexadecimal",
+    "upper-latin",
+    "upper-norwegian",
+    "upper-roman",
+    "uppercase",
+    "urdu",
+    "url",
+    "var",
+    "vertical",
+    "vertical-text",
+    "view-box",
+    "visible",
+    "visibleFill",
+    "visiblePainted",
+    "visibleStroke",
+    "visual",
+    "w-resize",
+    "wait",
+    "wave",
+    "wider",
+    "window",
+    "windowframe",
+    "windowtext",
+    "words",
+    "wrap",
+    "wrap-reverse",
+    "x-large",
+    "x-small",
+    "xor",
+    "xx-large",
+    "xx-small"
+  ];
+  var valueKeywords = keySet(valueKeywords_);
+  var allWords = documentTypes_.concat(mediaTypes_).concat(mediaFeatures_).concat(mediaValueKeywords_).concat(propertyKeywords_).concat(nonStandardPropertyKeywords_).concat(colorKeywords_).concat(valueKeywords_);
+  var keywords = {
+    properties: propertyKeywords_,
+    colors: colorKeywords_,
+    fonts: fontProperties_,
+    values: valueKeywords_,
+    all: allWords
+  };
+  var defaults = {
+    documentTypes,
+    mediaTypes,
+    mediaFeatures,
+    mediaValueKeywords,
+    propertyKeywords,
+    nonStandardPropertyKeywords,
+    fontProperties,
+    counterDescriptors,
+    colorKeywords,
+    valueKeywords,
+    tokenHooks: {
+      "/": function(stream, state) {
+        if (!stream.eat("*")) return false;
+        state.tokenize = tokenCComment;
+        return tokenCComment(stream, state);
+      }
+    }
+  };
+  var css = mkCSS({ name: "css" });
+  function tokenCComment(stream, state) {
+    var maybeEnd = false, ch;
+    while ((ch = stream.next()) != null) {
+      if (maybeEnd && ch == "/") {
+        state.tokenize = null;
+        break;
+      }
+      maybeEnd = ch == "*";
+    }
+    return ["comment", "comment"];
+  }
+  var sCSS = mkCSS({
+    name: "scss",
+    mediaTypes,
+    mediaFeatures,
+    mediaValueKeywords,
+    propertyKeywords,
+    nonStandardPropertyKeywords,
+    colorKeywords,
+    valueKeywords,
+    fontProperties,
+    allowNested: true,
+    lineComment: "//",
+    tokenHooks: {
+      "/": function(stream, state) {
+        if (stream.eat("/")) {
+          stream.skipToEnd();
+          return ["comment", "comment"];
+        } else if (stream.eat("*")) {
+          state.tokenize = tokenCComment;
+          return tokenCComment(stream, state);
+        } else {
+          return ["operator", "operator"];
+        }
+      },
+      ":": function(stream) {
+        if (stream.match(/^\s*\{/, false))
+          return [null, null];
+        return false;
+      },
+      "$": function(stream) {
+        stream.match(/^[\w-]+/);
+        if (stream.match(/^\s*:/, false))
+          return ["def", "variable-definition"];
+        return ["variableName.special", "variable"];
+      },
+      "#": function(stream) {
+        if (!stream.eat("{")) return false;
+        return [null, "interpolation"];
+      }
+    }
+  });
+  var less = mkCSS({
+    name: "less",
+    mediaTypes,
+    mediaFeatures,
+    mediaValueKeywords,
+    propertyKeywords,
+    nonStandardPropertyKeywords,
+    colorKeywords,
+    valueKeywords,
+    fontProperties,
+    allowNested: true,
+    lineComment: "//",
+    tokenHooks: {
+      "/": function(stream, state) {
+        if (stream.eat("/")) {
+          stream.skipToEnd();
+          return ["comment", "comment"];
+        } else if (stream.eat("*")) {
+          state.tokenize = tokenCComment;
+          return tokenCComment(stream, state);
+        } else {
+          return ["operator", "operator"];
+        }
+      },
+      "@": function(stream) {
+        if (stream.eat("{")) return [null, "interpolation"];
+        if (stream.match(/^(charset|document|font-face|import|(-(moz|ms|o|webkit)-)?keyframes|media|namespace|page|supports)\b/i, false)) return false;
+        stream.eatWhile(/[\w\\\-]/);
+        if (stream.match(/^\s*:/, false))
+          return ["def", "variable-definition"];
+        return ["variableName", "variable"];
+      },
+      "&": function() {
+        return ["atom", "atom"];
+      }
+    }
+  });
+  var gss = mkCSS({
+    name: "gss",
+    documentTypes,
+    mediaTypes,
+    mediaFeatures,
+    propertyKeywords,
+    nonStandardPropertyKeywords,
+    fontProperties,
+    counterDescriptors,
+    colorKeywords,
+    valueKeywords,
+    supportsAtComponent: true,
+    tokenHooks: {
+      "/": function(stream, state) {
+        if (!stream.eat("*")) return false;
+        state.tokenize = tokenCComment;
+        return tokenCComment(stream, state);
+      }
+    }
+  });
+
+  // node_modules/@codemirror/autocomplete/dist/index.js
+  var CompletionContext = class {
+    /**
+    Create a new completion context. (Mostly useful for testing
+    completion sources—in the editor, the extension will create
+    these for you.)
+    */
+    constructor(state, pos, explicit, view) {
+      this.state = state;
+      this.pos = pos;
+      this.explicit = explicit;
+      this.view = view;
+      this.abortListeners = [];
+      this.abortOnDocChange = false;
+    }
+    /**
+    Get the extent, content, and (if there is a token) type of the
+    token before `this.pos`.
+    */
+    tokenBefore(types2) {
+      let token = syntaxTree(this.state).resolveInner(this.pos, -1);
+      while (token && types2.indexOf(token.name) < 0)
+        token = token.parent;
+      return token ? {
+        from: token.from,
+        to: this.pos,
+        text: this.state.sliceDoc(token.from, this.pos),
+        type: token.type
+      } : null;
+    }
+    /**
+    Get the match of the given expression directly before the
+    cursor.
+    */
+    matchBefore(expr) {
+      let line = this.state.doc.lineAt(this.pos);
+      let start = Math.max(line.from, this.pos - 250);
+      let str = line.text.slice(start - line.from, this.pos - line.from);
+      let found = str.search(ensureAnchor(expr, false));
+      return found < 0 ? null : { from: start + found, to: this.pos, text: str.slice(found) };
+    }
+    /**
+    Yields true when the query has been aborted. Can be useful in
+    asynchronous queries to avoid doing work that will be ignored.
+    */
+    get aborted() {
+      return this.abortListeners == null;
+    }
+    /**
+    Allows you to register abort handlers, which will be called when
+    the query is
+    [aborted](https://codemirror.net/6/docs/ref/#autocomplete.CompletionContext.aborted).
+    
+    By default, running queries will not be aborted for regular
+    typing or backspacing, on the assumption that they are likely to
+    return a result with a
+    [`validFor`](https://codemirror.net/6/docs/ref/#autocomplete.CompletionResult.validFor) field that
+    allows the result to be used after all. Passing `onDocChange:
+    true` will cause this query to be aborted for any document
+    change.
+    */
+    addEventListener(type, listener, options) {
+      if (type == "abort" && this.abortListeners) {
+        this.abortListeners.push(listener);
+        if (options && options.onDocChange)
+          this.abortOnDocChange = true;
+      }
+    }
+  };
+  function toSet(chars) {
+    let flat = Object.keys(chars).join("");
+    let words = /\w/.test(flat);
+    if (words)
+      flat = flat.replace(/\w/g, "");
+    return `[${words ? "\\w" : ""}${flat.replace(/[^\w\s]/g, "\\$&")}]`;
+  }
+  function prefixMatch(options) {
+    let first = /* @__PURE__ */ Object.create(null), rest = /* @__PURE__ */ Object.create(null);
+    for (let { label } of options) {
+      first[label[0]] = true;
+      for (let i2 = 1; i2 < label.length; i2++)
+        rest[label[i2]] = true;
+    }
+    let source = toSet(first) + toSet(rest) + "*$";
+    return [new RegExp("^" + source), new RegExp(source)];
+  }
+  function completeFromList(list) {
+    let options = list.map((o) => typeof o == "string" ? { label: o } : o);
+    let [validFor, match] = options.every((o) => /^\w+$/.test(o.label)) ? [/\w*$/, /\w+$/] : prefixMatch(options);
+    return (context) => {
+      let token = context.matchBefore(match);
+      return token || context.explicit ? { from: token ? token.from : context.pos, options, validFor } : null;
+    };
+  }
+  var Option = class {
+    constructor(completion, source, match, score2) {
+      this.completion = completion;
+      this.source = source;
+      this.match = match;
+      this.score = score2;
+    }
+  };
+  function cur(state) {
+    return state.selection.main.from;
+  }
+  function ensureAnchor(expr, start) {
+    var _a2;
+    let { source } = expr;
+    let addStart = start && source[0] != "^", addEnd = source[source.length - 1] != "$";
+    if (!addStart && !addEnd)
+      return expr;
+    return new RegExp(`${addStart ? "^" : ""}(?:${source})${addEnd ? "$" : ""}`, (_a2 = expr.flags) !== null && _a2 !== void 0 ? _a2 : expr.ignoreCase ? "i" : "");
+  }
+  var pickedCompletion = /* @__PURE__ */ Annotation.define();
+  function insertCompletionText(state, text, from, to) {
+    let { main } = state.selection, fromOff = from - main.from, toOff = to - main.from;
+    return {
+      ...state.changeByRange((range) => {
+        if (range != main && from != to && state.sliceDoc(range.from + fromOff, range.from + toOff) != state.sliceDoc(from, to))
+          return { range };
+        let lines = state.toText(text);
+        return {
+          changes: { from: range.from + fromOff, to: to == main.from ? range.to : range.from + toOff, insert: lines },
+          range: EditorSelection.cursor(range.from + fromOff + lines.length)
+        };
+      }),
+      scrollIntoView: true,
+      userEvent: "input.complete"
+    };
+  }
+  var SourceCache = /* @__PURE__ */ new WeakMap();
+  function asSource(source) {
+    if (!Array.isArray(source))
+      return source;
+    let known = SourceCache.get(source);
+    if (!known)
+      SourceCache.set(source, known = completeFromList(source));
+    return known;
+  }
+  var startCompletionEffect = /* @__PURE__ */ StateEffect.define();
+  var closeCompletionEffect = /* @__PURE__ */ StateEffect.define();
+  var FuzzyMatcher = class {
+    constructor(pattern) {
+      this.pattern = pattern;
+      this.chars = [];
+      this.folded = [];
+      this.any = [];
+      this.precise = [];
+      this.byWord = [];
+      this.score = 0;
+      this.matched = [];
+      for (let p = 0; p < pattern.length; ) {
+        let char = codePointAt2(pattern, p), size = codePointSize2(char);
+        this.chars.push(char);
+        let part = pattern.slice(p, p + size), upper = part.toUpperCase();
+        this.folded.push(codePointAt2(upper == part ? part.toLowerCase() : upper, 0));
+        p += size;
+      }
+      this.astral = pattern.length != this.chars.length;
+    }
+    ret(score2, matched) {
+      this.score = score2;
+      this.matched = matched;
+      return this;
+    }
+    // Matches a given word (completion) against the pattern (input).
+    // Will return a boolean indicating whether there was a match and,
+    // on success, set `this.score` to the score, `this.matched` to an
+    // array of `from, to` pairs indicating the matched parts of `word`.
+    //
+    // The score is a number that is more negative the worse the match
+    // is. See `Penalty` above.
+    match(word) {
+      if (this.pattern.length == 0)
+        return this.ret(-100, []);
+      if (word.length < this.pattern.length)
+        return null;
+      let { chars, folded, any, precise, byWord } = this;
+      if (chars.length == 1) {
+        let first = codePointAt2(word, 0), firstSize = codePointSize2(first);
+        let score2 = firstSize == word.length ? 0 : -100;
+        if (first == chars[0]) ;
+        else if (first == folded[0])
+          score2 += -200;
+        else
+          return null;
+        return this.ret(score2, [0, firstSize]);
+      }
+      let direct = word.indexOf(this.pattern);
+      if (direct == 0)
+        return this.ret(word.length == this.pattern.length ? 0 : -100, [0, this.pattern.length]);
+      let len = chars.length, anyTo = 0;
+      if (direct < 0) {
+        for (let i2 = 0, e = Math.min(word.length, 200); i2 < e && anyTo < len; ) {
+          let next = codePointAt2(word, i2);
+          if (next == chars[anyTo] || next == folded[anyTo])
+            any[anyTo++] = i2;
+          i2 += codePointSize2(next);
+        }
+        if (anyTo < len)
+          return null;
+      }
+      let preciseTo = 0;
+      let byWordTo = 0, byWordFolded = false;
+      let adjacentTo = 0, adjacentStart = -1, adjacentEnd = -1;
+      let hasLower = /[a-z]/.test(word), wordAdjacent = true;
+      for (let i2 = 0, e = Math.min(word.length, 200), prevType = 0; i2 < e && byWordTo < len; ) {
+        let next = codePointAt2(word, i2);
+        if (direct < 0) {
+          if (preciseTo < len && next == chars[preciseTo])
+            precise[preciseTo++] = i2;
+          if (adjacentTo < len) {
+            if (next == chars[adjacentTo] || next == folded[adjacentTo]) {
+              if (adjacentTo == 0)
+                adjacentStart = i2;
+              adjacentEnd = i2 + 1;
+              adjacentTo++;
+            } else {
+              adjacentTo = 0;
+            }
+          }
+        }
+        let ch, type = next < 255 ? next >= 48 && next <= 57 || next >= 97 && next <= 122 ? 2 : next >= 65 && next <= 90 ? 1 : 0 : (ch = fromCodePoint(next)) != ch.toLowerCase() ? 1 : ch != ch.toUpperCase() ? 2 : 0;
+        if (!i2 || type == 1 && hasLower || prevType == 0 && type != 0) {
+          if (chars[byWordTo] == next || folded[byWordTo] == next && (byWordFolded = true))
+            byWord[byWordTo++] = i2;
+          else if (byWord.length)
+            wordAdjacent = false;
+        }
+        prevType = type;
+        i2 += codePointSize2(next);
+      }
+      if (byWordTo == len && byWord[0] == 0 && wordAdjacent)
+        return this.result(-100 + (byWordFolded ? -200 : 0), byWord, word);
+      if (adjacentTo == len && adjacentStart == 0)
+        return this.ret(-200 - word.length + (adjacentEnd == word.length ? 0 : -100), [0, adjacentEnd]);
+      if (direct > -1)
+        return this.ret(-700 - word.length, [direct, direct + this.pattern.length]);
+      if (adjacentTo == len)
+        return this.ret(-200 + -700 - word.length, [adjacentStart, adjacentEnd]);
+      if (byWordTo == len)
+        return this.result(-100 + (byWordFolded ? -200 : 0) + -700 + (wordAdjacent ? 0 : -1100), byWord, word);
+      return chars.length == 2 ? null : this.result((any[0] ? -700 : 0) + -200 + -1100, any, word);
+    }
+    result(score2, positions, word) {
+      let result = [], i2 = 0;
+      for (let pos of positions) {
+        let to = pos + (this.astral ? codePointSize2(codePointAt2(word, pos)) : 1);
+        if (i2 && result[i2 - 1] == pos)
+          result[i2 - 1] = to;
+        else {
+          result[i2++] = pos;
+          result[i2++] = to;
+        }
+      }
+      return this.ret(score2 - word.length, result);
+    }
+  };
+  var StrictMatcher = class {
+    constructor(pattern) {
+      this.pattern = pattern;
+      this.matched = [];
+      this.score = 0;
+      this.folded = pattern.toLowerCase();
+    }
+    match(word) {
+      if (word.length < this.pattern.length)
+        return null;
+      let start = word.slice(0, this.pattern.length);
+      let match = start == this.pattern ? 0 : start.toLowerCase() == this.folded ? -200 : null;
+      if (match == null)
+        return null;
+      this.matched = [0, start.length];
+      this.score = match + (word.length == this.pattern.length ? 0 : -100);
+      return this;
+    }
+  };
+  var completionConfig = /* @__PURE__ */ Facet.define({
+    combine(configs) {
+      return combineConfig(configs, {
+        activateOnTyping: true,
+        activateOnCompletion: () => false,
+        activateOnTypingDelay: 100,
+        selectOnOpen: true,
+        override: null,
+        closeOnBlur: true,
+        maxRenderedOptions: 100,
+        defaultKeymap: true,
+        tooltipClass: () => "",
+        optionClass: () => "",
+        aboveCursor: false,
+        icons: true,
+        addToOptions: [],
+        positionInfo: defaultPositionInfo,
+        filterStrict: false,
+        compareCompletions: (a, b) => (a.sortText || a.label).localeCompare(b.sortText || b.label),
+        interactionDelay: 75,
+        updateSyncTime: 100
+      }, {
+        defaultKeymap: (a, b) => a && b,
+        closeOnBlur: (a, b) => a && b,
+        icons: (a, b) => a && b,
+        tooltipClass: (a, b) => (c) => joinClass(a(c), b(c)),
+        optionClass: (a, b) => (c) => joinClass(a(c), b(c)),
+        addToOptions: (a, b) => a.concat(b),
+        filterStrict: (a, b) => a || b
+      });
+    }
+  });
+  function joinClass(a, b) {
+    return a ? b ? a + " " + b : a : b;
+  }
+  function defaultPositionInfo(view, list, option, info, space, tooltip) {
+    let rtl = view.textDirection == Direction.RTL, left = rtl, narrow = false;
+    let side = "top", offset, maxWidth;
+    let spaceLeft = list.left - space.left, spaceRight = space.right - list.right;
+    let infoWidth = info.right - info.left, infoHeight = info.bottom - info.top;
+    if (left && spaceLeft < Math.min(infoWidth, spaceRight))
+      left = false;
+    else if (!left && spaceRight < Math.min(infoWidth, spaceLeft))
+      left = true;
+    if (infoWidth <= (left ? spaceLeft : spaceRight)) {
+      offset = Math.max(space.top, Math.min(option.top, space.bottom - infoHeight)) - list.top;
+      maxWidth = Math.min(400, left ? spaceLeft : spaceRight);
+    } else {
+      narrow = true;
+      maxWidth = Math.min(
+        400,
+        (rtl ? list.right : space.right - list.left) - 30
+        /* Info.Margin */
+      );
+      let spaceBelow = space.bottom - list.bottom;
+      if (spaceBelow >= infoHeight || spaceBelow > list.top) {
+        offset = option.bottom - list.top;
+      } else {
+        side = "bottom";
+        offset = list.bottom - option.top;
+      }
+    }
+    let scaleY = (list.bottom - list.top) / tooltip.offsetHeight;
+    let scaleX = (list.right - list.left) / tooltip.offsetWidth;
+    return {
+      style: `${side}: ${offset / scaleY}px; max-width: ${maxWidth / scaleX}px`,
+      class: "cm-completionInfo-" + (narrow ? rtl ? "left-narrow" : "right-narrow" : left ? "left" : "right")
+    };
+  }
+  var setSelectedEffect = /* @__PURE__ */ StateEffect.define();
+  function optionContent(config) {
+    let content2 = config.addToOptions.slice();
+    if (config.icons)
+      content2.push({
+        render(completion) {
+          let icon = document.createElement("div");
+          icon.classList.add("cm-completionIcon");
+          if (completion.type)
+            icon.classList.add(...completion.type.split(/\s+/g).map((cls) => "cm-completionIcon-" + cls));
+          icon.setAttribute("aria-hidden", "true");
+          return icon;
+        },
+        position: 20
+      });
+    content2.push({
+      render(completion, _s, _v, match) {
+        let labelElt = document.createElement("span");
+        labelElt.className = "cm-completionLabel";
+        let label = completion.displayLabel || completion.label, off = 0;
+        for (let j = 0; j < match.length; ) {
+          let from = match[j++], to = match[j++];
+          if (from > off)
+            labelElt.appendChild(document.createTextNode(label.slice(off, from)));
+          let span = labelElt.appendChild(document.createElement("span"));
+          span.appendChild(document.createTextNode(label.slice(from, to)));
+          span.className = "cm-completionMatchedText";
+          off = to;
+        }
+        if (off < label.length)
+          labelElt.appendChild(document.createTextNode(label.slice(off)));
+        return labelElt;
+      },
+      position: 50
+    }, {
+      render(completion) {
+        if (!completion.detail)
+          return null;
+        let detailElt = document.createElement("span");
+        detailElt.className = "cm-completionDetail";
+        detailElt.textContent = completion.detail;
+        return detailElt;
+      },
+      position: 80
+    });
+    return content2.sort((a, b) => a.position - b.position).map((a) => a.render);
+  }
+  function rangeAroundSelected(total, selected, max) {
+    if (total <= max)
+      return { from: 0, to: total };
+    if (selected < 0)
+      selected = 0;
+    if (selected <= total >> 1) {
+      let off2 = Math.floor(selected / max);
+      return { from: off2 * max, to: (off2 + 1) * max };
+    }
+    let off = Math.ceil((total - selected) / max);
+    return { from: total - off * max, to: total - (off - 1) * max };
+  }
+  var CompletionTooltip = class {
+    constructor(view, stateField, applyCompletion2) {
+      this.view = view;
+      this.stateField = stateField;
+      this.applyCompletion = applyCompletion2;
+      this.info = null;
+      this.infoDestroy = null;
+      this.placeInfoReq = {
+        read: () => this.measureInfo(),
+        write: (pos) => this.placeInfo(pos),
+        key: this
+      };
+      this.space = null;
+      this.currentClass = "";
+      let cState = view.state.field(stateField);
+      let { options, selected } = cState.open;
+      let config = view.state.facet(completionConfig);
+      this.optionContent = optionContent(config);
+      this.optionClass = config.optionClass;
+      this.tooltipClass = config.tooltipClass;
+      this.range = rangeAroundSelected(options.length, selected, config.maxRenderedOptions);
+      this.dom = document.createElement("div");
+      this.dom.className = "cm-tooltip-autocomplete";
+      this.updateTooltipClass(view.state);
+      this.dom.addEventListener("mousedown", (e) => {
+        let { options: options2 } = view.state.field(stateField).open;
+        for (let dom = e.target, match; dom && dom != this.dom; dom = dom.parentNode) {
+          if (dom.nodeName == "LI" && (match = /-(\d+)$/.exec(dom.id)) && +match[1] < options2.length) {
+            this.applyCompletion(view, options2[+match[1]]);
+            e.preventDefault();
+            return;
+          }
+        }
+        if (e.target == this.list) {
+          let move = this.list.classList.contains("cm-completionListIncompleteTop") && e.clientY < this.list.firstChild.getBoundingClientRect().top ? this.range.from - 1 : this.list.classList.contains("cm-completionListIncompleteBottom") && e.clientY > this.list.lastChild.getBoundingClientRect().bottom ? this.range.to : null;
+          if (move != null) {
+            view.dispatch({ effects: setSelectedEffect.of(move) });
+            e.preventDefault();
+          }
+        }
+      });
+      this.dom.addEventListener("focusout", (e) => {
+        let state = view.state.field(this.stateField, false);
+        if (state && state.tooltip && view.state.facet(completionConfig).closeOnBlur && e.relatedTarget != view.contentDOM)
+          view.dispatch({ effects: closeCompletionEffect.of(null) });
+      });
+      this.showOptions(options, cState.id);
+    }
+    mount() {
+      this.updateSel();
+    }
+    showOptions(options, id2) {
+      if (this.list)
+        this.list.remove();
+      this.list = this.dom.appendChild(this.createListBox(options, id2, this.range));
+      this.list.addEventListener("scroll", () => {
+        if (this.info)
+          this.view.requestMeasure(this.placeInfoReq);
+      });
+    }
+    update(update) {
+      var _a2;
+      let cState = update.state.field(this.stateField);
+      let prevState = update.startState.field(this.stateField);
+      this.updateTooltipClass(update.state);
+      if (cState != prevState) {
+        let { options, selected, disabled } = cState.open;
+        if (!prevState.open || prevState.open.options != options) {
+          this.range = rangeAroundSelected(options.length, selected, update.state.facet(completionConfig).maxRenderedOptions);
+          this.showOptions(options, cState.id);
+        }
+        this.updateSel();
+        if (disabled != ((_a2 = prevState.open) === null || _a2 === void 0 ? void 0 : _a2.disabled))
+          this.dom.classList.toggle("cm-tooltip-autocomplete-disabled", !!disabled);
+      }
+    }
+    updateTooltipClass(state) {
+      let cls = this.tooltipClass(state);
+      if (cls != this.currentClass) {
+        for (let c of this.currentClass.split(" "))
+          if (c)
+            this.dom.classList.remove(c);
+        for (let c of cls.split(" "))
+          if (c)
+            this.dom.classList.add(c);
+        this.currentClass = cls;
+      }
+    }
+    positioned(space) {
+      this.space = space;
+      if (this.info)
+        this.view.requestMeasure(this.placeInfoReq);
+    }
+    updateSel() {
+      let cState = this.view.state.field(this.stateField), open = cState.open;
+      if (open.selected > -1 && open.selected < this.range.from || open.selected >= this.range.to) {
+        this.range = rangeAroundSelected(open.options.length, open.selected, this.view.state.facet(completionConfig).maxRenderedOptions);
+        this.showOptions(open.options, cState.id);
+      }
+      let newSel = this.updateSelectedOption(open.selected);
+      if (newSel) {
+        this.destroyInfo();
+        let { completion } = open.options[open.selected];
+        let { info } = completion;
+        if (!info)
+          return;
+        let infoResult = typeof info === "string" ? document.createTextNode(info) : info(completion);
+        if (!infoResult)
+          return;
+        if ("then" in infoResult) {
+          infoResult.then((obj) => {
+            if (obj && this.view.state.field(this.stateField, false) == cState)
+              this.addInfoPane(obj, completion);
+          }).catch((e) => logException(this.view.state, e, "completion info"));
+        } else {
+          this.addInfoPane(infoResult, completion);
+          newSel.setAttribute("aria-describedby", this.info.id);
+        }
+      }
+    }
+    addInfoPane(content2, completion) {
+      this.destroyInfo();
+      let wrap = this.info = document.createElement("div");
+      wrap.className = "cm-tooltip cm-completionInfo";
+      wrap.id = "cm-completionInfo-" + Math.floor(Math.random() * 65535).toString(16);
+      if (content2.nodeType != null) {
+        wrap.appendChild(content2);
+        this.infoDestroy = null;
+      } else {
+        let { dom, destroy } = content2;
+        wrap.appendChild(dom);
+        this.infoDestroy = destroy || null;
+      }
+      this.dom.appendChild(wrap);
+      this.view.requestMeasure(this.placeInfoReq);
+    }
+    updateSelectedOption(selected) {
+      let set = null;
+      for (let opt = this.list.firstChild, i2 = this.range.from; opt; opt = opt.nextSibling, i2++) {
+        if (opt.nodeName != "LI" || !opt.id) {
+          i2--;
+        } else if (i2 == selected) {
+          if (!opt.hasAttribute("aria-selected")) {
+            opt.setAttribute("aria-selected", "true");
+            set = opt;
+          }
+        } else {
+          if (opt.hasAttribute("aria-selected")) {
+            opt.removeAttribute("aria-selected");
+            opt.removeAttribute("aria-describedby");
+          }
+        }
+      }
+      if (set)
+        scrollIntoView2(this.list, set);
+      return set;
+    }
+    measureInfo() {
+      let sel = this.dom.querySelector("[aria-selected]");
+      if (!sel || !this.info)
+        return null;
+      let listRect = this.dom.getBoundingClientRect();
+      let infoRect = this.info.getBoundingClientRect();
+      let selRect = sel.getBoundingClientRect();
+      let space = this.space;
+      if (!space) {
+        let docElt = this.dom.ownerDocument.documentElement;
+        space = { left: 0, top: 0, right: docElt.clientWidth, bottom: docElt.clientHeight };
+      }
+      if (selRect.top > Math.min(space.bottom, listRect.bottom) - 10 || selRect.bottom < Math.max(space.top, listRect.top) + 10)
+        return null;
+      return this.view.state.facet(completionConfig).positionInfo(this.view, listRect, selRect, infoRect, space, this.dom);
+    }
+    placeInfo(pos) {
+      if (this.info) {
+        if (pos) {
+          if (pos.style)
+            this.info.style.cssText = pos.style;
+          this.info.className = "cm-tooltip cm-completionInfo " + (pos.class || "");
+        } else {
+          this.info.style.cssText = "top: -1e6px";
+        }
+      }
+    }
+    createListBox(options, id2, range) {
+      const ul = document.createElement("ul");
+      ul.id = id2;
+      ul.setAttribute("role", "listbox");
+      ul.setAttribute("aria-expanded", "true");
+      ul.setAttribute("aria-label", this.view.state.phrase("Completions"));
+      ul.addEventListener("mousedown", (e) => {
+        if (e.target == ul)
+          e.preventDefault();
+      });
+      let curSection = null;
+      for (let i2 = range.from; i2 < range.to; i2++) {
+        let { completion, match } = options[i2], { section } = completion;
+        if (section) {
+          let name2 = typeof section == "string" ? section : section.name;
+          if (name2 != curSection && (i2 > range.from || range.from == 0)) {
+            curSection = name2;
+            if (typeof section != "string" && section.header) {
+              ul.appendChild(section.header(section));
+            } else {
+              let header = ul.appendChild(document.createElement("completion-section"));
+              header.textContent = name2;
+            }
+          }
+        }
+        const li = ul.appendChild(document.createElement("li"));
+        li.id = id2 + "-" + i2;
+        li.setAttribute("role", "option");
+        let cls = this.optionClass(completion);
+        if (cls)
+          li.className = cls;
+        for (let source of this.optionContent) {
+          let node = source(completion, this.view.state, this.view, match);
+          if (node)
+            li.appendChild(node);
+        }
+      }
+      if (range.from)
+        ul.classList.add("cm-completionListIncompleteTop");
+      if (range.to < options.length)
+        ul.classList.add("cm-completionListIncompleteBottom");
+      return ul;
+    }
+    destroyInfo() {
+      if (this.info) {
+        if (this.infoDestroy)
+          this.infoDestroy();
+        this.info.remove();
+        this.info = null;
+      }
+    }
+    destroy() {
+      this.destroyInfo();
+    }
+  };
+  function completionTooltip(stateField, applyCompletion2) {
+    return (view) => new CompletionTooltip(view, stateField, applyCompletion2);
+  }
+  function scrollIntoView2(container, element) {
+    let parent = container.getBoundingClientRect();
+    let self = element.getBoundingClientRect();
+    let scaleY = parent.height / container.offsetHeight;
+    if (self.top < parent.top)
+      container.scrollTop -= (parent.top - self.top) / scaleY;
+    else if (self.bottom > parent.bottom)
+      container.scrollTop += (self.bottom - parent.bottom) / scaleY;
+  }
+  function score(option) {
+    return (option.boost || 0) * 100 + (option.apply ? 10 : 0) + (option.info ? 5 : 0) + (option.type ? 1 : 0);
+  }
+  function sortOptions(active, state) {
+    let options = [];
+    let sections = null, dynamicSectionScore = null;
+    let addOption = (option) => {
+      options.push(option);
+      let { section } = option.completion;
+      if (section) {
+        if (!sections)
+          sections = [];
+        let name2 = typeof section == "string" ? section : section.name;
+        if (!sections.some((s) => s.name == name2))
+          sections.push(typeof section == "string" ? { name: name2 } : section);
+      }
+    };
+    let conf = state.facet(completionConfig);
+    for (let a of active)
+      if (a.hasResult()) {
+        let getMatch = a.result.getMatch;
+        if (a.result.filter === false) {
+          for (let option of a.result.options) {
+            addOption(new Option(option, a.source, getMatch ? getMatch(option) : [], 1e9 - options.length));
+          }
+        } else {
+          let pattern = state.sliceDoc(a.from, a.to), match;
+          let matcher = conf.filterStrict ? new StrictMatcher(pattern) : new FuzzyMatcher(pattern);
+          for (let option of a.result.options)
+            if (match = matcher.match(option.label)) {
+              let matched = !option.displayLabel ? match.matched : getMatch ? getMatch(option, match.matched) : [];
+              let score2 = match.score + (option.boost || 0);
+              addOption(new Option(option, a.source, matched, score2));
+              if (typeof option.section == "object" && option.section.rank === "dynamic") {
+                let { name: name2 } = option.section;
+                if (!dynamicSectionScore)
+                  dynamicSectionScore = /* @__PURE__ */ Object.create(null);
+                dynamicSectionScore[name2] = Math.max(score2, dynamicSectionScore[name2] || -1e9);
+              }
+            }
+        }
+      }
+    if (sections) {
+      let sectionOrder = /* @__PURE__ */ Object.create(null), pos = 0;
+      let cmp = (a, b) => {
+        return (a.rank === "dynamic" && b.rank === "dynamic" ? dynamicSectionScore[b.name] - dynamicSectionScore[a.name] : 0) || (typeof a.rank == "number" ? a.rank : 1e9) - (typeof b.rank == "number" ? b.rank : 1e9) || (a.name < b.name ? -1 : 1);
+      };
+      for (let s of sections.sort(cmp)) {
+        pos -= 1e5;
+        sectionOrder[s.name] = pos;
+      }
+      for (let option of options) {
+        let { section } = option.completion;
+        if (section)
+          option.score += sectionOrder[typeof section == "string" ? section : section.name];
+      }
+    }
+    let result = [], prev = null;
+    let compare2 = conf.compareCompletions;
+    for (let opt of options.sort((a, b) => b.score - a.score || compare2(a.completion, b.completion))) {
+      let cur2 = opt.completion;
+      if (!prev || prev.label != cur2.label || prev.detail != cur2.detail || prev.type != null && cur2.type != null && prev.type != cur2.type || prev.apply != cur2.apply || prev.boost != cur2.boost)
+        result.push(opt);
+      else if (score(opt.completion) > score(prev))
+        result[result.length - 1] = opt;
+      prev = opt.completion;
+    }
+    return result;
+  }
+  var CompletionDialog = class _CompletionDialog {
+    constructor(options, attrs, tooltip, timestamp, selected, disabled) {
+      this.options = options;
+      this.attrs = attrs;
+      this.tooltip = tooltip;
+      this.timestamp = timestamp;
+      this.selected = selected;
+      this.disabled = disabled;
+    }
+    setSelected(selected, id2) {
+      return selected == this.selected || selected >= this.options.length ? this : new _CompletionDialog(this.options, makeAttrs(id2, selected), this.tooltip, this.timestamp, selected, this.disabled);
+    }
+    static build(active, state, id2, prev, conf, didSetActive) {
+      if (prev && !didSetActive && active.some((s) => s.isPending))
+        return prev.setDisabled();
+      let options = sortOptions(active, state);
+      if (!options.length)
+        return prev && active.some((a) => a.isPending) ? prev.setDisabled() : null;
+      let selected = state.facet(completionConfig).selectOnOpen ? 0 : -1;
+      if (prev && prev.selected != selected && prev.selected != -1) {
+        let selectedValue = prev.options[prev.selected].completion;
+        for (let i2 = 0; i2 < options.length; i2++)
+          if (options[i2].completion == selectedValue) {
+            selected = i2;
+            break;
+          }
+      }
+      return new _CompletionDialog(options, makeAttrs(id2, selected), {
+        pos: active.reduce((a, b) => b.hasResult() ? Math.min(a, b.from) : a, 1e8),
+        create: createTooltip,
+        above: conf.aboveCursor
+      }, prev ? prev.timestamp : Date.now(), selected, false);
+    }
+    map(changes) {
+      return new _CompletionDialog(this.options, this.attrs, { ...this.tooltip, pos: changes.mapPos(this.tooltip.pos) }, this.timestamp, this.selected, this.disabled);
+    }
+    setDisabled() {
+      return new _CompletionDialog(this.options, this.attrs, this.tooltip, this.timestamp, this.selected, true);
+    }
+  };
+  var CompletionState = class _CompletionState {
+    constructor(active, id2, open) {
+      this.active = active;
+      this.id = id2;
+      this.open = open;
+    }
+    static start() {
+      return new _CompletionState(none3, "cm-ac-" + Math.floor(Math.random() * 2e6).toString(36), null);
+    }
+    update(tr) {
+      let { state } = tr, conf = state.facet(completionConfig);
+      let sources = conf.override || state.languageDataAt("autocomplete", cur(state)).map(asSource);
+      let active = sources.map((source) => {
+        let value = this.active.find((s) => s.source == source) || new ActiveSource(
+          source,
+          this.active.some(
+            (a) => a.state != 0
+            /* State.Inactive */
+          ) ? 1 : 0
+          /* State.Inactive */
+        );
+        return value.update(tr, conf);
+      });
+      if (active.length == this.active.length && active.every((a, i2) => a == this.active[i2]))
+        active = this.active;
+      let open = this.open, didSet = tr.effects.some((e) => e.is(setActiveEffect));
+      if (open && tr.docChanged)
+        open = open.map(tr.changes);
+      if (tr.selection || active.some((a) => a.hasResult() && tr.changes.touchesRange(a.from, a.to)) || !sameResults(active, this.active) || didSet)
+        open = CompletionDialog.build(active, state, this.id, open, conf, didSet);
+      else if (open && open.disabled && !active.some((a) => a.isPending))
+        open = null;
+      if (!open && active.every((a) => !a.isPending) && active.some((a) => a.hasResult()))
+        active = active.map((a) => a.hasResult() ? new ActiveSource(
+          a.source,
+          0
+          /* State.Inactive */
+        ) : a);
+      for (let effect of tr.effects)
+        if (effect.is(setSelectedEffect))
+          open = open && open.setSelected(effect.value, this.id);
+      return active == this.active && open == this.open ? this : new _CompletionState(active, this.id, open);
+    }
+    get tooltip() {
+      return this.open ? this.open.tooltip : null;
+    }
+    get attrs() {
+      return this.open ? this.open.attrs : this.active.length ? baseAttrs : noAttrs2;
+    }
+  };
+  function sameResults(a, b) {
+    if (a == b)
+      return true;
+    for (let iA = 0, iB = 0; ; ) {
+      while (iA < a.length && !a[iA].hasResult())
+        iA++;
+      while (iB < b.length && !b[iB].hasResult())
+        iB++;
+      let endA = iA == a.length, endB = iB == b.length;
+      if (endA || endB)
+        return endA == endB;
+      if (a[iA++].result != b[iB++].result)
+        return false;
+    }
+  }
+  var baseAttrs = {
+    "aria-autocomplete": "list"
+  };
+  var noAttrs2 = {};
+  function makeAttrs(id2, selected) {
+    let result = {
+      "aria-autocomplete": "list",
+      "aria-haspopup": "listbox",
+      "aria-controls": id2
+    };
+    if (selected > -1)
+      result["aria-activedescendant"] = id2 + "-" + selected;
+    return result;
+  }
+  var none3 = [];
+  function getUpdateType(tr, conf) {
+    if (tr.isUserEvent("input.complete")) {
+      let completion = tr.annotation(pickedCompletion);
+      if (completion && conf.activateOnCompletion(completion))
+        return 4 | 8;
+    }
+    let typing = tr.isUserEvent("input.type");
+    return typing && conf.activateOnTyping ? 4 | 1 : typing ? 1 : tr.isUserEvent("delete.backward") ? 2 : tr.selection ? 8 : tr.docChanged ? 16 : 0;
+  }
+  var ActiveSource = class _ActiveSource {
+    constructor(source, state, explicit = false) {
+      this.source = source;
+      this.state = state;
+      this.explicit = explicit;
+    }
+    hasResult() {
+      return false;
+    }
+    get isPending() {
+      return this.state == 1;
+    }
+    update(tr, conf) {
+      let type = getUpdateType(tr, conf), value = this;
+      if (type & 8 || type & 16 && this.touches(tr))
+        value = new _ActiveSource(
+          value.source,
+          0
+          /* State.Inactive */
+        );
+      if (type & 4 && value.state == 0)
+        value = new _ActiveSource(
+          this.source,
+          1
+          /* State.Pending */
+        );
+      value = value.updateFor(tr, type);
+      for (let effect of tr.effects) {
+        if (effect.is(startCompletionEffect))
+          value = new _ActiveSource(value.source, 1, effect.value);
+        else if (effect.is(closeCompletionEffect))
+          value = new _ActiveSource(
+            value.source,
+            0
+            /* State.Inactive */
+          );
+        else if (effect.is(setActiveEffect)) {
+          for (let active of effect.value)
+            if (active.source == value.source)
+              value = active;
+        }
+      }
+      return value;
+    }
+    updateFor(tr, type) {
+      return this.map(tr.changes);
+    }
+    map(changes) {
+      return this;
+    }
+    touches(tr) {
+      return tr.changes.touchesRange(cur(tr.state));
+    }
+  };
+  var ActiveResult = class _ActiveResult extends ActiveSource {
+    constructor(source, explicit, limit, result, from, to) {
+      super(source, 3, explicit);
+      this.limit = limit;
+      this.result = result;
+      this.from = from;
+      this.to = to;
+    }
+    hasResult() {
+      return true;
+    }
+    updateFor(tr, type) {
+      var _a2;
+      if (!(type & 3))
+        return this.map(tr.changes);
+      let result = this.result;
+      if (result.map && !tr.changes.empty)
+        result = result.map(result, tr.changes);
+      let from = tr.changes.mapPos(this.from), to = tr.changes.mapPos(this.to, 1);
+      let pos = cur(tr.state);
+      if (pos > to || !result || type & 2 && (cur(tr.startState) == this.from || pos < this.limit))
+        return new ActiveSource(
+          this.source,
+          type & 4 ? 1 : 0
+          /* State.Inactive */
+        );
+      let limit = tr.changes.mapPos(this.limit);
+      if (checkValid(result.validFor, tr.state, from, to))
+        return new _ActiveResult(this.source, this.explicit, limit, result, from, to);
+      if (result.update && (result = result.update(result, from, to, new CompletionContext(tr.state, pos, false))))
+        return new _ActiveResult(this.source, this.explicit, limit, result, result.from, (_a2 = result.to) !== null && _a2 !== void 0 ? _a2 : cur(tr.state));
+      return new ActiveSource(this.source, 1, this.explicit);
+    }
+    map(mapping) {
+      if (mapping.empty)
+        return this;
+      let result = this.result.map ? this.result.map(this.result, mapping) : this.result;
+      if (!result)
+        return new ActiveSource(
+          this.source,
+          0
+          /* State.Inactive */
+        );
+      return new _ActiveResult(this.source, this.explicit, mapping.mapPos(this.limit), result, mapping.mapPos(this.from), mapping.mapPos(this.to, 1));
+    }
+    touches(tr) {
+      return tr.changes.touchesRange(this.from, this.to);
+    }
+  };
+  function checkValid(validFor, state, from, to) {
+    if (!validFor)
+      return false;
+    let text = state.sliceDoc(from, to);
+    return typeof validFor == "function" ? validFor(text, from, to, state) : ensureAnchor(validFor, true).test(text);
+  }
+  var setActiveEffect = /* @__PURE__ */ StateEffect.define({
+    map(sources, mapping) {
+      return sources.map((s) => s.map(mapping));
+    }
+  });
+  var completionState = /* @__PURE__ */ StateField.define({
+    create() {
+      return CompletionState.start();
+    },
+    update(value, tr) {
+      return value.update(tr);
+    },
+    provide: (f) => [
+      showTooltip.from(f, (val) => val.tooltip),
+      EditorView.contentAttributes.from(f, (state) => state.attrs)
+    ]
+  });
+  function applyCompletion(view, option) {
+    const apply = option.completion.apply || option.completion.label;
+    let result = view.state.field(completionState).active.find((a) => a.source == option.source);
+    if (!(result instanceof ActiveResult))
+      return false;
+    if (typeof apply == "string")
+      view.dispatch({
+        ...insertCompletionText(view.state, apply, result.from, result.to),
+        annotations: pickedCompletion.of(option.completion)
+      });
+    else
+      apply(view, option.completion, result.from, result.to);
+    return true;
+  }
+  var createTooltip = /* @__PURE__ */ completionTooltip(completionState, applyCompletion);
+  function moveCompletionSelection(forward, by = "option") {
+    return (view) => {
+      let cState = view.state.field(completionState, false);
+      if (!cState || !cState.open || cState.open.disabled || Date.now() - cState.open.timestamp < view.state.facet(completionConfig).interactionDelay)
+        return false;
+      let step = 1, tooltip;
+      if (by == "page" && (tooltip = getTooltip(view, cState.open.tooltip)))
+        step = Math.max(2, Math.floor(tooltip.dom.offsetHeight / tooltip.dom.querySelector("li").offsetHeight) - 1);
+      let { length } = cState.open.options;
+      let selected = cState.open.selected > -1 ? cState.open.selected + step * (forward ? 1 : -1) : forward ? 0 : length - 1;
+      if (selected < 0)
+        selected = by == "page" ? 0 : length - 1;
+      else if (selected >= length)
+        selected = by == "page" ? length - 1 : 0;
+      view.dispatch({ effects: setSelectedEffect.of(selected) });
+      return true;
+    };
+  }
+  var acceptCompletion = (view) => {
+    let cState = view.state.field(completionState, false);
+    if (view.state.readOnly || !cState || !cState.open || cState.open.selected < 0 || cState.open.disabled || Date.now() - cState.open.timestamp < view.state.facet(completionConfig).interactionDelay)
+      return false;
+    return applyCompletion(view, cState.open.options[cState.open.selected]);
+  };
+  var startCompletion = (view) => {
+    let cState = view.state.field(completionState, false);
+    if (!cState)
+      return false;
+    view.dispatch({ effects: startCompletionEffect.of(true) });
+    return true;
+  };
+  var closeCompletion = (view) => {
+    let cState = view.state.field(completionState, false);
+    if (!cState || !cState.active.some(
+      (a) => a.state != 0
+      /* State.Inactive */
+    ))
+      return false;
+    view.dispatch({ effects: closeCompletionEffect.of(null) });
+    return true;
+  };
+  var RunningQuery = class {
+    constructor(active, context) {
+      this.active = active;
+      this.context = context;
+      this.time = Date.now();
+      this.updates = [];
+      this.done = void 0;
+    }
+  };
+  var MaxUpdateCount = 50;
+  var MinAbortTime = 1e3;
+  var completionPlugin = /* @__PURE__ */ ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.view = view;
+      this.debounceUpdate = -1;
+      this.running = [];
+      this.debounceAccept = -1;
+      this.pendingStart = false;
+      this.composing = 0;
+      for (let active of view.state.field(completionState).active)
+        if (active.isPending)
+          this.startQuery(active);
+    }
+    update(update) {
+      let cState = update.state.field(completionState);
+      let conf = update.state.facet(completionConfig);
+      if (!update.selectionSet && !update.docChanged && update.startState.field(completionState) == cState)
+        return;
+      let doesReset = update.transactions.some((tr) => {
+        let type = getUpdateType(tr, conf);
+        return type & 8 || (tr.selection || tr.docChanged) && !(type & 3);
+      });
+      for (let i2 = 0; i2 < this.running.length; i2++) {
+        let query = this.running[i2];
+        if (doesReset || query.context.abortOnDocChange && update.docChanged || query.updates.length + update.transactions.length > MaxUpdateCount && Date.now() - query.time > MinAbortTime) {
+          for (let handler of query.context.abortListeners) {
+            try {
+              handler();
+            } catch (e) {
+              logException(this.view.state, e);
+            }
+          }
+          query.context.abortListeners = null;
+          this.running.splice(i2--, 1);
+        } else {
+          query.updates.push(...update.transactions);
+        }
+      }
+      if (this.debounceUpdate > -1)
+        clearTimeout(this.debounceUpdate);
+      if (update.transactions.some((tr) => tr.effects.some((e) => e.is(startCompletionEffect))))
+        this.pendingStart = true;
+      let delay = this.pendingStart ? 50 : conf.activateOnTypingDelay;
+      this.debounceUpdate = cState.active.some((a) => a.isPending && !this.running.some((q) => q.active.source == a.source)) ? setTimeout(() => this.startUpdate(), delay) : -1;
+      if (this.composing != 0)
+        for (let tr of update.transactions) {
+          if (tr.isUserEvent("input.type"))
+            this.composing = 2;
+          else if (this.composing == 2 && tr.selection)
+            this.composing = 3;
+        }
+    }
+    startUpdate() {
+      this.debounceUpdate = -1;
+      this.pendingStart = false;
+      let { state } = this.view, cState = state.field(completionState);
+      for (let active of cState.active) {
+        if (active.isPending && !this.running.some((r) => r.active.source == active.source))
+          this.startQuery(active);
+      }
+      if (this.running.length && cState.open && cState.open.disabled)
+        this.debounceAccept = setTimeout(() => this.accept(), this.view.state.facet(completionConfig).updateSyncTime);
+    }
+    startQuery(active) {
+      let { state } = this.view, pos = cur(state);
+      let context = new CompletionContext(state, pos, active.explicit, this.view);
+      let pending = new RunningQuery(active, context);
+      this.running.push(pending);
+      Promise.resolve(active.source(context)).then((result) => {
+        if (!pending.context.aborted) {
+          pending.done = result || null;
+          this.scheduleAccept();
+        }
+      }, (err) => {
+        this.view.dispatch({ effects: closeCompletionEffect.of(null) });
+        logException(this.view.state, err);
+      });
+    }
+    scheduleAccept() {
+      if (this.running.every((q) => q.done !== void 0))
+        this.accept();
+      else if (this.debounceAccept < 0)
+        this.debounceAccept = setTimeout(() => this.accept(), this.view.state.facet(completionConfig).updateSyncTime);
+    }
+    // For each finished query in this.running, try to create a result
+    // or, if appropriate, restart the query.
+    accept() {
+      var _a2;
+      if (this.debounceAccept > -1)
+        clearTimeout(this.debounceAccept);
+      this.debounceAccept = -1;
+      let updated = [];
+      let conf = this.view.state.facet(completionConfig), cState = this.view.state.field(completionState);
+      for (let i2 = 0; i2 < this.running.length; i2++) {
+        let query = this.running[i2];
+        if (query.done === void 0)
+          continue;
+        this.running.splice(i2--, 1);
+        if (query.done) {
+          let pos = cur(query.updates.length ? query.updates[0].startState : this.view.state);
+          let limit = Math.min(pos, query.done.from + (query.active.explicit ? 0 : 1));
+          let active = new ActiveResult(query.active.source, query.active.explicit, limit, query.done, query.done.from, (_a2 = query.done.to) !== null && _a2 !== void 0 ? _a2 : pos);
+          for (let tr of query.updates)
+            active = active.update(tr, conf);
+          if (active.hasResult()) {
+            updated.push(active);
+            continue;
+          }
+        }
+        let current = cState.active.find((a) => a.source == query.active.source);
+        if (current && current.isPending) {
+          if (query.done == null) {
+            let active = new ActiveSource(
+              query.active.source,
+              0
+              /* State.Inactive */
+            );
+            for (let tr of query.updates)
+              active = active.update(tr, conf);
+            if (!active.isPending)
+              updated.push(active);
+          } else {
+            this.startQuery(current);
+          }
+        }
+      }
+      if (updated.length || cState.open && cState.open.disabled)
+        this.view.dispatch({ effects: setActiveEffect.of(updated) });
+    }
+  }, {
+    eventHandlers: {
+      blur(event) {
+        let state = this.view.state.field(completionState, false);
+        if (state && state.tooltip && this.view.state.facet(completionConfig).closeOnBlur) {
+          let dialog = state.open && getTooltip(this.view, state.open.tooltip);
+          if (!dialog || !dialog.dom.contains(event.relatedTarget))
+            setTimeout(() => this.view.dispatch({ effects: closeCompletionEffect.of(null) }), 10);
+        }
+      },
+      compositionstart() {
+        this.composing = 1;
+      },
+      compositionend() {
+        if (this.composing == 3) {
+          setTimeout(() => this.view.dispatch({ effects: startCompletionEffect.of(false) }), 20);
+        }
+        this.composing = 0;
+      }
+    }
+  });
+  var windows = typeof navigator == "object" && /* @__PURE__ */ /Win/.test(navigator.platform);
+  var commitCharacters = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ EditorView.domEventHandlers({
+    keydown(event, view) {
+      let field = view.state.field(completionState, false);
+      if (!field || !field.open || field.open.disabled || field.open.selected < 0 || !event.key || event.key.length > 1 || event.ctrlKey && !(windows && event.altKey) || event.metaKey)
+        return false;
+      let option = field.open.options[field.open.selected];
+      let result = field.active.find((a) => a.source == option.source);
+      let commitChars = option.completion.commitCharacters || result.result.commitCharacters;
+      if (commitChars && commitChars.indexOf(event.key) > -1)
+        applyCompletion(view, option);
+      return false;
+    }
+  }));
+  var baseTheme2 = /* @__PURE__ */ EditorView.baseTheme({
+    ".cm-tooltip.cm-tooltip-autocomplete": {
+      "& > ul": {
+        fontFamily: "monospace",
+        whiteSpace: "nowrap",
+        overflow: "hidden auto",
+        maxWidth_fallback: "700px",
+        maxWidth: "min(700px, 95vw)",
+        minWidth: "250px",
+        maxHeight: "10em",
+        height: "100%",
+        listStyle: "none",
+        margin: 0,
+        padding: 0,
+        "& > li, & > completion-section": {
+          padding: "1px 3px",
+          lineHeight: 1.2
+        },
+        "& > li": {
+          overflowX: "hidden",
+          textOverflow: "ellipsis",
+          cursor: "pointer"
+        },
+        "& > completion-section": {
+          display: "list-item",
+          borderBottom: "1px solid silver",
+          paddingLeft: "0.5em",
+          opacity: 0.7
+        }
+      }
+    },
+    "&light .cm-tooltip-autocomplete ul li[aria-selected]": {
+      background: "#17c",
+      color: "white"
+    },
+    "&light .cm-tooltip-autocomplete-disabled ul li[aria-selected]": {
+      background: "#777"
+    },
+    "&dark .cm-tooltip-autocomplete ul li[aria-selected]": {
+      background: "#347",
+      color: "white"
+    },
+    "&dark .cm-tooltip-autocomplete-disabled ul li[aria-selected]": {
+      background: "#444"
+    },
+    ".cm-completionListIncompleteTop:before, .cm-completionListIncompleteBottom:after": {
+      content: '"\xB7\xB7\xB7"',
+      opacity: 0.5,
+      display: "block",
+      textAlign: "center",
+      cursor: "pointer"
+    },
+    ".cm-tooltip.cm-completionInfo": {
+      position: "absolute",
+      padding: "3px 9px",
+      width: "max-content",
+      maxWidth: `${400}px`,
+      boxSizing: "border-box",
+      whiteSpace: "pre-line"
+    },
+    ".cm-completionInfo.cm-completionInfo-left": { right: "100%" },
+    ".cm-completionInfo.cm-completionInfo-right": { left: "100%" },
+    ".cm-completionInfo.cm-completionInfo-left-narrow": { right: `${30}px` },
+    ".cm-completionInfo.cm-completionInfo-right-narrow": { left: `${30}px` },
+    "&light .cm-snippetField": { backgroundColor: "#00000022" },
+    "&dark .cm-snippetField": { backgroundColor: "#ffffff22" },
+    ".cm-snippetFieldPosition": {
+      verticalAlign: "text-top",
+      width: 0,
+      height: "1.15em",
+      display: "inline-block",
+      margin: "0 -0.7px -.7em",
+      borderLeft: "1.4px dotted #888"
+    },
+    ".cm-completionMatchedText": {
+      textDecoration: "underline"
+    },
+    ".cm-completionDetail": {
+      marginLeft: "0.5em",
+      fontStyle: "italic"
+    },
+    ".cm-completionIcon": {
+      fontSize: "90%",
+      width: ".8em",
+      display: "inline-block",
+      textAlign: "center",
+      paddingRight: ".6em",
+      opacity: "0.6",
+      boxSizing: "content-box"
+    },
+    ".cm-completionIcon-function, .cm-completionIcon-method": {
+      "&:after": { content: "'\u0192'" }
+    },
+    ".cm-completionIcon-class": {
+      "&:after": { content: "'\u25CB'" }
+    },
+    ".cm-completionIcon-interface": {
+      "&:after": { content: "'\u25CC'" }
+    },
+    ".cm-completionIcon-variable": {
+      "&:after": { content: "'\u{1D465}'" }
+    },
+    ".cm-completionIcon-constant": {
+      "&:after": { content: "'\u{1D436}'" }
+    },
+    ".cm-completionIcon-type": {
+      "&:after": { content: "'\u{1D461}'" }
+    },
+    ".cm-completionIcon-enum": {
+      "&:after": { content: "'\u222A'" }
+    },
+    ".cm-completionIcon-property": {
+      "&:after": { content: "'\u25A1'" }
+    },
+    ".cm-completionIcon-keyword": {
+      "&:after": { content: "'\u{1F511}\uFE0E'" }
+      // Disable emoji rendering
+    },
+    ".cm-completionIcon-namespace": {
+      "&:after": { content: "'\u25A2'" }
+    },
+    ".cm-completionIcon-text": {
+      "&:after": { content: "'abc'", fontSize: "50%", verticalAlign: "middle" }
+    }
+  });
+  var closedBracket = /* @__PURE__ */ new class extends RangeValue {
+  }();
+  closedBracket.startSide = 1;
+  closedBracket.endSide = -1;
+  var android = typeof navigator == "object" && /* @__PURE__ */ /Android\b/.test(navigator.userAgent);
+  function autocompletion(config = {}) {
+    return [
+      commitCharacters,
+      completionState,
+      completionConfig.of(config),
+      completionPlugin,
+      completionKeymapExt,
+      baseTheme2
+    ];
+  }
+  var completionKeymap = [
+    { key: "Ctrl-Space", run: startCompletion },
+    { mac: "Alt-`", run: startCompletion },
+    { mac: "Alt-i", run: startCompletion },
+    { key: "Escape", run: closeCompletion },
+    { key: "ArrowDown", run: /* @__PURE__ */ moveCompletionSelection(true) },
+    { key: "ArrowUp", run: /* @__PURE__ */ moveCompletionSelection(false) },
+    { key: "PageDown", run: /* @__PURE__ */ moveCompletionSelection(true, "page") },
+    { key: "PageUp", run: /* @__PURE__ */ moveCompletionSelection(false, "page") },
+    { key: "Enter", run: acceptCompletion }
+  ];
+  var completionKeymapExt = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ keymap.computeN([completionConfig], (state) => state.facet(completionConfig).defaultKeymap ? [completionKeymap] : []));
+
+  // src/code.js
+  var TAB_SIZE = 4;
+  var INDENT_UNIT = 2;
+  var highlighter2 = tagHighlighter(
+    [
+      ["keyword", tags.keyword],
+      ["atom", tags.atom],
+      ["number", tags.number],
+      ["def", tags.definition(tags.variableName)],
+      ["variable-2", tags.special(tags.variableName)],
+      ["variable-3", [
+        tags.local(tags.variableName),
+        tags.constant(tags.variableName),
+        tags.function(tags.variableName)
+      ]],
+      ["type", tags.typeName],
+      ["builtin", tags.standard(tags.variableName)],
+      ["qualifier", tags.modifier],
+      ["tag", [tags.tagName, tags.angleBracket]],
+      ["attribute", tags.attributeName],
+      ["string", tags.string],
+      ["string-2", tags.special(tags.string)],
+      ["comment", tags.comment],
+      ["meta", tags.meta],
+      ["bracket", tags.bracket],
+      ["error", tags.invalid]
+    ].map(([name2, tag]) => ({ tag, class: `dw-tok-${name2}` }))
+  );
+  function language2(parser3) {
+    return StreamLanguage.define({
+      ...parser3,
+      tokenTable: { "variable-3": tags.local(tags.variableName) }
+    });
+  }
+  function tokenAt(parser3, lines, n, ch) {
+    const state = parser3.startState(INDENT_UNIT);
+    let start = 0;
+    let end = 0;
+    let type = null;
+    for (let i2 = 0; i2 <= n; i2++) {
+      const stream = new StringStream(lines[i2], TAB_SIZE, INDENT_UNIT);
+      if (!lines[i2] && parser3.blankLine) parser3.blankLine(state, INDENT_UNIT);
+      while (!stream.eol() && (i2 < n || stream.pos < ch)) {
+        stream.start = stream.pos;
+        type = parser3.token(stream, state);
+        start = stream.start;
+        end = stream.pos;
+      }
+    }
+    if (ch === 0) {
+      start = end = 0;
+      type = null;
+    }
+    return { start, end, string: lines[n].slice(start, end), type, state };
+  }
+  function cursorFor(parser3, view) {
+    const { state } = view;
+    const lines = () => state.doc.toString().split("\n");
+    return {
+      getCursor() {
+        const head = state.selection.main.head;
+        const line = state.doc.lineAt(head);
+        return { line: line.number - 1, ch: head - line.from };
+      },
+      getLine: (n) => state.doc.line(n + 1).text,
+      getTokenAt: (pos) => tokenAt(parser3, lines(), pos.line, Math.max(pos.ch || 0, 0)),
+      indent() {
+        view.dispatch(state.replaceSelection(" ".repeat(INDENT_UNIT)), {
+          userEvent: "input",
+          scrollIntoView: true
+        });
+      },
+      complete: () => complete(parser3, view)
+    };
+  }
+  var hints = /* @__PURE__ */ new WeakMap();
+  function suggestions(parser3, view) {
+    const found = hints.get(view)(cursorFor(parser3, view));
+    if (!found || !found.list || !found.list.length) return null;
+    const offset = ({ line, ch }) => {
+      const { from, length } = view.state.doc.line(line + 1);
+      return from + Math.max(0, Math.min(ch, length));
+    };
+    return {
+      from: offset(found.from),
+      to: offset(found.to),
+      options: found.list.map((label) => ({ label })),
+      filter: false
+    };
+  }
+  function complete(parser3, view) {
+    if (!view.state.selection.main.empty) return;
+    const found = suggestions(parser3, view);
+    if (found && found.options.length === 1) {
+      const text = found.options[0].label;
+      view.dispatch({
+        changes: { from: found.from, to: found.to, insert: text },
+        selection: { anchor: found.from + text.length },
+        userEvent: "input.complete"
+      });
+    } else if (found) {
+      startCompletion(view);
+    }
+  }
+  function fromTextArea(textarea, parser3, options, extensions) {
+    const box = document.createElement("div");
+    box.className = "dw-code";
+    textarea.parentNode.insertBefore(box, textarea.nextSibling);
+    const label = textarea.labels && textarea.labels[0];
+    const bindings = Object.keys(options.keys || {}).map((key) => ({
+      key,
+      run(view) {
+        options.keys[key](cursorFor(parser3, view));
+        return true;
+      }
+    }));
+    const editor = createEditor(box, {
+      doc: textarea.value,
+      highlighter: highlighter2,
+      attributes: {
+        "aria-label": label ? label.textContent.trim() : textarea.name
+      },
+      onChange: () => save(),
+      extensions: Prec.high([
+        language2(parser3),
+        lineNumbers(),
+        EditorState.tabSize.of(TAB_SIZE),
+        indentOnInput(),
+        autocompletion({
+          override: [(context) => suggestions(parser3, context.view)],
+          activateOnTyping: false,
+          icons: false,
+          // the whole list scrolls, however long
+          maxRenderedOptions: Infinity
+        }),
+        // ahead of the editor's own keys while the list is open
+        Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }])),
+        keymap.of([...bindings, ...defaultKeymap]),
+        extensions || []
+      ])
+    });
+    hints.set(editor.view, options.hint);
+    textarea.style.display = "none";
+    function save() {
+      textarea.value = editor.value();
+    }
+    if (textarea.form) textarea.form.addEventListener("submit", save);
+    return {
+      save,
+      focus: editor.focus,
+      // to the end of a line, numbered from 0
+      moveToLine(n) {
+        const doc2 = editor.view.state.doc;
+        const line = doc2.line(Math.max(1, Math.min(n + 1, doc2.lines)));
+        editor.view.dispatch({
+          selection: { anchor: line.to },
+          effects: EditorView.scrollIntoView(line.to, { y: "center" })
+        });
+        editor.focus();
+      }
+    };
+  }
+
+  // src/css.js
+  /*!
+  The CSS completion rules are adapted from CodeMirror 5's addon/hint/css-hint.js.
+  
+  MIT License
+  
+  Copyright (C) 2017 by Marijn Haverbeke <marijnh@gmail.com> and others
+  
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+  
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+  
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  */
+  var PSEUDO_CLASSES = [
+    "active",
+    "after",
+    "before",
+    "checked",
+    "default",
+    "disabled",
+    "empty",
+    "enabled",
+    "first-child",
+    "first-letter",
+    "first-line",
+    "first-of-type",
+    "focus",
+    "hover",
+    "in-range",
+    "indeterminate",
+    "invalid",
+    "lang",
+    "last-child",
+    "last-of-type",
+    "link",
+    "not",
+    "nth-child",
+    "nth-last-child",
+    "nth-last-of-type",
+    "nth-of-type",
+    "only-of-type",
+    "only-child",
+    "optional",
+    "out-of-range",
+    "placeholder",
+    "read-only",
+    "read-write",
+    "required",
+    "root",
+    "selection",
+    "target",
+    "valid",
+    "visited"
+  ];
+  function hint(cursor) {
+    const cur2 = cursor.getCursor();
+    const token = cursor.getTokenAt(cur2);
+    if (token.type === "keyword" && "!important".indexOf(token.string) === 0) {
+      return {
+        list: ["!important"],
+        from: { line: cur2.line, ch: token.start },
+        to: { line: cur2.line, ch: token.end }
+      };
+    }
+    let start = token.start;
+    let end = cur2.ch;
+    let word = token.string.slice(0, end - start);
+    if (/[^\w$_-]/.test(word)) {
+      word = "";
+      start = end = cur2.ch;
+    }
+    const state = token.state.state;
+    let words = [];
+    if (state === "pseudo" || token.type === "variableName.constant") words = PSEUDO_CLASSES;
+    else if (state === "block" || state === "maybeprop") words = keywords.properties;
+    else if (state === "prop" || state === "parens" || state === "at" || state === "params") {
+      words = keywords.values.concat(keywords.colors);
+    }
+    return {
+      list: words.filter((name2) => name2.indexOf(word) === 0),
+      from: { line: cur2.line, ch: start },
+      to: { line: cur2.line, ch: end }
+    };
+  }
+  function css2(textarea, options) {
+    return fromTextArea(textarea, css, { ...options, hint });
+  }
+
   // node_modules/@lezer/lr/dist/index.js
   var Stack = class _Stack {
     /**
     @internal
     */
-    constructor(p, stack, state, reducePos, pos, score, buffer, bufferBase, curContext, lookAhead = 0, parent) {
+    constructor(p, stack, state, reducePos, pos, score2, buffer, bufferBase, curContext, lookAhead = 0, parent) {
       this.p = p;
       this.stack = stack;
       this.state = state;
       this.reducePos = reducePos;
       this.pos = pos;
-      this.score = score;
+      this.score = score2;
       this.buffer = buffer;
       this.bufferBase = bufferBase;
       this.curContext = curContext;
@@ -16913,23 +22221,23 @@ var DWCodeMirror = (() => {
     reduce(action) {
       var _a2;
       let depth = action >> 19, type = action & 65535;
-      let { parser: parser2 } = this.p;
+      let { parser: parser3 } = this.p;
       let lookaheadRecord = this.reducePos < this.pos - 25 && this.setLookAhead(this.pos);
-      let dPrec = parser2.dynamicPrecedence(type);
+      let dPrec = parser3.dynamicPrecedence(type);
       if (dPrec)
         this.score += dPrec;
       if (depth == 0) {
-        if (type < parser2.minRepeatTerm && this.reducePos < this.pos)
+        if (type < parser3.minRepeatTerm && this.reducePos < this.pos)
           this.reducePos = this.pos;
-        this.pushState(parser2.getGoto(this.state, type, true), this.reducePos);
-        if (type < parser2.minRepeatTerm)
+        this.pushState(parser3.getGoto(this.state, type, true), this.reducePos);
+        if (type < parser3.minRepeatTerm)
           this.storeNode(type, this.reducePos, this.reducePos, lookaheadRecord ? 8 : 4, true);
         this.reduceContext(type, this.reducePos);
         return;
       }
       let base2 = this.stack.length - (depth - 1) * 3 - (action & 262144 ? 6 : 0);
       let start = base2 ? this.stack[base2 - 2] : this.p.ranges[0].from;
-      if (type < parser2.minRepeatTerm && start == this.reducePos && this.reducePos < this.pos)
+      if (type < parser3.minRepeatTerm && start == this.reducePos && this.reducePos < this.pos)
         this.reducePos = this.pos;
       let size = this.reducePos - start;
       if (size >= 2e3 && !((_a2 = this.p.parser.nodeSet.types[type]) === null || _a2 === void 0 ? void 0 : _a2.isAnonymous)) {
@@ -16943,8 +22251,8 @@ var DWCodeMirror = (() => {
         }
       }
       let bufferBase = base2 ? this.stack[base2 - 1] : 0, count = this.bufferBase + this.buffer.length - bufferBase;
-      if (type < parser2.minRepeatTerm || action & 131072) {
-        let pos = parser2.stateFlag(
+      if (type < parser3.minRepeatTerm || action & 131072) {
+        let pos = parser3.stateFlag(
           this.state,
           1
           /* StateFlag.Skipped */
@@ -16955,7 +22263,7 @@ var DWCodeMirror = (() => {
         this.state = this.stack[base2];
       } else {
         let baseStateID = this.stack[base2 - 3];
-        this.state = parser2.getGoto(baseStateID, type, true);
+        this.state = parser3.getGoto(baseStateID, type, true);
       }
       while (this.stack.length > base2)
         this.stack.pop();
@@ -17014,18 +22322,18 @@ var DWCodeMirror = (() => {
       if (action & 131072) {
         this.pushState(action & 65535, this.pos);
       } else if ((action & 262144) == 0) {
-        let nextState = action, { parser: parser2 } = this.p;
+        let nextState = action, { parser: parser3 } = this.p;
         this.pos = end;
-        let skipped = parser2.stateFlag(
+        let skipped = parser3.stateFlag(
           nextState,
           1
           /* StateFlag.Skipped */
         );
-        if (!skipped && (end > start || type <= parser2.maxNode))
+        if (!skipped && (end > start || type <= parser3.maxNode))
           this.reducePos = end;
         this.pushState(nextState, skipped ? start : Math.min(start, this.reducePos));
         this.shiftContext(type, start);
-        if (type <= parser2.maxNode)
+        if (type <= parser3.maxNode)
           this.buffer.push(type, start, end, 4);
       } else {
         this.pos = end;
@@ -17160,18 +22468,18 @@ var DWCodeMirror = (() => {
     @internal
     */
     forceReduce() {
-      let { parser: parser2 } = this.p;
-      let reduce = parser2.stateSlot(
+      let { parser: parser3 } = this.p;
+      let reduce = parser3.stateSlot(
         this.state,
         5
         /* ParseState.ForcedReduce */
       );
       if ((reduce & 65536) == 0)
         return false;
-      if (!parser2.validAction(this.state, reduce)) {
+      if (!parser3.validAction(this.state, reduce)) {
         let depth = reduce >> 19, term = reduce & 65535;
         let target = this.stack.length - depth * 3;
-        if (target < 0 || parser2.getGoto(this.stack[target], term, false) < 0) {
+        if (target < 0 || parser3.getGoto(this.stack[target], term, false) < 0) {
           let backup = this.findForcedReduction();
           if (backup == null)
             return false;
@@ -17190,18 +22498,18 @@ var DWCodeMirror = (() => {
     isn't a valid action. @internal
     */
     findForcedReduction() {
-      let { parser: parser2 } = this.p, seen = [];
+      let { parser: parser3 } = this.p, seen = [];
       let explore = (state, depth) => {
         if (seen.includes(state))
           return;
         seen.push(state);
-        return parser2.allActions(state, (action) => {
+        return parser3.allActions(state, (action) => {
           if (action & (262144 | 131072)) ;
           else if (action & 65536) {
             let rDepth = (action >> 19) - depth;
             if (rDepth > 1) {
               let term = action & 65535, target = this.stack.length - rDepth * 3;
-              if (target >= 0 && parser2.getGoto(this.stack[target], term, false) >= 0)
+              if (target >= 0 && parser3.getGoto(this.stack[target], term, false) >= 0)
                 return rDepth << 19 | 65536 | term;
             }
           } else {
@@ -17237,12 +22545,12 @@ var DWCodeMirror = (() => {
     get deadEnd() {
       if (this.stack.length != 3)
         return false;
-      let { parser: parser2 } = this.p;
-      return parser2.data[parser2.stateSlot(
+      let { parser: parser3 } = this.p;
+      return parser3.data[parser3.stateSlot(
         this.state,
         1
         /* ParseState.Actions */
-      )] == 65535 && !parser2.stateSlot(
+      )] == 65535 && !parser3.stateSlot(
         this.state,
         4
         /* ParseState.DefaultReduce */
@@ -17665,8 +22973,8 @@ var DWCodeMirror = (() => {
       this.id = id2;
     }
     token(input, stack) {
-      let { parser: parser2 } = stack.p;
-      readToken(this.data, input, stack, this.id, parser2.data, parser2.tokenPrecTable);
+      let { parser: parser3 } = stack.p;
+      readToken2(this.data, input, stack, this.id, parser3.data, parser3.tokenPrecTable);
     }
   };
   TokenGroup.prototype.contextual = TokenGroup.prototype.fallback = TokenGroup.prototype.extend = false;
@@ -17680,7 +22988,7 @@ var DWCodeMirror = (() => {
       let start = input.pos, skipped = 0;
       for (; ; ) {
         let atEof = input.next < 0, nextPos = input.resolveOffset(1, 1);
-        readToken(this.data, input, stack, 0, this.data, this.precTable);
+        readToken2(this.data, input, stack, 0, this.data, this.precTable);
         if (input.token.value > -1)
           break;
         if (this.elseToken == null)
@@ -17713,7 +23021,7 @@ var DWCodeMirror = (() => {
       this.extend = !!options.extend;
     }
   };
-  function readToken(data, input, stack, group, precTable, precOffset) {
+  function readToken2(data, input, stack, group, precTable, precOffset) {
     let state = 0, groupMask = 1 << group, { dialect } = stack.p.parser;
     scan: for (; ; ) {
       if ((groupMask & data[state]) == 0)
@@ -17873,18 +23181,18 @@ var DWCodeMirror = (() => {
     }
   };
   var TokenCache = class {
-    constructor(parser2, stream) {
+    constructor(parser3, stream) {
       this.stream = stream;
       this.tokens = [];
       this.mainToken = null;
       this.actions = [];
-      this.tokens = parser2.tokenizers.map((_) => new CachedToken());
+      this.tokens = parser3.tokenizers.map((_) => new CachedToken());
     }
     getActions(stack) {
       let actionIndex = 0;
       let main = null;
-      let { parser: parser2 } = stack.p, { tokenizers } = parser2;
-      let mask = parser2.stateSlot(
+      let { parser: parser3 } = stack.p, { tokenizers } = parser3;
+      let mask = parser3.stateSlot(
         stack.state,
         3
         /* ParseState.TokenizerMask */
@@ -17942,10 +23250,10 @@ var DWCodeMirror = (() => {
       let start = this.stream.clipPos(stack.pos);
       tokenizer.token(this.stream.reset(start, token), stack);
       if (token.value > -1) {
-        let { parser: parser2 } = stack.p;
-        for (let i2 = 0; i2 < parser2.specialized.length; i2++)
-          if (parser2.specialized[i2] == token.value) {
-            let result = parser2.specializers[i2](this.stream.read(token.start, token.end), stack);
+        let { parser: parser3 } = stack.p;
+        for (let i2 = 0; i2 < parser3.specialized.length; i2++)
+          if (parser3.specialized[i2] == token.value) {
+            let result = parser3.specializers[i2](this.stream.read(token.start, token.end), stack);
             if (result >= 0 && stack.p.parser.dialect.allows(result >> 1)) {
               if ((result & 1) == 0)
                 token.value = result >> 1;
@@ -17969,9 +23277,9 @@ var DWCodeMirror = (() => {
       return index;
     }
     addActions(stack, token, end, index) {
-      let { state } = stack, { parser: parser2 } = stack.p, { data } = parser2;
+      let { state } = stack, { parser: parser3 } = stack.p, { data } = parser3;
       for (let set = 0; set < 2; set++) {
-        for (let i2 = parser2.stateSlot(
+        for (let i2 = parser3.stateSlot(
           state,
           set ? 2 : 1
           /* ParseState.Actions */
@@ -17992,9 +23300,9 @@ var DWCodeMirror = (() => {
       return index;
     }
   };
-  var Parse = class {
-    constructor(parser2, input, fragments, ranges) {
-      this.parser = parser2;
+  var Parse2 = class {
+    constructor(parser3, input, fragments, ranges) {
+      this.parser = parser3;
       this.input = input;
       this.ranges = ranges;
       this.recovering = 0;
@@ -18006,11 +23314,11 @@ var DWCodeMirror = (() => {
       this.lastBigReductionSize = 0;
       this.bigReductionCount = 0;
       this.stream = new InputStream(input, ranges);
-      this.tokens = new TokenCache(parser2, this.stream);
-      this.topTerm = parser2.top[1];
+      this.tokens = new TokenCache(parser3, this.stream);
+      this.topTerm = parser3.top[1];
       let { from } = ranges[0];
-      this.stacks = [Stack.start(this, parser2.top[0], from)];
-      this.fragments = fragments.length && this.stream.end - from > parser2.bufferLength * 4 ? new FragmentCursor(fragments, parser2.minRepeatTerm) : null;
+      this.stacks = [Stack.start(this, parser3.top[0], from)];
+      this.fragments = fragments.length && this.stream.end - from > parser3.bufferLength * 4 ? new FragmentCursor(fragments, parser3.minRepeatTerm) : null;
     }
     get parsedPos() {
       return this.minStackPos;
@@ -18132,9 +23440,9 @@ var DWCodeMirror = (() => {
         }
         if (tree.children.length == 0 || tree.positions[0] > 0)
           break;
-        let inner = tree.children[0];
-        if (inner instanceof Tree && (!repeatOnly || inner.type.id >= this.parser.minRepeatTerm))
-          tree = inner;
+        let inner2 = tree.children[0];
+        if (inner2 instanceof Tree && (!repeatOnly || inner2.type.id >= this.parser.minRepeatTerm))
+          tree = inner2;
         else
           break;
       }
@@ -18145,7 +23453,7 @@ var DWCodeMirror = (() => {
     // given, stacks split off by ambiguous operations will be pushed to
     // `split`, or added to `stacks` if they move `pos` forward.
     advanceStack(stack, stacks, split) {
-      let start = stack.pos, { parser: parser2 } = this;
+      let start = stack.pos, { parser: parser3 } = this;
       let base2 = verbose ? this.stackID(stack) + " -> " : "";
       if (this.stoppedAt != null && start > this.stoppedAt)
         return stack.forceReduce() ? stack : null;
@@ -18153,11 +23461,11 @@ var DWCodeMirror = (() => {
         let reused = stack.reducePos < start && stack.buffer.length && stack.buffer[stack.buffer.length - 2] <= stack.reducePos && this.fragments.lastRepeatPos == stack.reducePos && this.tryReuse(stack, stack.reducePos, this.fragments.lastRepeat, true) || this.tryReuse(stack, start, this.fragments.nodeAt(start), false);
         if (reused) {
           if (verbose)
-            console.log(base2 + this.stackID(stack) + ` (via reuse of ${parser2.getName(reused.type.id)})`);
+            console.log(base2 + this.stackID(stack) + ` (via reuse of ${parser3.getName(reused.type.id)})`);
           return true;
         }
       }
-      let defaultReduce = parser2.stateSlot(
+      let defaultReduce = parser3.stateSlot(
         stack.state,
         4
         /* ParseState.DefaultReduce */
@@ -18165,7 +23473,7 @@ var DWCodeMirror = (() => {
       if (defaultReduce > 0) {
         stack.reduce(defaultReduce);
         if (verbose)
-          console.log(base2 + this.stackID(stack) + ` (via always-reduce ${parser2.getName(
+          console.log(base2 + this.stackID(stack) + ` (via always-reduce ${parser3.getName(
             defaultReduce & 65535
             /* Action.ValueMask */
           )})`);
@@ -18183,10 +23491,10 @@ var DWCodeMirror = (() => {
         let main = this.tokens.mainToken;
         localStack.apply(action, term, main ? main.start : localStack.pos, end);
         if (verbose)
-          console.log(base2 + this.stackID(localStack) + ` (via ${(action & 65536) == 0 ? "shift" : `reduce of ${parser2.getName(
+          console.log(base2 + this.stackID(localStack) + ` (via ${(action & 65536) == 0 ? "shift" : `reduce of ${parser3.getName(
             action & 65535
             /* Action.ValueMask */
-          )}`} for ${parser2.getName(term)} @ ${start}${localStack == stack ? "" : ", split"})`);
+          )}`} for ${parser3.getName(term)} @ ${start}${localStack == stack ? "" : ", split"})`);
         if (last2)
           return true;
         else if (localStack.pos > start)
@@ -18390,7 +23698,7 @@ var DWCodeMirror = (() => {
       this.top = this.topRules[Object.keys(this.topRules)[0]];
     }
     createParse(input, fragments, ranges) {
-      let parse = new Parse(this, input, fragments, ranges);
+      let parse = new Parse2(this, input, fragments, ranges);
       for (let w of this.wrappers)
         parse = w(parse, input, fragments, ranges);
       return parse;
@@ -18517,42 +23825,42 @@ var DWCodeMirror = (() => {
     kept from the original parser.
     */
     configure(config) {
-      let copy = Object.assign(Object.create(_LRParser.prototype), this);
+      let copy2 = Object.assign(Object.create(_LRParser.prototype), this);
       if (config.props)
-        copy.nodeSet = this.nodeSet.extend(...config.props);
+        copy2.nodeSet = this.nodeSet.extend(...config.props);
       if (config.top) {
         let info = this.topRules[config.top];
         if (!info)
           throw new RangeError(`Invalid top rule name ${config.top}`);
-        copy.top = info;
+        copy2.top = info;
       }
       if (config.tokenizers)
-        copy.tokenizers = this.tokenizers.map((t2) => {
+        copy2.tokenizers = this.tokenizers.map((t2) => {
           let found = config.tokenizers.find((r) => r.from == t2);
           return found ? found.to : t2;
         });
       if (config.specializers) {
-        copy.specializers = this.specializers.slice();
-        copy.specializerSpecs = this.specializerSpecs.map((s, i2) => {
+        copy2.specializers = this.specializers.slice();
+        copy2.specializerSpecs = this.specializerSpecs.map((s, i2) => {
           let found = config.specializers.find((r) => r.from == s.external);
           if (!found)
             return s;
           let spec = Object.assign(Object.assign({}, s), { external: found.to });
-          copy.specializers[i2] = getSpecializer(spec);
+          copy2.specializers[i2] = getSpecializer(spec);
           return spec;
         });
       }
       if (config.contextTracker)
-        copy.context = config.contextTracker;
+        copy2.context = config.contextTracker;
       if (config.dialect)
-        copy.dialect = this.parseDialect(config.dialect);
+        copy2.dialect = this.parseDialect(config.dialect);
       if (config.strict != null)
-        copy.strict = config.strict;
+        copy2.strict = config.strict;
       if (config.wrap)
-        copy.wrappers = copy.wrappers.concat(config.wrap);
+        copy2.wrappers = copy2.wrappers.concat(config.wrap);
       if (config.bufferLength != null)
-        copy.bufferLength = config.bufferLength;
-      return copy;
+        copy2.bufferLength = config.bufferLength;
+      return copy2;
     }
     /**
     Tells you whether any [parse wrappers](#lr.ParserConfig.wrap)
@@ -18913,12 +24221,692 @@ var DWCodeMirror = (() => {
   });
 
   // src/html.js
-  var language2 = LRLanguage.define({
+  var language3 = LRLanguage.define({
     name: "html",
     parser: parser.configure({ dialect: "noMatch" })
   });
   function html(parent, options) {
-    return createEditor(parent, { ...options, extensions: language2 });
+    return createEditor(parent, { ...options, extensions: language3 });
+  }
+
+  // node_modules/@codemirror/legacy-modes/mode/simple-mode.js
+  function simpleMode(states) {
+    ensureState(states, "start");
+    var states_ = {}, meta2 = states.languageData || {}, hasIndentation = false;
+    for (var state in states) if (state != meta2 && states.hasOwnProperty(state)) {
+      var list = states_[state] = [], orig = states[state];
+      for (var i2 = 0; i2 < orig.length; i2++) {
+        var data = orig[i2];
+        list.push(new Rule2(data, states));
+        if (data.indent || data.dedent) hasIndentation = true;
+      }
+    }
+    return {
+      name: meta2.name,
+      startState: function() {
+        return { state: "start", pending: null, indent: hasIndentation ? [] : null };
+      },
+      copyState: function(state2) {
+        var s = { state: state2.state, pending: state2.pending, indent: state2.indent && state2.indent.slice(0) };
+        if (state2.stack)
+          s.stack = state2.stack.slice(0);
+        return s;
+      },
+      token: tokenFunction(states_),
+      indent: indentFunction(states_, meta2),
+      mergeTokens: meta2.mergeTokens,
+      languageData: meta2
+    };
+  }
+  function ensureState(states, name2) {
+    if (!states.hasOwnProperty(name2))
+      throw new Error("Undefined state " + name2 + " in simple mode");
+  }
+  function toRegex(val, caret) {
+    if (!val) return /(?:)/;
+    var flags = "";
+    if (val instanceof RegExp) {
+      if (val.ignoreCase) flags = "i";
+      if (val.unicode) flags += "u";
+      val = val.source;
+    } else {
+      val = String(val);
+    }
+    return new RegExp((caret === false ? "" : "^") + "(?:" + val + ")", flags);
+  }
+  function asToken(val) {
+    if (!val) return null;
+    if (val.apply) return val;
+    if (typeof val == "string") return val.replace(/\./g, " ");
+    var result = [];
+    for (var i2 = 0; i2 < val.length; i2++)
+      result.push(val[i2] && val[i2].replace(/\./g, " "));
+    return result;
+  }
+  function Rule2(data, states) {
+    if (data.next || data.push) ensureState(states, data.next || data.push);
+    this.regex = toRegex(data.regex);
+    this.token = asToken(data.token);
+    this.data = data;
+  }
+  function tokenFunction(states) {
+    return function(stream, state) {
+      if (state.pending) {
+        var pend = state.pending.shift();
+        if (state.pending.length == 0) state.pending = null;
+        stream.pos += pend.text.length;
+        return pend.token;
+      }
+      var curState = states[state.state];
+      for (var i2 = 0; i2 < curState.length; i2++) {
+        var rule = curState[i2];
+        var matches = (!rule.data.sol || stream.sol()) && stream.match(rule.regex);
+        if (matches) {
+          if (rule.data.next) {
+            state.state = rule.data.next;
+          } else if (rule.data.push) {
+            (state.stack || (state.stack = [])).push(state.state);
+            state.state = rule.data.push;
+          } else if (rule.data.pop && state.stack && state.stack.length) {
+            state.state = state.stack.pop();
+          }
+          if (rule.data.indent)
+            state.indent.push(stream.indentation() + stream.indentUnit);
+          if (rule.data.dedent)
+            state.indent.pop();
+          var token = rule.token;
+          if (token && token.apply) token = token(matches);
+          if (matches.length > 2 && rule.token && typeof rule.token != "string") {
+            state.pending = [];
+            for (var j = 2; j < matches.length; j++)
+              if (matches[j])
+                state.pending.push({ text: matches[j], token: rule.token[j - 1] });
+            stream.backUp(matches[0].length - (matches[1] ? matches[1].length : 0));
+            return token[0];
+          } else if (token && token.join) {
+            return token[0];
+          } else {
+            return token;
+          }
+        }
+      }
+      stream.next();
+      return null;
+    };
+  }
+  function indentFunction(states, meta2) {
+    return function(state, textAfter) {
+      if (state.indent == null || meta2.dontIndentStates && meta2.dontIndentStates.indexOf(state.state) > -1)
+        return null;
+      var pos = state.indent.length - 1, rules = states[state.state];
+      scan: for (; ; ) {
+        for (var i2 = 0; i2 < rules.length; i2++) {
+          var rule = rules[i2];
+          if (rule.data.dedent && rule.data.dedentIfLineStart !== false) {
+            var m = rule.regex.exec(textAfter);
+            if (m && m[0]) {
+              pos--;
+              if (rule.next || rule.push) rules = states[rule.next || rule.push];
+              textAfter = textAfter.slice(m[0].length);
+              continue scan;
+            }
+          }
+        }
+        break;
+      }
+      return pos < 0 ? 0 : state.indent[pos];
+    };
+  }
+
+  // node_modules/@codemirror/legacy-modes/mode/xml.js
+  var htmlConfig = {
+    autoSelfClosers: {
+      "area": true,
+      "base": true,
+      "br": true,
+      "col": true,
+      "command": true,
+      "embed": true,
+      "frame": true,
+      "hr": true,
+      "img": true,
+      "input": true,
+      "keygen": true,
+      "link": true,
+      "meta": true,
+      "param": true,
+      "source": true,
+      "track": true,
+      "wbr": true,
+      "menuitem": true
+    },
+    implicitlyClosed: {
+      "dd": true,
+      "li": true,
+      "optgroup": true,
+      "option": true,
+      "p": true,
+      "rp": true,
+      "rt": true,
+      "tbody": true,
+      "td": true,
+      "tfoot": true,
+      "th": true,
+      "tr": true
+    },
+    contextGrabbers: {
+      "dd": { "dd": true, "dt": true },
+      "dt": { "dd": true, "dt": true },
+      "li": { "li": true },
+      "option": { "option": true, "optgroup": true },
+      "optgroup": { "optgroup": true },
+      "p": {
+        "address": true,
+        "article": true,
+        "aside": true,
+        "blockquote": true,
+        "dir": true,
+        "div": true,
+        "dl": true,
+        "fieldset": true,
+        "footer": true,
+        "form": true,
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "header": true,
+        "hgroup": true,
+        "hr": true,
+        "menu": true,
+        "nav": true,
+        "ol": true,
+        "p": true,
+        "pre": true,
+        "section": true,
+        "table": true,
+        "ul": true
+      },
+      "rp": { "rp": true, "rt": true },
+      "rt": { "rp": true, "rt": true },
+      "tbody": { "tbody": true, "tfoot": true },
+      "td": { "td": true, "th": true },
+      "tfoot": { "tbody": true },
+      "th": { "td": true, "th": true },
+      "thead": { "tbody": true, "tfoot": true },
+      "tr": { "tr": true }
+    },
+    doNotIndent: { "pre": true },
+    allowUnquoted: true,
+    allowMissing: true,
+    caseFold: true
+  };
+  var xmlConfig = {
+    autoSelfClosers: {},
+    implicitlyClosed: {},
+    contextGrabbers: {},
+    doNotIndent: {},
+    allowUnquoted: false,
+    allowMissing: false,
+    allowMissingTagName: false,
+    caseFold: false
+  };
+  function mkXML(parserConfig) {
+    var config = {};
+    var defaults2 = parserConfig.htmlMode ? htmlConfig : xmlConfig;
+    for (var prop in defaults2) config[prop] = defaults2[prop];
+    for (var prop in parserConfig) config[prop] = parserConfig[prop];
+    var type, setStyle;
+    function inText(stream, state) {
+      function chain(parser3) {
+        state.tokenize = parser3;
+        return parser3(stream, state);
+      }
+      var ch = stream.next();
+      if (ch == "<") {
+        if (stream.eat("!")) {
+          if (stream.eat("[")) {
+            if (stream.match("CDATA[")) return chain(inBlock("atom", "]]>"));
+            else return null;
+          } else if (stream.match("--")) {
+            return chain(inBlock("comment", "-->"));
+          } else if (stream.match("DOCTYPE", true, true)) {
+            stream.eatWhile(/[\w\._\-]/);
+            return chain(doctype(1));
+          } else {
+            return null;
+          }
+        } else if (stream.eat("?")) {
+          stream.eatWhile(/[\w\._\-]/);
+          state.tokenize = inBlock("meta", "?>");
+          return "meta";
+        } else {
+          type = stream.eat("/") ? "closeTag" : "openTag";
+          state.tokenize = inTag;
+          return "angleBracket";
+        }
+      } else if (ch == "&") {
+        var ok;
+        if (stream.eat("#")) {
+          if (stream.eat("x")) {
+            ok = stream.eatWhile(/[a-fA-F\d]/) && stream.eat(";");
+          } else {
+            ok = stream.eatWhile(/[\d]/) && stream.eat(";");
+          }
+        } else {
+          ok = stream.eatWhile(/[\w\.\-:]/) && stream.eat(";");
+        }
+        return ok ? "atom" : "error";
+      } else {
+        stream.eatWhile(/[^&<]/);
+        return null;
+      }
+    }
+    inText.isInText = true;
+    function inTag(stream, state) {
+      var ch = stream.next();
+      if (ch == ">" || ch == "/" && stream.eat(">")) {
+        state.tokenize = inText;
+        type = ch == ">" ? "endTag" : "selfcloseTag";
+        return "angleBracket";
+      } else if (ch == "=") {
+        type = "equals";
+        return null;
+      } else if (ch == "<") {
+        state.tokenize = inText;
+        state.state = baseState;
+        state.tagName = state.tagStart = null;
+        state.tokenize(stream, state);
+        return "invalid";
+      } else if (/[\'\"]/.test(ch)) {
+        state.tokenize = inAttribute(ch);
+        state.stringStartCol = stream.column();
+        return state.tokenize(stream, state);
+      } else {
+        stream.match(/^[^\s\u00a0=<>\"\']*[^\s\u00a0=<>\"\'\/]/);
+        return "word";
+      }
+    }
+    function inAttribute(quote) {
+      var closure = function(stream, state) {
+        while (!stream.eol()) {
+          if (stream.next() == quote) {
+            state.tokenize = inTag;
+            break;
+          }
+        }
+        return "string";
+      };
+      closure.isInAttribute = true;
+      return closure;
+    }
+    function inBlock(style, terminator) {
+      return function(stream, state) {
+        while (!stream.eol()) {
+          if (stream.match(terminator)) {
+            state.tokenize = inText;
+            break;
+          }
+          stream.next();
+        }
+        return style;
+      };
+    }
+    function doctype(depth) {
+      return function(stream, state) {
+        var ch;
+        while ((ch = stream.next()) != null) {
+          if (ch == "<") {
+            state.tokenize = doctype(depth + 1);
+            return state.tokenize(stream, state);
+          } else if (ch == ">") {
+            if (depth == 1) {
+              state.tokenize = inText;
+              break;
+            } else {
+              state.tokenize = doctype(depth - 1);
+              return state.tokenize(stream, state);
+            }
+          }
+        }
+        return "meta";
+      };
+    }
+    function lower(tagName) {
+      return tagName && tagName.toLowerCase();
+    }
+    function Context(state, tagName, startOfLine) {
+      this.prev = state.context;
+      this.tagName = tagName || "";
+      this.indent = state.indented;
+      this.startOfLine = startOfLine;
+      if (config.doNotIndent.hasOwnProperty(tagName) || state.context && state.context.noIndent)
+        this.noIndent = true;
+    }
+    function popContext(state) {
+      if (state.context) state.context = state.context.prev;
+    }
+    function maybePopContext(state, nextTagName) {
+      var parentTagName;
+      while (true) {
+        if (!state.context) {
+          return;
+        }
+        parentTagName = state.context.tagName;
+        if (!config.contextGrabbers.hasOwnProperty(lower(parentTagName)) || !config.contextGrabbers[lower(parentTagName)].hasOwnProperty(lower(nextTagName))) {
+          return;
+        }
+        popContext(state);
+      }
+    }
+    function baseState(type2, stream, state) {
+      if (type2 == "openTag") {
+        state.tagStart = stream.column();
+        return tagNameState;
+      } else if (type2 == "closeTag") {
+        return closeTagNameState;
+      } else {
+        return baseState;
+      }
+    }
+    function tagNameState(type2, stream, state) {
+      if (type2 == "word") {
+        state.tagName = stream.current();
+        setStyle = "tag";
+        return attrState;
+      } else if (config.allowMissingTagName && type2 == "endTag") {
+        setStyle = "angleBracket";
+        return attrState(type2, stream, state);
+      } else {
+        setStyle = "error";
+        return tagNameState;
+      }
+    }
+    function closeTagNameState(type2, stream, state) {
+      if (type2 == "word") {
+        var tagName = stream.current();
+        if (state.context && state.context.tagName != tagName && config.implicitlyClosed.hasOwnProperty(lower(state.context.tagName)))
+          popContext(state);
+        if (state.context && state.context.tagName == tagName || config.matchClosing === false) {
+          setStyle = "tag";
+          return closeState;
+        } else {
+          setStyle = "error";
+          return closeStateErr;
+        }
+      } else if (config.allowMissingTagName && type2 == "endTag") {
+        setStyle = "angleBracket";
+        return closeState(type2, stream, state);
+      } else {
+        setStyle = "error";
+        return closeStateErr;
+      }
+    }
+    function closeState(type2, _stream, state) {
+      if (type2 != "endTag") {
+        setStyle = "error";
+        return closeState;
+      }
+      popContext(state);
+      return baseState;
+    }
+    function closeStateErr(type2, stream, state) {
+      setStyle = "error";
+      return closeState(type2, stream, state);
+    }
+    function attrState(type2, _stream, state) {
+      if (type2 == "word") {
+        setStyle = "attribute";
+        return attrEqState;
+      } else if (type2 == "endTag" || type2 == "selfcloseTag") {
+        var tagName = state.tagName, tagStart2 = state.tagStart;
+        state.tagName = state.tagStart = null;
+        if (type2 == "selfcloseTag" || config.autoSelfClosers.hasOwnProperty(lower(tagName))) {
+          maybePopContext(state, tagName);
+        } else {
+          maybePopContext(state, tagName);
+          state.context = new Context(state, tagName, tagStart2 == state.indented);
+        }
+        return baseState;
+      }
+      setStyle = "error";
+      return attrState;
+    }
+    function attrEqState(type2, stream, state) {
+      if (type2 == "equals") return attrValueState;
+      if (!config.allowMissing) setStyle = "error";
+      return attrState(type2, stream, state);
+    }
+    function attrValueState(type2, stream, state) {
+      if (type2 == "string") return attrContinuedState;
+      if (type2 == "word" && config.allowUnquoted) {
+        setStyle = "string";
+        return attrState;
+      }
+      setStyle = "error";
+      return attrState(type2, stream, state);
+    }
+    function attrContinuedState(type2, stream, state) {
+      if (type2 == "string") return attrContinuedState;
+      return attrState(type2, stream, state);
+    }
+    return {
+      name: "xml",
+      startState: function() {
+        var state = {
+          tokenize: inText,
+          state: baseState,
+          indented: 0,
+          tagName: null,
+          tagStart: null,
+          context: null
+        };
+        return state;
+      },
+      token: function(stream, state) {
+        if (!state.tagName && stream.sol())
+          state.indented = stream.indentation();
+        if (stream.eatSpace()) return null;
+        type = null;
+        var style = state.tokenize(stream, state);
+        if ((style || type) && style != "comment") {
+          setStyle = null;
+          state.state = state.state(type || style, stream, state);
+          if (setStyle) style = setStyle;
+        }
+        return style;
+      },
+      indent: function(state, textAfter, cx) {
+        var context = state.context;
+        if (state.tokenize.isInAttribute) {
+          if (state.tagStart == state.indented)
+            return state.stringStartCol + 1;
+          else
+            return state.indented + cx.unit;
+        }
+        if (context && context.noIndent) return null;
+        if (state.tokenize != inTag && state.tokenize != inText) return null;
+        if (state.tagName) {
+          if (config.multilineTagIndentPastTag !== false)
+            return state.tagStart + state.tagName.length + 2;
+          else
+            return state.tagStart + cx.unit * (config.multilineTagIndentFactor || 1);
+        }
+        if (config.alignCDATA && /<!\[CDATA\[/.test(textAfter)) return 0;
+        var tagAfter = textAfter && /^<(\/)?([\w_:\.-]*)/.exec(textAfter);
+        if (tagAfter && tagAfter[1]) {
+          while (context) {
+            if (context.tagName == tagAfter[2]) {
+              context = context.prev;
+              break;
+            } else if (config.implicitlyClosed.hasOwnProperty(lower(context.tagName))) {
+              context = context.prev;
+            } else {
+              break;
+            }
+          }
+        } else if (tagAfter) {
+          while (context) {
+            var grabbers = config.contextGrabbers[lower(context.tagName)];
+            if (grabbers && grabbers.hasOwnProperty(lower(tagAfter[2])))
+              context = context.prev;
+            else
+              break;
+          }
+        }
+        while (context && context.prev && !context.startOfLine)
+          context = context.prev;
+        if (context) return context.indent + cx.unit;
+        else return state.baseIndent || 0;
+      },
+      languageData: {
+        indentOnInput: /<\/[\s\w:]+>$/,
+        commentTokens: { block: { open: "<!--", close: "-->" } }
+      },
+      configuration: config.htmlMode ? "html" : "xml",
+      skipAttribute: function(state) {
+        if (state.state == attrValueState)
+          state.state = attrState;
+      },
+      xmlCurrentTag: function(state) {
+        return state.tagName ? { name: state.tagName, close: state.type == "closeTag" } : null;
+      },
+      xmlCurrentContext: function(state) {
+        var context = [];
+        for (var cx = state.context; cx; cx = cx.prev)
+          context.push(cx.tagName);
+        return context.reverse();
+      }
+    };
+  }
+  var xml = mkXML({});
+  var html2 = mkXML({ htmlMode: true });
+
+  // src/s2.js
+  var code2 = simpleMode({
+    start: [
+      // Multi-token checks come first, so the group matches happen before the
+      // individual ones.
+      { regex: /(\$\*?)([\w_]*)(->)([\w_]*)/, token: [null, "variable-2", "operator", "def"] },
+      { regex: /(\$\*?)([\w_]*)(\.)([\w_]*)/, token: [null, "variable-2", "operator", "property"] },
+      {
+        regex: /(property)(\s+)(use)(\s+)([\w_]+)/,
+        token: ["keyword", null, "builtin", null, "variable-2"]
+      },
+      { regex: /(set)(\s+)([\w_]+)/, token: ["keyword", null, "variable-2"] },
+      { regex: /([\w_]+)(::)([\w_]*)/, token: ["type", "operator", "def"] },
+      { regex: /(function)(\s+)([A-Za-z0-9_]+)/, token: ["keyword", null, "def"] },
+      {
+        regex: /(var)(\s+)(readonly)(\s+)([\[\]\(\){}\w]+)(\s+)([\w$]+)/,
+        token: ["keyword", null, "property", null, "type", null, "variable-3"]
+      },
+      {
+        regex: /(var)(\s+)([\[\]\(\)\{\}\w]+)(\s+)([\w$]+)/,
+        token: ["keyword", null, "type", null, "variable-2"]
+      },
+      // reserved words
+      {
+        regex: /(?:class|else|elseif|function|if|builtin|property|var|while|foreach|while|for|not|and|or|xor|extends|return|delete|defined|new|true|false|reverse|size|isnull|instanceof|as|isa|break|continue)\b/,
+        token: "keyword"
+      },
+      { regex: /(?:use|set|print|println|push|pop)\b/, token: "builtin" },
+      { regex: /(?:layerinfo|propgroup)\b/, token: "meta" },
+      { regex: /(?:builtin|readonly|static)\b/, token: "property" },
+      { regex: /(?:string|int|bool)\b/, token: "type" },
+      // simple type checks
+      { regex: /true|false|null|undefined/, token: "atom" },
+      { regex: /0x[a-f\d]+|[-+]?(?:\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/i, token: "number" },
+      { regex: /#.*/, token: "comment" },
+      { regex: /[-+\/*=<>!.]+/, token: "operator" },
+      { regex: /"(?:[^\\]|\\.)*?(?:"|$)/, token: "string" },
+      { regex: /(\$\*?)([\w_]*)/, token: [null, "variable-2"] },
+      // these guide automatic indentation
+      { regex: /[\{\[\(]/, indent: true },
+      { regex: /[\}\]\)]/, dedent: true }
+    ]
+  });
+  var QUOTES = '"""';
+  var inner = { css, xml };
+  function copy(mode, state) {
+    if (mode.copyState) return mode.copyState(state);
+    const result = {};
+    for (const key in state) {
+      const value = state[key];
+      result[key] = Array.isArray(value) ? value.slice() : value;
+    }
+    return result;
+  }
+  var parser2 = {
+    startState: (indentUnit2) => ({
+      outer: code2.startState(indentUnit2),
+      mode: null,
+      // "css" or "xml" inside triple quotes
+      inner: null
+    }),
+    copyState: (state) => ({
+      outer: code2.copyState(state.outer),
+      mode: state.mode,
+      inner: state.mode && copy(inner[state.mode], state.inner)
+    }),
+    token(stream, state) {
+      if (state.mode) {
+        if (stream.match(QUOTES)) {
+          state.mode = state.inner = null;
+          return "string";
+        }
+        const style = inner[state.mode].token(stream, state.inner);
+        const end = stream.current().indexOf(QUOTES);
+        if (end > 0) stream.pos = stream.start + end;
+        return style;
+      }
+      if (!state.outer.pending && stream.match(QUOTES)) {
+        state.mode = stream.peek() === "<" ? "xml" : "css";
+        state.inner = inner[state.mode].startState(stream.indentUnit);
+        return "string";
+      }
+      return code2.token(stream, state.outer);
+    },
+    indent(state, textAfter, context) {
+      if (!state.mode) return code2.indent(state.outer, textAfter, context);
+      const mode = inner[state.mode];
+      return mode.indent ? mode.indent(state.inner, textAfter, context) : null;
+    }
+  };
+  function hintIn(s2Hint) {
+    return (cursor) => {
+      const cur2 = cursor.getCursor();
+      const token = cursor.getTokenAt(cur2);
+      if (!token.state.mode) return s2Hint(cursor);
+      if (token.state.mode !== "css") return null;
+      let word = token.string.slice(0, cur2.ch - token.start);
+      let from = token.start;
+      if (!/\w$/.test(word)) {
+        word = "";
+        from = cur2.ch;
+      }
+      return {
+        list: [...new Set(keywords.all)].filter((name2) => name2.indexOf(word) === 0).sort(),
+        from: { line: cur2.line, ch: from },
+        to: cur2
+      };
+    };
+  }
+  var CLOSERS = { css: /^\s*\}$/, xml: /^\s*<\/[\s\w:]+>$/ };
+  var reindent = EditorState.languageData.of((state, pos) => {
+    const line = state.doc.lineAt(pos);
+    if (!/^\s*(<(\/[\s\w:]*)?)?$/.test(line.text.slice(0, pos - line.from))) return [];
+    const { mode } = tokenAt(parser2, state.doc.toString().split("\n"), line.number - 1, 0).state;
+    return mode ? [{ indentOnInput: CLOSERS[mode] }] : [];
+  });
+  function s2(textarea, options) {
+    return fromTextArea(
+      textarea,
+      parser2,
+      { ...options, hint: hintIn(options.hint) },
+      reindent
+    );
   }
   return __toCommonJS(index_exports);
 })();

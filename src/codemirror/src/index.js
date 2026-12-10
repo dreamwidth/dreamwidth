@@ -12,4 +12,6 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 export { createEditor } from "./common.js";
+export { css } from "./css.js";
 export { html } from "./html.js";
+export { s2 } from "./s2.js";
