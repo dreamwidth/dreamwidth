@@ -15,12 +15,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EditorState, TextSelection } from "prosemirror-state";
+import { history, undo } from "prosemirror-history";
+import { wrapInList } from "prosemirror-schema-list";
+import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
 import { DOMParser as PMDOMParser } from "prosemirror-model";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
 import {
     setAlignment,
+    listSelectedLines,
     indent,
     outdent,
     setTextStyle,
@@ -153,6 +156,300 @@ test("alignment sets text-align and keeps the block's other styles", () => {
     );
     state = run(state, setAlignment("left"));
     assert.equal(html(state), normalized('<p style="border: 1px solid red;">text</p>'));
+});
+
+test("aligning a line at the cursor keeps the surrounding hard breaks and markup", () => {
+    const source = '<p id="prompt" lang="en">Intro<br>Preface<br><em>Prompt</em><br>Reply<br>End</p>';
+    let state = cursorAfter(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Prom",
+    );
+    const before = state;
+    state = run(state, setAlignment("center"));
+    assert.equal(
+        html(state),
+        normalized(
+            '<p id="prompt" lang="en">Intro<br>Preface</p>' +
+            '<p lang="en" style="text-align: center;"><em>Prompt</em></p>' +
+            '<p lang="en">Reply<br>End</p>',
+        ),
+    );
+    assert.equal(state.selection.$from.parent.textContent, "Prompt");
+    assert.equal(state.selection.$from.parentOffset, 4);
+    state = run(state, undo);
+    assert.ok(state.doc.eq(before.doc));
+    assert.ok(state.selection.eq(before.selection));
+});
+
+for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+    test(`a ${tag} list uses the selected hard-break lines and restores them with one undo`, () => {
+        const source = '<p>Intro<br><strong>First</strong><br>Second<br>End<br>Postscript</p>';
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        const insideFirst = cursorAfter(state, "Fi").selection.from;
+        const startOfEnd = select(state, "End").selection.from;
+        // A backwards selection ending at the start of End excludes that line.
+        state = state.apply(state.tr.setSelection(
+            TextSelection.create(state.doc, startOfEnd, insideFirst),
+        ));
+        const before = state;
+        state = run(state, listSelectedLines(schema.nodes[type]));
+        assert.equal(
+            html(state),
+            normalized(
+                `<p>Intro</p><${tag}><li><strong>First</strong></li><li>Second</li></${tag}>` +
+                "<p>End<br>Postscript</p>",
+            ),
+        );
+        assert.equal(state.selection.$anchor.parent.textContent, "Second");
+        assert.equal(state.selection.$head.parentOffset, 2);
+        state = run(state, undo);
+        assert.ok(state.doc.eq(before.doc));
+        assert.ok(state.selection.eq(before.selection));
+    });
+}
+
+test("list wrapping in ordinary paragraphs matches the standard command", () => {
+    let state = stateFor("<p>Intro</p><p>First</p><p>Second</p><p>End</p>");
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    const listType = schema.nodes.ordered_list;
+    const localized = run(state, listSelectedLines(listType));
+    const standard = run(state, wrapInList(listType));
+    assert.ok(localized.doc.eq(standard.doc));
+    assert.ok(localized.selection.eq(standard.selection));
+});
+
+for (const [format, command, expected] of [
+    [
+        "numbering",
+        listSelectedLines(schema.nodes.ordered_list),
+        "<p>Preface</p><ol><li><strong>First</strong></li><li>Second</li>" +
+            "<li><em>Third</em></li><li>Fourth</li></ol><p>Closing</p>",
+    ],
+    [
+        "centering",
+        setAlignment("center"),
+        '<p>Preface</p><p style="text-align: center;"><strong>First</strong><br>Second</p>' +
+            '<p style="text-align: center;"><em>Third</em><br>Fourth</p><p>Closing</p>',
+    ],
+]) {
+    test(`${format} across two paragraphs affects only the selected lines`, () => {
+        const source = "<p>Preface<br><strong>First</strong><br>Second</p>" +
+            "<p><em>Third</em><br>Fourth<br>Closing</p>";
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            cursorAfter(state, "Fi").selection.from,
+            cursorAfter(state, "Fou").selection.from,
+        )));
+        const formatted = run(state, command);
+        assert.equal(html(formatted), normalized(expected));
+        const restored = run(formatted, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    });
+}
+
+test("a selection ending at the start of the next paragraph leaves that paragraph alone", () => {
+    const source = "<p>Intro<br>Chosen</p><p>Next<br>Also next</p>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Next").selection.from,
+    )));
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Chosen</li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">Chosen</p>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized("<p>Intro</p>" + selected + "<p>Next<br>Also next</p>"));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("formatting a line in a modeled HTML text block preserves its tag and attributes", () => {
+    const source = '<section id="prompt" class="legacy">Intro<br><em>Chosen</em><br>End</section>';
+    const state = select(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Chosen",
+    );
+    assert.equal(state.doc.firstChild.type, schema.nodes.html_textblock);
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), '<ol><li><section class="legacy"><em>Chosen</em></section></li></ol>'],
+        [setAlignment("center"), '<section class="legacy" style="text-align: center;"><em>Chosen</em></section>'],
+    ]) {
+        const result = run(state, command);
+        assert.equal(html(result), normalized(
+            '<section id="prompt" class="legacy">Intro</section>' + selected +
+            '<section class="legacy">End</section>',
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("list buttons work when the selection ends just before a quote's first character", () => {
+    const quote = "<blockquote><p>Quoted<br>Other</p></blockquote>";
+    for (const rule of ["", "<hr>"]) {
+        const source = "<p>Intro<br>Chosen</p>" + rule + quote;
+        let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+        state = state.apply(state.tr.setSelection(TextSelection.create(
+            state.doc,
+            select(state, "Chosen").selection.from,
+            select(state, "Quoted").selection.from,
+        )));
+        for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+            const command = listSelectedLines(schema.nodes[type]);
+            assert.equal(command(state), true);
+            const result = run(state, command);
+            const ruleItem = rule ? "<li><hr></li>" : "";
+            assert.equal(html(result), normalized(
+                `<p>Intro</p><${tag}><li>Chosen</li>${ruleItem}</${tag}>` + quote,
+            ));
+            const restored = run(result, undo);
+            assert.ok(restored.doc.eq(state.doc));
+            assert.ok(restored.selection.eq(state.selection));
+        }
+    }
+});
+
+test("isolating a line preserves an anchor carried by the preceding hard break", () => {
+    const source = '<p>First<a name="jump"><br></a>Second</p>';
+    const state = select(
+        EditorState.create({ doc: importHTML(schema, source), plugins: [history()] }),
+        "Second",
+    );
+    const originalBreak = state.doc.firstChild.child(1);
+    assert.equal(originalBreak.marks[0].attrs.extra.name, "jump");
+    for (const [command, selected] of [
+        [listSelectedLines(schema.nodes.ordered_list), "<ol><li>Second</li></ol>"],
+        [setAlignment("center"), '<p style="text-align: center;">Second</p>'],
+    ]) {
+        const result = run(state, command);
+        assert.ok(result.doc.firstChild.child(1).eq(originalBreak));
+        assert.equal(html(result), normalized('<p>First<a name="jump"><br></a></p>' + selected));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("numbering includes a selected horizontal rule before the next paragraph", () => {
+    const source = '<p>Intro<br>Chosen</p><hr class="rule"><p>Next<br>Also next</p>';
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Chosen").selection.from,
+        select(state, "Next").selection.from,
+    )));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized(
+        '<p>Intro</p><ol><li>Chosen</li><li><hr class="rule"></li></ol><p>Next<br>Also next</p>',
+    ));
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering across a quote boundary requires the whole quote to be selected", () => {
+    const source = "<p>Before</p><blockquote><p>First<br>Second</p></blockquote><p>After</p>";
+    const state = stateFor(source);
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    const range = (first, last) => state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, first).selection.from,
+        select(state, last).selection.to,
+    )));
+    for (const selection of [range("Second", "After"), range("Before", "First")]) {
+        assert.equal(command(selection), false);
+        assert.equal(command(selection, () => assert.fail("reformatted an unselected line")), false);
+    }
+    assert.equal(html(run(range("First", "After"), command)), normalized(
+        "<p>Before</p><ol><li><blockquote><p>First<br>Second</p></blockquote></li><li>After</li></ol>",
+    ));
+});
+
+test("a trailing break does not add an empty list item between paragraphs", () => {
+    const initial = stateFor("<p>First<br></p><p>Second</p>");
+    const state = initial.apply(initial.tr.setSelection(new AllSelection(initial.doc)));
+    const result = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(result), normalized("<ol><li>First<br></li><li>Second</li></ol>"));
+});
+
+test("numbering after Select All gives each hard-break line its own item", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<p><strong>First</strong><br>Second</p>"),
+        plugins: [history()],
+    });
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const formatted = run(state, listSelectedLines(schema.nodes.ordered_list));
+    assert.equal(html(formatted), "<ol><li><strong>First</strong></li><li>Second</li></ol>");
+    const restored = run(formatted, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("numbering after Select All skips the empty line after a trailing hard break", () => {
+    let state = EditorState.create({
+        doc: importHTML(schema, "<p>First<br>Second<br></p>"),
+        plugins: [history()],
+    });
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    const result = run(state, command);
+    let mouse = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "First").selection.from,
+        select(state, "Second").selection.to,
+    )));
+    mouse = run(mouse, command);
+    assert.ok(result.doc.eq(mouse.doc));
+    assert.equal(result.doc.firstChild.childCount, 2);
+    const restored = run(result, undo);
+    assert.ok(restored.doc.eq(state.doc));
+    assert.ok(restored.selection.eq(state.selection));
+});
+
+test("list wrapping is available on the second hard-break line of the first list item", () => {
+    const source = "<ul><li>First<br><strong>Second</strong></li><li>Third</li></ul>";
+    let state = EditorState.create({ doc: importHTML(schema, source), plugins: [history()] });
+    state = select(state, "Second");
+    for (const [type, tag] of [["ordered_list", "ol"], ["bullet_list", "ul"]]) {
+        const command = listSelectedLines(schema.nodes[type]);
+        assert.equal(command(state), true);
+        const result = run(state, command);
+        assert.equal(html(result), normalized(
+            `<ul><li>First<${tag}><li><strong>Second</strong></li></${tag}></li><li>Third</li></ul>`,
+        ));
+        const restored = run(result, undo);
+        assert.ok(restored.doc.eq(state.doc));
+        assert.ok(restored.selection.eq(state.selection));
+    }
+});
+
+test("a nested list keeps unselected hard-break lines in their original item", () => {
+    const source = "<ol><li>First<br>Other</li><li>Second<br>Third<br>End</li></ol>";
+    let state = select(stateFor(source), "First");
+    const command = listSelectedLines(schema.nodes.ordered_list);
+    assert.equal(command(state), false, "cannot nest the first list item");
+
+    state = state.apply(state.tr.setSelection(TextSelection.create(
+        state.doc,
+        select(state, "Second").selection.from,
+        select(state, "Third").selection.to,
+    )));
+    state = run(state, command);
+    assert.equal(
+        html(state),
+        "<ol><li>First<br>Other</li><li><ol><li>Second</li><li>Third</li></ol><p>End</p></li></ol>",
+    );
 });
 
 test("indent steps the left margin, and outdent takes it back off", () => {

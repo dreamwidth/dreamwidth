@@ -15,8 +15,9 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { lift, wrapIn } from "prosemirror-commands";
-import { sinkListItem, liftListItem } from "prosemirror-schema-list";
-import { TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
+import { closeHistory } from "prosemirror-history";
+import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
+import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
 import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
 import { extraWithStyle, styleOfExtra, getStyleProp } from "./style.js";
@@ -26,6 +27,172 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
+
+function canSplitLines(node, schema) {
+    return node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock;
+}
+
+function endOfSelectedLines(state, forList) {
+    const { doc, schema, selection } = state;
+    const { $from, $to } = selection;
+    if (
+        selection instanceof TextSelection && !selection.empty &&
+        $to.parentOffset == 0 && $to.parent.isTextblock
+    ) {
+        // An endpoint in the first character position of a container's first
+        // block leaves the entire container outside the selection.
+        let depth = $to.depth;
+        while (depth > 1 && $to.index(depth - 1) == 0) depth--;
+        const $boundary = doc.resolve($to.before(depth));
+        // Keep selected block nodes such as rules that have no text position.
+        if (forList && !$boundary.nodeBefore?.isTextblock) return $boundary;
+        const previous = Selection.findFrom($boundary, -1, true);
+        if (previous && previous.to >= $from.pos) return previous.$to;
+    }
+    // Match a text selection ending before the final break's empty line.
+    if (forList && selection instanceof AllSelection && canSplitLines(doc.lastChild, schema)) {
+        const last = doc.lastChild.lastChild;
+        if (last && last.type == schema.nodes.hard_break && !last.attrs.extra)
+            return doc.resolve($to.pos - 2);
+    }
+    return $to;
+}
+
+// Isolate the affected lines in each selected text block. Leave the breaks within
+// either unselected run alone. Alignment can keep its selected run together.
+function splitSelectedLines(state, $end, listRange) {
+    const { selection, schema } = state;
+    const { $from } = selection;
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection)) return null;
+
+    const blocks = [];
+    state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
+        // A list wraps its range's blocks as a whole, including any containers.
+        if (!node.isTextblock) return !listRange || parent != listRange.parent;
+        if (canSplitLines(node, schema)) blocks.push({ node, start: pos + 1 });
+        return false;
+    });
+
+    let tr = null;
+    // Work backwards so splits in later blocks don't move these offsets.
+    for (const { node: block, start } of blocks.reverse()) {
+        const first = Math.max(0, $from.pos - start);
+        // Ending at the start of a line doesn't include that line.
+        const last = Math.max(first, $end.pos - start - 1);
+        const breaks = [];
+        let before, after;
+        block.forEach((node, offset) => {
+            if (node.type != schema.nodes.hard_break) return;
+            // The final break belongs to the preceding line, unless the
+            // selection starts in the empty line after it.
+            if (offset >= first && offset + node.nodeSize == block.content.size) return;
+            const lineBreak = { node, offset };
+            if (offset < first) before = lineBreak;
+            else if (offset < last) {
+                if (listRange) breaks.push(lineBreak);
+            } else if (!after) after = lineBreak;
+        });
+        if (before) breaks.unshift(before);
+        if (after) breaks.push(after);
+        if (!breaks.length) continue;
+
+        // Keep the block's anchor on its first piece.
+        const extra = { ...block.attrs.extra };
+        delete extra.id;
+        const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
+        tr = tr || closeHistory(state.tr);
+        for (const { node, offset } of breaks.reverse()) {
+            const pos = start + offset;
+            tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+            // The block boundary replaces a plain break. Keep breaks with
+            // markup of their own, including an anchor mark on a break.
+            if (!node.attrs.extra && !node.marks.length) tr.delete(pos, pos + 1);
+        }
+    }
+    return tr;
+}
+
+function mapSelectedLines(tr, selection, $end) {
+    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+    const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
+    if (selection instanceof TextSelection) {
+        const forward = selection.anchor <= selection.head;
+        // A block boundary can end the wrapping range, but the visible text
+        // selection must still end inside a textblock.
+        const $textEnd = $to.parent.inlineContent
+            ? $to
+            : tr.doc.resolve(tr.mapping.map(selection.to, -1));
+        tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
+    }
+    return { $from, $to };
+}
+
+// ProseMirror won't nest the first block of the first list item. A break
+// before the selection lets us wrap a later block within that same item.
+function canSplitListStart(state, range) {
+    const { schema, selection } = state;
+    const { $from } = selection;
+    if (
+        !(selection instanceof TextSelection) || range.startIndex != 0 ||
+        range.parent.type != schema.nodes.list_item || range.depth != $from.depth - 1 ||
+        !canSplitLines($from.parent, schema)
+    ) return false;
+    for (let i = 0; i < $from.index(); i++) {
+        if ($from.parent.child(i).type == schema.nodes.hard_break) return true;
+    }
+    return false;
+}
+
+// Wrapping moves whole blocks. A selection that starts or ends partway
+// through a container would also move its unselected content.
+function cutsThroughContainer($pos, depth, atStart) {
+    if ($pos.depth <= depth || $pos.node(depth + 1).isTextblock) return false;
+    for (let d = depth + 1; d < $pos.depth; d++) {
+        const edge = atStart ? 0 : $pos.node(d).childCount - 1;
+        if ($pos.index(d) != edge) return true;
+    }
+    const edge = atStart ? 0 : $pos.parent.content.size;
+    return $pos.parentOffset != edge;
+}
+
+export function listSelectedLines(listType) {
+    return (state, dispatch) => {
+        const { selection } = state;
+        const $end = endOfSelectedLines(state, true);
+        const originalRange = selection.$from.blockRange($end);
+        if (!originalRange) return false;
+        const { $from, $to, depth: originalDepth } = originalRange;
+        if (cutsThroughContainer($from, originalDepth, true) ||
+            cutsThroughContainer($to, originalDepth, false)) return false;
+        const canWrap = wrapRangeInList(null, originalRange, listType);
+        if (!canWrap && !canSplitListStart(state, originalRange)) return false;
+        if (canWrap && !dispatch) return true;
+
+        const split = splitSelectedLines(state, $end, originalRange);
+        if (!split && !canWrap) return false;
+        const tr = split || state.tr;
+        const mapped = split && mapSelectedLines(tr, selection, $end);
+        const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
+        if (!range) return false;
+        if (!dispatch) return wrapRangeInList(null, range, listType);
+        const { depth, parent, startIndex, endIndex } = range;
+        // ProseMirror's join to the previous list item would also move the
+        // blocks after this range. Nest here when those blocks must stay put.
+        if (
+            split && startIndex == 0 && endIndex < parent.childCount && depth >= 2 &&
+            range.$from.node(depth - 1).type.compatibleContent(listType)
+        ) {
+            tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+            let pos = range.end + 2;
+            for (let i = endIndex - 1; i > startIndex; i--) {
+                pos -= parent.child(i).nodeSize;
+                tr.split(pos);
+            }
+        } else if (!wrapRangeInList(tr, range, listType)) return false;
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
 
 // The text blocks in the selection. A selection of table cells has a range
 // per cell.
@@ -48,9 +215,8 @@ function styledBlocks(state) {
 // Rewrite a style property on every text block in the selection. update gets
 // the block's current value and returns the new one (null to remove it, or
 // undefined to leave that block alone).
-function updateBlockStyle(state, dispatch, prop, update, alsoRemove) {
-    const blocks = styledBlocks(state);
-    const tr = state.tr;
+function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
+    const blocks = styledBlocks(tr);
     let changed = false;
     blocks.forEach(({ node, pos }) => {
         const current = getStyleProp(styleOfExtra(node.attrs.extra), prop);
@@ -110,8 +276,12 @@ export function setAlignment(value) {
     return (state, dispatch) => {
         if (!styledBlocks(state).length) return false;
         if (!dispatch) return true;
+        const $end = endOfSelectedLines(state);
+        const split = splitSelectedLines(state, $end);
+        const tr = split || state.tr;
+        if (split || $end != state.selection.$to) mapSelectedLines(tr, state.selection, $end);
         updateBlockStyle(
-            state,
+            tr,
             dispatch,
             "text-align",
             (current, node, pos) => {
@@ -119,7 +289,7 @@ export function setAlignment(value) {
                 // Left is the default unless something says otherwise.
                 const extra = node.attrs.extra;
                 const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
-                return rtl || inheritedAlignment(state.doc, pos) != "left" ? "left" : null;
+                return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
             },
             ["align"],
         );
@@ -153,7 +323,7 @@ export function indent(schema, noMargins) {
     return (state, dispatch) => {
         if (inList(state, schema)) return sink(state, dispatch);
         if (noMargins && noMargins()) return false;
-        return updateBlockStyle(state, dispatch, "margin-left", (current) => {
+        return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             return px == null ? undefined : px + INDENT_STEP + "px";
         });
@@ -166,7 +336,7 @@ export function indent(schema, noMargins) {
 export function outdent(schema, noMargins) {
     const liftItem = liftListItem(schema.nodes.list_item);
     const unmargin = (state, dispatch) =>
-        updateBlockStyle(state, dispatch, "margin-left", (current) => {
+        updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             if (!px) return undefined;
             return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;

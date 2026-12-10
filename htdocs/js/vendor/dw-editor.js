@@ -16927,20 +16927,6 @@ var DWEditor = (() => {
   var baseKeymap = mac4 ? macBaseKeymap : pcBaseKeymap;
 
   // node_modules/prosemirror-schema-list/dist/index.js
-  function wrapInList(listType, attrs = null) {
-    return function(state, dispatch) {
-      let { $from, $to } = state.selection;
-      let range = $from.blockRange($to);
-      if (!range)
-        return false;
-      let tr = dispatch ? state.tr : null;
-      if (!wrapRangeInList(tr, range, listType, attrs))
-        return false;
-      if (dispatch)
-        dispatch(tr.scrollIntoView());
-      return true;
-    };
-  }
   function wrapRangeInList(tr, range, listType, attrs = null) {
     let doJoin = false, outerRange = range, doc3 = range.$from.doc;
     if (range.depth >= 2 && range.$from.node(range.depth - 1).type.compatibleContent(listType) && range.startIndex == 0) {
@@ -17096,6 +17082,154 @@ var DWEditor = (() => {
   // src/commands.js
   var TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
   var INDENT_STEP = 40;
+  function canSplitLines(node, schema2) {
+    return node.type == schema2.nodes.paragraph || node.type == schema2.nodes.html_textblock;
+  }
+  function endOfSelectedLines(state, forList) {
+    var _a;
+    const { doc: doc3, schema: schema2, selection } = state;
+    const { $from, $to } = selection;
+    if (selection instanceof TextSelection && !selection.empty && $to.parentOffset == 0 && $to.parent.isTextblock) {
+      let depth = $to.depth;
+      while (depth > 1 && $to.index(depth - 1) == 0)
+        depth--;
+      const $boundary = doc3.resolve($to.before(depth));
+      if (forList && !((_a = $boundary.nodeBefore) == null ? void 0 : _a.isTextblock))
+        return $boundary;
+      const previous = Selection.findFrom($boundary, -1, true);
+      if (previous && previous.to >= $from.pos)
+        return previous.$to;
+    }
+    if (forList && selection instanceof AllSelection && canSplitLines(doc3.lastChild, schema2)) {
+      const last = doc3.lastChild.lastChild;
+      if (last && last.type == schema2.nodes.hard_break && !last.attrs.extra)
+        return doc3.resolve($to.pos - 2);
+    }
+    return $to;
+  }
+  function splitSelectedLines(state, $end, listRange) {
+    const { selection, schema: schema2 } = state;
+    const { $from } = selection;
+    if (!(selection instanceof TextSelection || selection instanceof AllSelection))
+      return null;
+    const blocks = [];
+    state.doc.nodesBetween($from.pos, $end.pos, (node, pos, parent) => {
+      if (!node.isTextblock)
+        return !listRange || parent != listRange.parent;
+      if (canSplitLines(node, schema2))
+        blocks.push({ node, start: pos + 1 });
+      return false;
+    });
+    let tr = null;
+    for (const { node: block, start } of blocks.reverse()) {
+      const first = Math.max(0, $from.pos - start);
+      const last = Math.max(first, $end.pos - start - 1);
+      const breaks = [];
+      let before, after;
+      block.forEach((node, offset) => {
+        if (node.type != schema2.nodes.hard_break)
+          return;
+        if (offset >= first && offset + node.nodeSize == block.content.size)
+          return;
+        const lineBreak = { node, offset };
+        if (offset < first)
+          before = lineBreak;
+        else if (offset < last) {
+          if (listRange)
+            breaks.push(lineBreak);
+        } else if (!after)
+          after = lineBreak;
+      });
+      if (before)
+        breaks.unshift(before);
+      if (after)
+        breaks.push(after);
+      if (!breaks.length)
+        continue;
+      const extra = { ...block.attrs.extra };
+      delete extra.id;
+      const attrs = { ...block.attrs, extra: Object.keys(extra).length ? extra : null };
+      tr = tr || closeHistory(state.tr);
+      for (const { node, offset } of breaks.reverse()) {
+        const pos = start + offset;
+        tr.split(pos + 1, 1, [{ type: block.type, attrs }]);
+        if (!node.attrs.extra && !node.marks.length)
+          tr.delete(pos, pos + 1);
+      }
+    }
+    return tr;
+  }
+  function mapSelectedLines(tr, selection, $end) {
+    const $from = tr.doc.resolve(tr.mapping.map(selection.from, 1));
+    const $to = tr.doc.resolve(tr.mapping.map($end.pos, selection.empty ? 1 : -1));
+    if (selection instanceof TextSelection) {
+      const forward = selection.anchor <= selection.head;
+      const $textEnd = $to.parent.inlineContent ? $to : tr.doc.resolve(tr.mapping.map(selection.to, -1));
+      tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
+    }
+    return { $from, $to };
+  }
+  function canSplitListStart(state, range) {
+    const { schema: schema2, selection } = state;
+    const { $from } = selection;
+    if (!(selection instanceof TextSelection) || range.startIndex != 0 || range.parent.type != schema2.nodes.list_item || range.depth != $from.depth - 1 || !canSplitLines($from.parent, schema2))
+      return false;
+    for (let i = 0; i < $from.index(); i++) {
+      if ($from.parent.child(i).type == schema2.nodes.hard_break)
+        return true;
+    }
+    return false;
+  }
+  function cutsThroughContainer($pos, depth, atStart) {
+    if ($pos.depth <= depth || $pos.node(depth + 1).isTextblock)
+      return false;
+    for (let d = depth + 1; d < $pos.depth; d++) {
+      const edge2 = atStart ? 0 : $pos.node(d).childCount - 1;
+      if ($pos.index(d) != edge2)
+        return true;
+    }
+    const edge = atStart ? 0 : $pos.parent.content.size;
+    return $pos.parentOffset != edge;
+  }
+  function listSelectedLines(listType) {
+    return (state, dispatch) => {
+      const { selection } = state;
+      const $end = endOfSelectedLines(state, true);
+      const originalRange = selection.$from.blockRange($end);
+      if (!originalRange)
+        return false;
+      const { $from, $to, depth: originalDepth } = originalRange;
+      if (cutsThroughContainer($from, originalDepth, true) || cutsThroughContainer($to, originalDepth, false))
+        return false;
+      const canWrap = wrapRangeInList(null, originalRange, listType);
+      if (!canWrap && !canSplitListStart(state, originalRange))
+        return false;
+      if (canWrap && !dispatch)
+        return true;
+      const split2 = splitSelectedLines(state, $end, originalRange);
+      if (!split2 && !canWrap)
+        return false;
+      const tr = split2 || state.tr;
+      const mapped = split2 && mapSelectedLines(tr, selection, $end);
+      const range = mapped ? mapped.$from.blockRange(mapped.$to) : originalRange;
+      if (!range)
+        return false;
+      if (!dispatch)
+        return wrapRangeInList(null, range, listType);
+      const { depth, parent, startIndex, endIndex } = range;
+      if (split2 && startIndex == 0 && endIndex < parent.childCount && depth >= 2 && range.$from.node(depth - 1).type.compatibleContent(listType)) {
+        tr.wrap(range, [{ type: listType }, { type: state.schema.nodes.list_item }]);
+        let pos = range.end + 2;
+        for (let i = endIndex - 1; i > startIndex; i--) {
+          pos -= parent.child(i).nodeSize;
+          tr.split(pos);
+        }
+      } else if (!wrapRangeInList(tr, range, listType))
+        return false;
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
   function styledBlocks(state) {
     const found2 = [];
     const seen = /* @__PURE__ */ new Set();
@@ -17112,9 +17246,8 @@ var DWEditor = (() => {
     });
     return found2;
   }
-  function updateBlockStyle(state, dispatch, prop, update, alsoRemove) {
-    const blocks = styledBlocks(state);
-    const tr = state.tr;
+  function updateBlockStyle(tr, dispatch, prop, update, alsoRemove) {
+    const blocks = styledBlocks(tr);
     let changed = false;
     blocks.forEach(({ node, pos }) => {
       const current = getStyleProp(styleOfExtra(node.attrs.extra), prop);
@@ -17171,8 +17304,13 @@ var DWEditor = (() => {
         return false;
       if (!dispatch)
         return true;
+      const $end = endOfSelectedLines(state);
+      const split2 = splitSelectedLines(state, $end);
+      const tr = split2 || state.tr;
+      if (split2 || $end != state.selection.$to)
+        mapSelectedLines(tr, state.selection, $end);
       updateBlockStyle(
-        state,
+        tr,
         dispatch,
         "text-align",
         (current, node, pos) => {
@@ -17180,7 +17318,7 @@ var DWEditor = (() => {
             return value;
           const extra = node.attrs.extra;
           const rtl = extra && String(extra.dir || "").toLowerCase() == "rtl";
-          return rtl || inheritedAlignment(state.doc, pos) != "left" ? "left" : null;
+          return rtl || inheritedAlignment(tr.doc, pos) != "left" ? "left" : null;
         },
         ["align"]
       );
@@ -17211,7 +17349,7 @@ var DWEditor = (() => {
         return sink(state, dispatch);
       if (noMargins && noMargins())
         return false;
-      return updateBlockStyle(state, dispatch, "margin-left", (current) => {
+      return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
         const px = marginPx(current);
         return px == null ? void 0 : px + INDENT_STEP + "px";
       });
@@ -17219,7 +17357,7 @@ var DWEditor = (() => {
   }
   function outdent(schema2, noMargins) {
     const liftItem = liftListItem(schema2.nodes.list_item);
-    const unmargin = (state, dispatch) => updateBlockStyle(state, dispatch, "margin-left", (current) => {
+    const unmargin = (state, dispatch) => updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
       const px = marginPx(current);
       if (!px)
         return void 0;
@@ -19836,13 +19974,13 @@ var DWEditor = (() => {
       name: "bullet-list",
       title: strings.bulletList,
       html: "&#8226;&#8210;",
-      command: wrapInList(schema2.nodes.bullet_list)
+      command: listSelectedLines(schema2.nodes.bullet_list)
     });
     addButton(group, {
       name: "ordered-list",
       title: strings.orderedList,
       html: "1.&#8210;",
-      command: wrapInList(schema2.nodes.ordered_list)
+      command: listSelectedLines(schema2.nodes.ordered_list)
     });
     addButton(group, {
       name: "blockquote",
