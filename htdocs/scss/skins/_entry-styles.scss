@@ -308,6 +308,21 @@ ul.entry-management-links {
   }
 }
 
+// Phones can't spare 25px per level: use a small step and stop indenting at
+// depth 9, so deep threads don't widen the page. !important is needed to beat
+// the inline margin set by the siteviews layout.
+@media #{$small-only} {
+  #comments .comment-thread > .dwexpcomment {
+    margin-left: 48px !important;
+  }
+
+  @for $depth from 1 through 8 {
+    #comments .comment-depth-#{$depth} > .dwexpcomment {
+      margin-left: ($depth - 1) * 6px !important;
+    }
+  }
+}
+
 // Comment header backgrounds/borders
 // Structure is:
 // .comment-thread.comment-depth(odd|even)
@@ -384,6 +399,10 @@ ul.entry-management-links {
 // Single-line collapsed comments -- more rightward slop, but easier to track
 .comment-wrapper.partial {
   white-space: nowrap;
+  @media #{$small-only} {
+    white-space: normal; // A single line would be wider than a phone screen.
+  }
+
   .comment-title {
     font-size: 1em;
     display: inline;
