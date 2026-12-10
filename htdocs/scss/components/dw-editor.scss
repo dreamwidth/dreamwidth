@@ -131,7 +131,7 @@ img.ProseMirror-separator {
     contain: paint;
 }
 
-/* Disregard a width left by desktop resizing when the form is narrow. */
+/* Keep a width left by desktop resizing inside the available space. */
 @media #{$small-only} {
     #js-post-entry .dw-editor .ProseMirror {
         min-width: 100%;
@@ -146,7 +146,7 @@ img.ProseMirror-separator {
     @media #{$medium-up} {
         #js-post-entry .dw-editor {
             width: fit-content;
-            min-width: 100%;
+            min-width: min(100%, var(--entry-editor-available-width, 100%));
         }
 
         #js-post-entry .dw-editor-toolbar {
@@ -156,6 +156,8 @@ img.ProseMirror-separator {
         #js-post-entry .dw-editor .ProseMirror {
             resize: both;
             contain: paint inline-size;
+            // Leave room for the frame's two side borders.
+            max-width: calc(var(--entry-editor-available-width) - 2px);
         }
     }
 }
@@ -297,18 +299,20 @@ img.ProseMirror-separator {
 
 .dw-editor-toolbar {
     position: relative;
-    display: flex;
-    flex-wrap: nowrap; // one row; what doesn't fit goes in the More panel...
-    align-items: center;
-    gap: 2px;
     padding: 4px;
     border-bottom: 1px solid var(--dw-editor-line, GrayText);
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border-radius: 3px 3px 0 0;
 }
 
-// ...except on a wide screen, where it wraps onto more rows.
-.dw-editor-toolbar.dw-editor-toolbar-wrap {
+.dw-editor-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+// On a wide screen the main row can wrap instead of using the More panel.
+.dw-editor-toolbar-wrap {
     flex-wrap: wrap;
     row-gap: 4px;
 }
@@ -359,7 +363,8 @@ img.ProseMirror-separator {
     color: var(--dw-editor-chrome-fg, ButtonText);
 }
 
-.dw-editor-toolbar .dw-editor-button[aria-pressed="true"] {
+.dw-editor-toolbar .dw-editor-button[aria-pressed="true"],
+.dw-editor-toolbar .dw-editor-button.dw-editor-button-editing {
     color: var(--dw-editor-pressed-fg, HighlightText);
 }
 
@@ -368,7 +373,8 @@ img.ProseMirror-separator {
     border-color: var(--dw-editor-line, GrayText);
 }
 
-.dw-editor-button[aria-pressed="true"] {
+.dw-editor-button[aria-pressed="true"],
+.dw-editor-button.dw-editor-button-editing {
     background: var(--dw-editor-pressed-bg, Highlight);
     border-color: var(--dw-editor-pressed-border, Highlight);
     color: var(--dw-editor-pressed-fg, HighlightText);
@@ -387,7 +393,7 @@ img.ProseMirror-separator {
 
 // The site's button focus style looks like a pressed button; show focus only
 // for the keyboard, as an outline.
-.dw-editor-toolbar .dw-editor-button:focus:not(:hover):not([aria-pressed="true"]):not([aria-expanded="true"]) {
+.dw-editor-toolbar .dw-editor-button:focus:not(:hover):not([aria-pressed="true"]):not([aria-expanded="true"]):not(.dw-editor-button-editing) {
     background: none;
     border-color: transparent;
 }
@@ -397,8 +403,7 @@ img.ProseMirror-separator {
     outline-offset: -1px;
 }
 
-/* The More button and the panel holding the groups that didn't fit. The
- * panel hangs from the whole toolbar, so it's never wider than the editor. */
+/* The More button and the panel holding the groups that didn't fit. */
 .dw-editor-more {
     margin-left: auto;
     flex: none;
@@ -410,11 +415,6 @@ img.ProseMirror-separator {
 }
 
 .dw-editor-more-panel {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    z-index: 20;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 0;
@@ -423,7 +423,6 @@ img.ProseMirror-separator {
     background: var(--dw-editor-chrome-bg, ButtonFace);
     border: 1px solid var(--dw-editor-border, GrayText);
     border-radius: 4px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
 }
 
 .dw-editor-toolbar-group {
@@ -970,6 +969,11 @@ img.ProseMirror-separator {
     justify-content: flex-end;
     gap: 0.5em;
     margin-top: 1em;
+}
+
+// Apart from Cancel and OK.
+.dw-editor-dialog-remove {
+    margin-right: auto;
 }
 
 /* Over the body while casual HTML is being converted to rich text: nothing can

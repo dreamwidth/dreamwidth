@@ -1,6 +1,6 @@
-# t/spellcheck-memcacheable.t
+# t/memcacheable.t
 #
-# Test the spellchecker pipe protocol and versioned cache records without ljlib.
+# Test versioned cache records without ljlib.
 #
 # Authors:
 #      SAPHID <saphid@users.noreply.github.com>
@@ -19,8 +19,6 @@ use Test::More;
 use lib "$ENV{LJHOME}/cgi-bin";
 use LJ::MemCache;
 use LJ::MemCacheable;
-use LJ::SpellCheck;
-use LJ::TextUtil;
 
 {
 
@@ -60,76 +58,6 @@ use LJ::TextUtil;
         return bless $fields, $class;
     }
 }
-
-subtest 'spellchecker pipe protocol' => sub {
-    my $pipe_program = <<'PERL';
-$| = 1;
-alarm 15;
-if ( $ARGV[0] eq 'bad-banner' ) {
-    print "invalid header\n";
-    exit;
-}
-print "\@(#) test spellchecker\n";
-my $control = <STDIN>;
-exit unless defined $control && $control eq "!\n";
-my %responses = (
-    "^correct\n"             => "*\n",
-    "^<tag> wrng & tail\n"    => "& wrng 2 7: wrong, rock&roll\n",
-    "^then zzzz.\n"          => "# zzzz 6\n",
-);
-while ( my $request = <STDIN> ) {
-    exit unless exists $responses{$request};
-    print "$responses{$request}\n";
-}
-PERL
-
-    local $LJ::SPELLER = 1;
-    my $checker = LJ::SpellCheck->new(
-        { command => $^X, command_args => [ '-e', $pipe_program, 'valid-banner' ] } );
-    my $correct = 'correct';
-    is( $checker->check_html( \$correct ), '', 'correct text needs no markup' );
-
-    my $misspelled = "<tag> wrng & tail\nthen zzzz.";
-    my $html       = $checker->check_html( \$misspelled );
-    my $text_link  = qr{<a href='#spellcheck-1-suggestion' id='spellcheck-1-text'[^>]*>wrng</a>};
-    my $suggestion_link =
-        qr{<a href='#spellcheck-1-text' id='spellcheck-1-suggestion'[^>]*>wrng</a>};
-    my $no_suggestion = qr{then &nbsp;<span[^>]*>zzzz</span>&nbsp;\.};
-    like(
-        $html,
-        qr{&lt;tag&gt; $text_link &amp; tail},
-        'suggestion link highlights only the misspelled word at its reported offset'
-    );
-    like( $html, $no_suggestion,
-        'a word with no suggestions is highlighted on the next line without a link' );
-    like(
-        $html,
-        qr{$suggestion_link.*?<td>wrong, rock&amp;roll</td>},
-        'the suggestions are escaped and link back to the misspelled word'
-    );
-    my $unknown = 'then zzzz.';
-    like( $checker->check_html( \$unknown ),
-        $no_suggestion, 'a misspelling is reported even when there are no suggestions at all' );
-    like(
-        $checker->check_html( \$misspelled, 1 ),
-        qr{<tag> <a .*?</a> & tail},
-        'the caller can opt out of HTML escaping'
-    );
-
-    my $bad_checker = LJ::SpellCheck->new(
-        { command => $^X, command_args => [ '-e', $pipe_program, 'bad-banner' ] } );
-    like(
-        $bad_checker->check_html( \$correct ),
-        qr/banner=invalid header/,
-        'a non-ispell banner is reported as an error'
-    );
-    $LJ::SPELLER = 0;
-    like(
-        $checker->check_html( \$correct ),
-        qr/not configured/,
-        'a disabled spellchecker is reported as a configuration error'
-    );
-};
 
 subtest 'versioned cache records' => sub {
     my $cache = bless {}, 'Local::CacheClient';

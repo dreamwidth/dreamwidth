@@ -16,7 +16,9 @@ import { imageSizeFields } from "./image.js";
 
 let dialogCount = 0;
 
-function buildDialog(title, fields, strings, setup) {
+// removeLabel, if given, adds a button that closes the dialog (whatever the
+// fields hold) and resolves to { remove: true }.
+function buildDialog(title, fields, strings, setup, removeLabel) {
     const dialog = document.createElement("dialog");
     dialog.className = "dw-editor-dialog";
 
@@ -77,6 +79,17 @@ function buildDialog(title, fields, strings, setup) {
     ok.className = "dw-editor-dialog-ok";
     ok.textContent = strings.ok;
 
+    if (removeLabel) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "dw-editor-dialog-remove";
+        remove.textContent = removeLabel;
+        remove.addEventListener("click", () => {
+            dialog.returnValue = "remove";
+            dialog.close();
+        });
+        buttons.appendChild(remove);
+    }
     buttons.appendChild(cancel);
     buttons.appendChild(ok);
     form.appendChild(buttons);
@@ -142,7 +155,8 @@ function buildDialog(title, fields, strings, setup) {
                 values[name] = inputs[name].value.trim();
             });
             dialog.remove();
-            resolve(dialog.returnValue == "ok" ? values : null);
+            if (dialog.returnValue == "remove") resolve({ remove: true });
+            else resolve(dialog.returnValue == "ok" ? values : null);
         });
         dialog.showModal();
         // Without a real modal dialog, the editor takes the focus back once
@@ -154,12 +168,26 @@ function buildDialog(title, fields, strings, setup) {
     });
 }
 
-export function linkDialog(strings, href) {
+// current: what selectedLinks() found, to edit; absent for a new link. Resolves
+// to the URL entered, false to remove the link, or null to leave things as they
+// are (cancelled, or the URL left as it was).
+export function linkDialog(strings, current) {
+    let input, shown;
     return buildDialog(
-        strings.linkTitle,
-        [{ name: "href", label: strings.linkUrl, value: href, required: true }],
-        strings
-    ).then((values) => values && values.href);
+        current ? strings.linkEditTitle : strings.linkTitle,
+        [{ name: "href", label: strings.linkUrl, value: current && current.href, required: true }],
+        strings,
+        (inputs) => {
+            input = inputs.href;
+            shown = input.value;
+        },
+        current && strings.linkRemove
+    ).then((values) => {
+        if (!values) return null;
+        if (values.remove) return false;
+        // Compared untrimmed, so a stored URL with spaces around it is left be.
+        return input.value === shown ? null : values.href;
+    });
 }
 
 // current: the values of the image being edited; absent for a new one.

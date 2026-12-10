@@ -2,8 +2,7 @@
 #
 # t/plack-inbox-actions.t
 #
-# Code-injection regression for the inbox action RPC
-# (/__rpc_inbox_actions, DW::Controller::Inbox::action_handler).
+# Regression tests for inbox actions over form POST and RPC.
 #
 # Authors:
 #     Mark Smith <mark@dreamwidth.org>
@@ -23,6 +22,8 @@ use Test::More;
 
 BEGIN { require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
+use LJ::Event::AddedToCircle;
+use LJ::Event::Birthday;
 use LJ::JSON qw(from_json to_json);
 use LJ::Session;
 use LJ::Test qw(temp_user);
@@ -60,16 +61,88 @@ test_psgi $app, sub {
         'Content-Type' => 'application/json',
         Content        => to_json(
             {
-                action       => 'delete_all',
-                view         => 'items; $main::INBOX_VIEW_INJECTION_CANARY = 1; #',
-                page         => 1,
-                itemid       => 0,
-                lj_form_auth => $token,
+                action             => 'delete_all',
+                confirm_delete_all => 1,
+                view               => 'items; $main::INBOX_VIEW_INJECTION_CANARY = 1; #',
+                page               => 1,
+                itemid             => 0,
+                lj_form_auth       => $token,
             }
         ),
     );
     ok( from_json( $res->content )->{success}, 'the crafted request reaches the action handler' );
     is( $main::INBOX_VIEW_INJECTION_CANARY, 0, 'a crafted view name cannot execute code' );
+
+    my $other        = temp_user();
+    my $inbox        = $u->notification_inbox;
+    my $circle_event = LJ::Event::AddedToCircle->new( $other, $u, 2 );
+    my $unflagged    = $inbox->enqueue( event => $circle_event )->qid;
+    my $flagged      = $inbox->enqueue( event => $circle_event )->qid;
+    my $birthday     = $inbox->enqueue( event => LJ::Event::Birthday->new($other) )->qid;
+    ok( $inbox->add_bookmark($flagged), 'flag one item in the target folder' );
+
+    my $qids = sub {
+        return $u->selectcol_arrayref( 'SELECT qid FROM notifyqueue WHERE userid=? ORDER BY qid',
+            undef, $u->id );
+    };
+
+    $cb->(
+        POST '/inbox',
+        Content => [ delete_all => 1, view => 'encircled', lj_form_auth => $token ]
+    );
+    is_deeply(
+        $qids->(),
+        [ $unflagged, $flagged, $birthday ],
+        'an unconfirmed inbox form POST leaves all items intact'
+    );
+
+    my $delete_all = sub {
+        return from_json(
+            $cb->(
+                POST '/__rpc_inbox_actions',
+                'Content-Type' => 'application/json',
+                Content        => to_json(
+                    {
+                        action       => 'delete_all',
+                        view         => 'encircled',
+                        lj_form_auth => $token,
+                        @_,
+                    }
+                ),
+            )->content
+        );
+    };
+    my $unconfirmed = $delete_all->();
+    ok(
+        $unconfirmed->{errors} && !$unconfirmed->{success},
+        'RPC rejects an unconfirmed Delete All'
+    );
+    is_deeply(
+        $qids->(),
+        [ $unflagged, $flagged, $birthday ],
+        'an unconfirmed RPC leaves all items intact'
+    );
+
+    $delete_all->( confirm_delete_all => 1, lj_form_auth => 'invalid' );
+    is_deeply(
+        $qids->(),
+        [ $unflagged, $flagged, $birthday ],
+        'confirmation cannot replace form authentication'
+    );
+
+    ok( $delete_all->( confirm_delete_all => 1 )->{success}, 'confirmed RPC succeeds' );
+    is_deeply(
+        $qids->(),
+        [ $flagged, $birthday ],
+        'confirmed Delete All preserves the flagged item and the other folder'
+    );
+
+    $cb->(
+        POST '/inbox',
+        Content => [ delete => 1, "check_$birthday" => $birthday, lj_form_auth => $token ]
+    );
+    is_deeply( $qids->(), [$flagged],
+        'the form can still delete a selected item without confirmation' );
 };
 
 done_testing;

@@ -189,13 +189,12 @@
     }
 }
 
-// The entry box can be dragged wider than the form, past Foundation's cap on
-// textareas. A small screen keeps it to the form (Lynx has no cap of its own).
+// The entry box can be dragged wider than the form into the available margin.
 .current-entry #entry-body {
-    max-width: none;
-
-    @media #{$small-only} {
-        max-width: 100%;
+    max-width: 100%;
+    @media #{$medium-up} {
+        max-width: none;
+        max-width: var(--entry-editor-available-width, none);
     }
 }
 

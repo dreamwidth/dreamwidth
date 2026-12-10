@@ -693,12 +693,6 @@ entryform.security=Security:
 
 entryform.security2=Show this entry to:
 
-entryform.spellcheck=Spell check
-
-entryform.spellcheck.noerrors=No spelling errors found
-
-entryform.spellcheck.unavailable=Spell check is currently unavailable
-
 entryform.simple.advanced=Advanced editor
 
 entryform.simple.editcustom=Edit custom groups
@@ -718,8 +712,6 @@ entryform.simple.switch.confirm=Switching editors reloads this page and loses ch
 entryform.simple.thumbnails=View Thumbnails
 
 entryform.simple.title=Post an Entry
-
-entryform.spellchecked=Spell-checked entry:
 
 entryform.subject=Subject:
 

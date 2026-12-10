@@ -19,7 +19,9 @@ use warnings;
 use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
+use DBI;
 use LJ::Test qw( temp_user temp_comm );
+use TheSchwartz;
 use TheSchwartz::Job;
 
 use DW::Importer::Control;
@@ -111,8 +113,10 @@ sub add_job {
     if ( $opts{running} ) {
         DW::Importer::Queue->each_dbh(
             sub {
-                $_[0]->do(
-                    'UPDATE job SET grabbed_until = ? WHERE jobid = ?',
+                my ( $dbh, $prefix ) = @_;
+                $prefix //= '';
+                $dbh->do(
+                    "UPDATE ${prefix}job SET grabbed_until = ? WHERE jobid = ?",
                     undef, time() + 3600,
                     $handle->jobid
                 );
@@ -372,6 +376,45 @@ sub history {
         undef, $u->id );
     is_deeply( DW::Importer::Control->retry( $u, 1, actor => $actor )->{ready},
         ['ct_a'], 'once it has been still for a while it is' );
+}
+
+my @files;
+END { unlink @files }
+
+# cancel and retry both work when the queue uses prefixed sch_* tables
+{
+    my $file = "$LJ::HOME/t-control-prefixed-$$.sqlite";
+    unlink $file;
+    push @files, $file;
+    my $dbh =
+        DBI->connect( "dbi:SQLite:dbname=$file", '', '', { RaiseError => 1, PrintError => 0 } );
+    open my $fh, '<', "$LJ::HOME/t/data/schema-sqlite.sql" or die $!;
+    my $sql = do { local $/; <$fh> };
+    $sql =~ s/\bCREATE TABLE (\w+)/CREATE TABLE sch_$1/g;
+    $dbh->do($_) foreach grep { /\S/ } split /;\s*/, $sql;
+    $dbh->disconnect;
+
+    my $client = TheSchwartz->new( databases =>
+            [ { dsn => "dbi:SQLite:dbname=$file", user => '', pass => '', prefix => 'sch_' } ] );
+
+    no warnings 'redefine';
+    local *LJ::theschwartz = sub { return $client };
+
+    my $u = temp_user();
+    setup( $u, 1, a => 'succeeded', b => 'queued', c => 'failed' );
+    add_job( $u, 'b' );
+
+    my $cancelled = DW::Importer::Control->cancel( $u, 1, actor => $actor );
+    is( $cancelled->{jobs_removed}, 1, 'cancel removes idle jobs from prefixed queue tables' );
+    ok( $cancelled->{queue_complete}, 'cancel reads prefixed queue tables completely' );
+    is( job_items($u), '', 'no queued job remains in the prefixed queue after cancel' );
+
+    LJ::get_db_writer()
+        ->do( 'UPDATE import_items SET last_touch = UNIX_TIMESTAMP() - 120 WHERE userid = ?',
+        undef, $u->id );
+    my $retried = DW::Importer::Control->retry( $u, 1, actor => $actor );
+    ok( !$retried->{error}, 'retry succeeds against prefixed queue tables' );
+    is_deeply( $retried->{ready}, ['ct_b'], 'failed/aborted items become ready again' );
 }
 
 done_testing();

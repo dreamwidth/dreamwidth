@@ -54,8 +54,8 @@ sub install {
 }
 
 # the proxy configured for $uri's host, if there is one
-sub _proxy_for {
-    my ($uri) = @_;
+sub proxy_for {
+    my ( $class, $uri ) = @_;
     return undef unless $uri->can('host');
 
     my $host = lc $uri->host;
@@ -66,7 +66,7 @@ sub _proxy_for {
 sub _route {
     my ($request) = @_;
     my $uri       = $request->uri;
-    my $proxy     = _proxy_for($uri) or return;
+    my $proxy     = __PACKAGE__->proxy_for($uri) or return;
 
     $request->uri( 'https:' . $uri->opaque ) if $uri->scheme eq 'http';
 

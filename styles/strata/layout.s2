@@ -676,14 +676,17 @@ ul.module-list { list-style: none; }
     color: $*color_entry_interaction_links;
     padding: 0 10px; }
 
-@media $small_media_query {
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
     body { margin: 0; }
     #canvas { margin: 0 8px; }
 
     #primary > .inner:first-child { padding: 0; }
     #secondary > .inner:first-child,
     #tertiary > .inner:first-child { margin: 0; }
+}
 
+@media $small_media_query {
     .entry, .comment-wrapper { border-width: 8px; }
     .comment-wrapper { min-width: 0; }
     #comments .comment-content { padding: 10px; }

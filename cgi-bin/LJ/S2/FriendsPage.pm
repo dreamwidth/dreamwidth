@@ -83,6 +83,7 @@ sub FriendsPage {
         my $r    = DW::Request->get;
         my $uniq = $r && $r->can('note') ? $r->note('uniq') : undef;
         if ( $theirtime > $lastmod && !( $uniq && LJ::MemCache::get("loginout:$uniq") ) ) {
+            $r->header_out_add( 'Vary', 'Accept-Encoding' ) if $r;
             $opts->{'handler_return'} = 304;
             return 1;
         }

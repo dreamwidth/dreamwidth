@@ -192,13 +192,12 @@
         font-size: medium;
         font-family: monospace;
 
-        /* Can be dragged wider than the form, past Foundation's cap on
-         * textareas; a small screen keeps it to the form. */
+        /* The entry box can be dragged wider into the available margin. */
         margin-right: 0;
-        max-width: none;
-
-        @media #{$small-only} {
-            max-width: 100%;
+        max-width: 100%;
+        @media #{$medium-up} {
+            max-width: none;
+            max-width: var(--entry-editor-available-width, none);
         }
     }
 
@@ -235,8 +234,34 @@
         .autocomplete-list { margin: 0; }
     }
 
-    #js-current-mood { width: 30%; }
-    #js-current-mood-other { width: 14%; }
+    span.inputgroup-left.mood-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+
+        #js-current-mood { width: 30%; }
+        #js-current-mood-other { width: 14%; }
+
+        .moodpreview {
+            display: flex;
+            align-items: center;
+            gap: .3em;
+            max-width: 100%;
+            line-height: normal;
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
+
+        .moodpreview-image {
+            min-width: 0;
+
+            img {
+                max-width: 100%;
+                height: auto;
+            }
+        }
+    }
+
     #current-location,
     #current-music { width: 63%; }
     #age_restriction { width: 48%; }

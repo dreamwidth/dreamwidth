@@ -51,7 +51,7 @@ jobs:
               deps=unchanged
             fi
             perl_files=$(echo "$changed" | grep -E '\.(pl|pm|t)$' \
-              | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+              | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done)
           fi
 
           echo "deps=$deps" >> "$GITHUB_OUTPUT"

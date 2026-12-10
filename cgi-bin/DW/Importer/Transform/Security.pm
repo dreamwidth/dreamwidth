@@ -31,6 +31,8 @@ made it.
 =over
 
 =item C<public> becomes public, and C<private> private. The access mask is ignored.
+LiveJournal's C<getevents> leaves security out entirely for a public entry, so a
+missing security is public too.
 
 =item C<usemask> is access limited to those in the mask. Bit 0 is "trusted" (the
 source's friends) and means the same here. Bit N, for N from 1 to 30, is the source's
@@ -45,7 +47,7 @@ private.
 =item A mask with both the trusted bit and groups left in it can't be posted (an entry is
 for friends or for groups, not both), so it becomes private with a warning.
 
-=item Anything else, including a missing or unrecognised security or a mask that isn't
+=item Anything else, including an empty or unrecognised security or a mask that isn't
 a number, becomes private with a warning.
 
 =back
@@ -86,11 +88,12 @@ sub map_security {
         return { security => 'private', allowmask => 0, warnings => \@warnings, dropped => [] };
     };
 
-    return $private->("Unrecognised security setting, so the entry was made private.")
-        unless defined $security && !ref $security;
-
+    # the source only sends a security for entries that aren't public
     return { security => 'public', allowmask => 0, warnings => [], dropped => [] }
-        if $security eq 'public';
+        if !defined $security || $security eq 'public';
+
+    return $private->("Unrecognised security setting, so the entry was made private.")
+        if ref $security;
     return $private->() if $security eq 'private';
 
     return $private->("Unrecognised security setting '$security', so the entry was made private.")

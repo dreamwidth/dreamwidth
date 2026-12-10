@@ -131,6 +131,11 @@ function mark_items(e, action, qid, func) {
         'itemid': itemid
     }
 
+    // The click handler only calls this for Delete All after confirmation.
+    if (action == 'delete_all') {
+        postData.confirm_delete_all = 1;
+    }
+
     $.ajax({
         type: "POST",
         url: "/__rpc_inbox_actions",

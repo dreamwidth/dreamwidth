@@ -257,14 +257,6 @@
 .errorbar ul {
     margin: 0 0 0 15px !important;
 }
-#spellcheck-results {
-    border-top: none;
-    font-size: 95%;
-    padding: 4px 6px;
-}
-#spellcheck-results p {
-    font-size: 95% !important;
-}
 #htmltools {
     padding: 2px 2px 2px 1px;
     position: relative;
