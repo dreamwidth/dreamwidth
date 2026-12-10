@@ -183,9 +183,6 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                 </div></div>
                 [%- END -%]
                 <small id="draftstatus" type="text" disabled="disabled" name="draftstatus" role="status" aria-live="polite"></small>
-                [%- IF spellcheck.did -%]
-                <div id="spellcheck-results"><strong>[% 'entryform.spellchecked' | ml %]</strong><br />[% spellcheck.html %]</div>
-                [%- END -%]
             </div>
         </div></div>
 
@@ -347,14 +344,6 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                                  class = "button left"
                                  )
                 -%]
-
-                [%- IF spellcheck_enabled -%]
-                    [%- form.submit( value = dw.ml('entryform.spellcheck')
-                                     name = "action:spellcheck"
-                                     class = "button secondary left"
-                                     )
-                    -%]
-                [%- END -%]
 
                 [% IF action.edit %]
                     [%- form.submit( value = dw.ml( '.button.delete' )
