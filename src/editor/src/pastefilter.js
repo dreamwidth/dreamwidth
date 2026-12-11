@@ -24,7 +24,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { Fragment, Slice } from "prosemirror-model";
-import { importHTML, restoreUserTags, chooseMark, isBlockish } from "./serialize.js";
+import { importHTML, restoreUserTags, chooseMark, isBlockish, asBlocks } from "./serialize.js";
 
 // Removed with everything in them: the cleaner would escape or eat them, or
 // (head, title, ...) their text was never part of what was copied.
@@ -97,32 +97,6 @@ function allows(settings, tag) {
 
 function unwrap(el) {
     el.replaceWith(...el.childNodes);
-}
-
-// A table cell's (or caption's) content as blocks: runs of text and inline
-// elements are each given a paragraph.
-function asBlocks(source) {
-    const doc = source.ownerDocument;
-    const blocks = doc.createDocumentFragment();
-    let run = [];
-    const endRun = () => {
-        if (run.some((n) => n.nodeType == 1 || (n.nodeType == 3 && /\S/.test(n.data)))) {
-            const p = doc.createElement("p");
-            run.forEach((n) => p.appendChild(n));
-            blocks.appendChild(p);
-        }
-        run = [];
-    };
-    Array.from(source.childNodes).forEach((child) => {
-        if (child.nodeType == 1 && isBlockish(child)) {
-            endRun();
-            blocks.appendChild(child);
-        } else {
-            run.push(child);
-        }
-    });
-    endRun();
-    return blocks;
 }
 
 // Replace every table with its text in reading order: the caption, then each

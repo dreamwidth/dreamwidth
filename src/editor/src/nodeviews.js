@@ -17,7 +17,9 @@
 import { Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { DOMSerializer } from "prosemirror-model";
+import { closeHistory } from "prosemirror-history";
 import { safeForView, schema } from "./schema.js";
+import { importHTML, previewHTML } from "./serialize.js";
 
 // <cut>: a bordered region whose header holds the cut's link text, editable
 // in place.
@@ -173,13 +175,26 @@ export function pollSummary(source) {
 
 const ITEM_MARKERS = { radio: "\u25cb", check: "\u2610" };
 
+// Replace an HTML block with its markup as rich text, as one step to undo.
+export function convertHtmlBlock(view, pos) {
+    const node = view.state.doc.nodeAt(pos);
+    const content = importHTML(view.state.schema, node.textContent, { convert: true }).content;
+    // Nothing the editor can model: leave it as it is.
+    if (content.childCount == 1 && content.firstChild.type == node.type) return false;
+    const tr = view.state.tr.replaceWith(pos, pos + node.nodeSize, content);
+    view.dispatch(closeHistory(tr).scrollIntoView());
+    return true;
+}
+
 // html_block: source-editable literal HTML, visually labeled so it's clear
-// this chunk is passed through as-is. A poll shows a read-only preview
-// instead, and its source only while the cursor is in it (activeHtmlBlock
-// marks that), so the button to edit it just moves the cursor there.
+// this chunk is passed through as-is. A poll, and in entries any block with
+// text in it, shows a read-only preview instead, and its source only while the
+// cursor is in it (activeHtmlBlock marks that), so the button to edit it just
+// moves the cursor there.
 export class HtmlBlockView {
-    constructor(node, view, getPos, strings) {
+    constructor(node, view, getPos, strings, previews, decorations) {
         this.strings = strings;
+        this.previews = previews;
         this.dom = document.createElement("div");
         this.dom.className = "dw-editor-html-block";
 
@@ -192,20 +207,38 @@ export class HtmlBlockView {
         this.editButton.type = "button";
         this.editButton.className = "dw-editor-html-edit";
         this.editButton.textContent = strings.pollEditHTML;
-        this.editButton.addEventListener("click", (e) => {
+        const editSource = (e) => {
             e.preventDefault();
             const pos = getPos();
             if (pos == null) return;
             const end = pos + view.state.doc.nodeAt(pos).nodeSize - 1;
-            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+            const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, end));
+            view.dispatch(tr.setMeta(activeKey, true));
+            view.focus();
+        };
+        this.editButton.addEventListener("click", editSource);
+        this.convertButton = document.createElement("button");
+        this.convertButton.type = "button";
+        this.convertButton.className = "dw-editor-html-convert";
+        this.convertButton.textContent = strings.htmlBlockConvert;
+        this.convertButton.addEventListener("click", (e) => {
+            e.preventDefault();
+            const pos = getPos();
+            if (pos == null || !window.confirm(strings.htmlBlockConvertConfirm)) return;
+            if (!convertHtmlBlock(view, pos)) window.alert(strings.htmlBlockConvertNone);
             view.focus();
         });
+        this.badge.appendChild(this.convertButton);
         this.badge.appendChild(this.editButton);
         this.dom.appendChild(this.badge);
 
         this.preview = document.createElement("div");
         this.preview.className = "dw-editor-poll-preview";
         this.preview.contentEditable = "false";
+        this.preview.addEventListener("click", (e) => {
+            // A posted poll's link opens the poll.
+            if (!e.target.closest("a")) editSource(e);
+        });
         this.dom.appendChild(this.preview);
 
         this.contentDOM = document.createElement("pre");
@@ -213,21 +246,31 @@ export class HtmlBlockView {
         this.contentDOM.setAttribute("data-placeholder", strings.htmlBlockPlaceholder);
         this.dom.appendChild(this.contentDOM);
 
-        this.render(node);
+        this.render(node, decorations);
     }
 
-    render(node) {
+    render(node, decorations) {
         const source = node.textContent;
-        if (source === this.source) return;
+        // While the source is being typed in, the preview isn't seen: it is
+        // drawn again on leaving.
+        const active = (decorations || []).some((d) => d.spec.htmlActive);
+        if (source === this.source || (active && this.source !== undefined)) {
+            this.dom.classList.toggle("dw-editor-html-empty", source == "");
+            return;
+        }
         // An empty one says what goes in it (a ProseMirror text block never
         // matches :empty, so this is a class).
         this.dom.classList.toggle("dw-editor-html-empty", source == "");
         this.source = source;
         const poll = pollSummary(source);
+        const picture = !poll && this.previews ? previewHTML(source) : null;
         this.dom.classList.toggle("dw-editor-html-poll", !!poll);
+        this.dom.classList.toggle("dw-editor-html-preview", !!(poll || picture));
+        this.dom.classList.toggle("dw-editor-html-convertible", !!picture);
         this.label.textContent = poll ? this.strings.pollLabel : this.strings.htmlBlockLabel;
         this.preview.textContent = "";
         if (poll) this.renderPoll(poll);
+        else if (picture) this.preview.appendChild(picture);
     }
 
     renderPoll(poll) {
@@ -258,9 +301,9 @@ export class HtmlBlockView {
         });
     }
 
-    update(node) {
+    update(node, decorations) {
         if (node.type.name != "html_block") return false;
-        this.render(node);
+        this.render(node, decorations);
         return true;
     }
 
@@ -273,20 +316,41 @@ export class HtmlBlockView {
     }
 }
 
-// Marks the HTML block the cursor is in, so a poll's source shows while it's
-// being edited and its preview the rest of the time.
+// Marks the HTML block the cursor is in, so its source shows while it's being
+// edited and its preview the rest of the time. The cursor a freshly loaded
+// document starts with doesn't count: only once a key is pressed, the mouse
+// places the cursor, or Edit HTML is used.
+const activeKey = new PluginKey("dwActiveHtmlBlock");
+
 export function activeHtmlBlock() {
     return new Plugin({
+        key: activeKey,
+        state: {
+            init: () => false,
+            apply: (tr, used) => used || !!(tr.getMeta(activeKey) || tr.getMeta("pointer")),
+        },
         props: {
+            // Ahead of the keymaps, which would act on a block still hidden.
+            handleDOMEvents: {
+                keydown(view) {
+                    if (!activeKey.getState(view.state))
+                        view.dispatch(view.state.tr.setMeta(activeKey, true));
+                    return false;
+                },
+            },
             decorations(state) {
+                if (!activeKey.getState(state)) return null;
                 const { $head } = state.selection;
                 for (let d = $head.depth; d > 0; d--) {
                     if ($head.node(d).type.name != "html_block") continue;
                     const pos = $head.before(d);
                     return DecorationSet.create(state.doc, [
-                        Decoration.node(pos, pos + $head.node(d).nodeSize, {
-                            class: "dw-editor-html-active",
-                        }),
+                        Decoration.node(
+                            pos,
+                            pos + $head.node(d).nodeSize,
+                            { class: "dw-editor-html-active" },
+                            { htmlActive: true }
+                        ),
                     ]);
                 }
                 return null;
@@ -381,7 +445,15 @@ export function buildViews(options) {
     const nodeViews = {
         cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
         user: (node) => new UserView(node, icons),
-        html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
+        html_block: (node, view, getPos, decorations) =>
+            new HtmlBlockView(
+                node,
+                view,
+                getPos,
+                strings,
+                options.profile == "entry",
+                decorations
+            ),
         html_inline: (node) => new HtmlInlineView(node),
     };
     const markViews = {};

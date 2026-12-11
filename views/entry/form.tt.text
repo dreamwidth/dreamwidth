@@ -99,6 +99,12 @@
 
 .rte.htmlblock=HTML snippet · added to your entry as-is
 
+.rte.htmlblock.convert=Convert to rich text
+
+.rte.htmlblock.convert.confirm=Convert this HTML to rich text? Some layout and formatting may be lost. You can undo it.
+
+.rte.htmlblock.convert.none=This HTML can't be shown as rich text, so it has been left as it is.
+
 .rte.htmlblock.placeholder=Paste HTML here, such as an embed code. To show code as text, use Code block instead.
 
 .rte.poll.edithtml=Edit HTML
@@ -241,7 +247,7 @@
 
 .rte.user.title=Link a user or community
 
-.rte0.warning=THIS ENTRY WAS CONVERTED FROM THE OLD RICH TEXT EDITOR. MAKE SURE IT LOOKS RIGHT BEFORE YOU SAVE.
+.rte0.warning=This entry was converted from the old rich text editor. Make sure it looks right before you save. Any part shown as an HTML snippet is saved with the HTML you see under Edit HTML.
 
 .select.security=Security:
 

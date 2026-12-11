@@ -67,8 +67,8 @@ a pre-pass rewrites the parsed HTML so that `<span style>`, `<font>`,
 become generic nodes/marks (or literal HTML blocks for polls, embeds and
 elements with no model at all), and export puts them back. A table becomes an
 editable table when the table nodes can hold it exactly (a rectangular grid in
-one `<tbody>`, no caption or column groups, cells of all text or all blocks);
-any other table stays a literal block. A `<span>` styled with only color,
+one `<tbody>`, no caption or column groups, cells of all text, all blocks, or
+lines of text among simple blocks); any other table stays a literal block. A `<span>` styled with only color,
 background color and font size becomes the editable text-style mark when that
 doesn't change its nesting; text alignment and indent are `text-align` and
 `margin-left` in a block's `style`, edited in place. User tags inside
@@ -84,24 +84,35 @@ absolute sizes (`medium`, `12px`, ...) are moved, and not past a block that has
 no editable form or sets a relative size. Nothing is moved in a top-level element
 with images other than username icons, so opening one doesn't fetch them.
 
-A `<div>` mixing loose text with blocks is normally one literal block. One shape
-old entries have is opened up instead, at the top level only: lines of text above
-a cut tag that holds lines of links. Each run of loose text is a "bare" paragraph
-that is saved without its `<p>`. Editing the text with the toolbar keeps it that
-way; if something else is put in the `<div>` (an image, say), its lines are saved as
-paragraphs so that it still opens as rich text.
+A `<font>`, `<b>`, `<i>` or `<span>` of inherited text styles around blocks hands
+that formatting to each block's own `style`, where the block's own declarations
+still win; lines between the blocks keep a copy of the wrapper. It stays literal
+around headings, `<pre>`, tables, a block with a relative size of its own, or
+images.
 
-A stored `<div>` that doesn't fit that shape opens as it otherwise would. If it mixes
-loose text with blocks it stays literal, including one with images, with styles beyond
-the toolbar's own formatting, hidden (by attribute, style or one of the site's hiding
-classes) or not editable, or with two cuts and no line break between them, so opening
-one loads and hides nothing. If it holds only blocks and cuts it is an ordinary
-container, applying its attributes and showing its images, and its cut's lines are
-saved as paragraphs.
+A top-level `<div>` or `<center>` mixing lines of text with simple blocks (lists,
+rules, quotes, paragraphs, plain `<div>`s) and cuts opens as rich text, as does a
+table cell mixing the same (without cuts). Each run of loose text is a "bare"
+paragraph that is saved without its `<p>`. Editing the text with the toolbar keeps
+it that way; if something else is put beside it (an image, say), its lines are
+saved as paragraphs so that it still opens as rich text.
+
+One that doesn't fit stays literal, including one with images, with styles beyond
+the toolbar's own formatting, hidden (by attribute, style or one of the site's
+hiding classes) or not editable, or with two cuts and no line break between them,
+so opening one loads and hides nothing. A `<div>` of only blocks and cuts is an
+ordinary container either way, applying its attributes and showing its images, and
+its cut's lines are saved as paragraphs.
 
 The editor applies only a mixed wrapper's formatting styles and `dir` to it, taking
 its alignment from an old `align` or `dir="rtl"` attribute where the style sets none;
 its class and other attributes are saved unchanged but not applied.
+
+In entries, an HTML block with text in it shows a read-only preview built from new
+elements (no URL, style or handler is copied, so nothing loads or runs), with its
+source under Edit HTML. "Convert to rich text" re-imports the block's source,
+flattening tables and wrappers the editor can't model; text, links and images are
+kept, and embeds, forms and scripts stay HTML blocks. It is one step to undo.
 
 An entry opened and saved without edits is stored byte-for-byte as it was; the
 textarea is only rewritten once the document changes (or a format conversion

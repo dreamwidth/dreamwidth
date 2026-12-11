@@ -140,8 +140,7 @@ test("what the toolbar writes in the div opens as rich text again", () => {
         "an image": [[["ster", 0, picture]], /<img src="\/pic\.png">/, /<cut [^>]*><p>/],
         // The line break between the heading and the cut.
         "deleting a line break": [[[" List", 6, remove]], /<p><strong>Master<\/strong><\/p><cut/, loose],
-        // Not something the loose form holds: the lines become paragraphs.
-        "a list": [[["Master", 0, wrapInList(schema.nodes.bullet_list)]], /<ul><li>/, /<cut [^>]*><p>/],
+        "a list": [[["Master", 0, wrapInList(schema.nodes.bullet_list)]], /<ul><li>/, loose],
     };
     Object.entries(cases).forEach(([name, [steps, ...expected]]) => {
         const out = edit(PLAIN, ...steps);
@@ -168,9 +167,6 @@ test("anything else in the div leaves all of it literal", () => {
     [
         // A list, with or without line breaks between its items.
         "<div>Before<br><ul><br><!-- keep </user> --><li>x</li></ul>After</div>",
-        "<div>a<br><ul><li>x</li></ul>" + cut + "</div>",
-        // Text and blocks with no cut.
-        "<div>loose text<p>and a paragraph</p></div>",
         // A cut that doesn't start and end at a line break, or crosses elements.
         "<div>see <cut>hidden</cut> after</div>",
         "<div>a<br><cut><b>b<br></cut></b></div>",
@@ -201,8 +197,7 @@ test("anything else in the div leaves all of it literal", () => {
         '<div><p style="text-align: end;">a</p>b' + cut + "</div>",
         // Cuts with only space between them.
         "<div>a<br><cut>b</cut> <cut>c</cut></div>",
-        // Not a top-level <div>.
-        "<center>a" + cut + "</center>",
+        // Not a top-level <div> or <center>.
         "<blockquote><div>a" + cut + "</div></blockquote>",
     ].forEach((html) => {
         const found = snippets(importHTML(schema, html));
@@ -465,7 +460,7 @@ test("wrapper attributes that no element can take are left off", () => {
                 const context = JSON.parse(metadata.replace(/^\d+ \d+ /, ""));
                 assert.deepEqual(context, [
                     "html_mixed",
-                    { extra: { title: "kept", ["__proto__"]: "also kept" } },
+                    { tag: "div", extra: { title: "kept", ["__proto__"]: "also kept" } },
                 ], label);
             }
             const at = start + "Pasted".length;

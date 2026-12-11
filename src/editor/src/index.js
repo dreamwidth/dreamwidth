@@ -127,6 +127,10 @@ const DEFAULT_STRINGS = {
     pollPosted: "Poll #[[id]]",
     pollView: "View poll",
     pollEditHTML: "Edit HTML",
+    htmlBlockConvert: "Convert to rich text",
+    htmlBlockConvertConfirm:
+        "Convert this HTML to rich text? Some layout and formatting may be lost. You can undo it.",
+    htmlBlockConvertNone: "This HTML can't be shown as rich text, so it has been left as it is.",
     cancel: "Cancel",
     ok: "OK",
     linkTitle: "Add link",
