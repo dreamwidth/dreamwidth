@@ -2,9 +2,10 @@
 #
 # DW::CSSCleaner
 #
-# The two ways to clean an external stylesheet, the Perl cleaner and the private
-# Rust service in src/css-cleaner, and how their results are compared
-# and recorded while the service is rolled out with DW::ServiceRollout.
+# The two ways to clean a stylesheet, the Perl cleaner and the private Rust
+# service in src/css-cleaner, and how their results are compared and recorded
+# while the service is rolled out with DW::ServiceRollout. /extcss can be
+# answered by either one; every other stylesheet is only compared.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -21,6 +22,7 @@ package DW::CSSCleaner;
 use strict;
 use v5.10;
 
+use DW::ServiceRollout;
 use LJ::CSS::Cleaner;
 use LJ::Hooks;
 
@@ -79,6 +81,13 @@ sub expected_revision {
     return $config->{rust_revision} || $DEFAULT_REVISION;
 }
 
+# The %LJ::SERVICE_ROLLOUT entry /extcss runs under. A "css" entry, even a
+# disabled one, covers every CSS operation; without one, /extcss alone still
+# reads its own.
+sub extcss_settings {
+    return exists $LJ::SERVICE_ROLLOUT{css} ? 'css' : 'extcss';
+}
+
 # The Perl cleaner and URL rewriting, on a stylesheet whose relative URLs have
 # been resolved.
 sub perl_outcome {
@@ -86,26 +95,32 @@ sub perl_outcome {
 
     my $clean = LJ::CSS::Cleaner->new->clean($css);
 
-    # it either returns the stylesheet untouched or replaces it with a comment
-    my @tags = ('perl_result:pass');
-    if ( $clean ne $css && $clean =~ m!\A/\* suspect CSS: (.*) \*/\z!s ) {
-        my $why = $1;
-        my ($reason) = map { $_->[1] } grep { $why =~ $_->[0] } @REJECT_REASONS;
-        @tags = ( 'perl_result:reject', 'perl_reject_reason:' . ( $reason // 'other' ) );
-    }
-
     return {
         ok           => 1,
         body         => _rewrite_urls($clean),
         content_type => $CONTENT_TYPE{perl},
-        tags         => \@tags,
+        tags         => _perl_tags( $css, $clean ),
     };
 }
 
-# The service and the same URL rewriting, on the same input. Never dies: a
-# failure is an outcome with ok false.
+# The cleaner either returns the stylesheet untouched or replaces it with a
+# comment saying why.
+sub _perl_tags {
+    my ( $css, $clean ) = @_;
+
+    return ['perl_result:pass']
+        unless $clean ne $css && $clean =~ m!\A/\* suspect CSS: (.*) \*/\z!s;
+
+    my $why = $1;
+    my ($reason) = map { $_->[1] } grep { $why =~ $_->[0] } @REJECT_REASONS;
+    return [ 'perl_result:reject', 'perl_reject_reason:' . ( $reason // 'other' ) ];
+}
+
+# The service on the same input, then $finish on what it returns (by default the
+# same URL rewriting). Never dies: a failure is an outcome with ok false.
 sub rust_outcome {
-    my ( $config, $css ) = @_;
+    my ( $config, $css, $finish ) = @_;
+    $finish //= \&_rewrite_urls;
 
     my $expected = expected_revision($config);
     my $outcome  = eval {
@@ -118,9 +133,10 @@ sub rust_outcome {
         return {
             %got,
             ok           => 1,
-            body         => _rewrite_urls( $reply->{body} ),
+            body         => $finish->( $reply->{body} ),
             content_type => $CONTENT_TYPE{rust},
             revision     => $reply->{revision},
+            profile      => $reply->{profile},
             tags         => [
                 'rust_result:' .   ( length $reply->{body}           ? 'nonempty' : 'empty' ),
                 'rust_revision:' . ( $reply->{revision} eq $expected ? 'expected' : 'unexpected' ),
@@ -144,9 +160,126 @@ sub _rewrite_urls {
     return $css;
 }
 
+# Cleans one complete stylesheet with the caller's Perl cleaner and returns that,
+# which is all that happens without an enabled "css" rollout. When the rollout
+# samples the call, the service is also given the same input and the two results
+# are compared. The service never answers here, whatever rust_primary_pct says.
+#
+#   operation    - names this source in metrics and the discrepancy log
+#   css          - the stylesheet, as the caller holds it
+#   cleaner      - the Perl cleaner the caller uses
+#   rewrite_urls - the caller runs css_cleaner_transform on cleaned CSS
+#   precleaned   - css can contain output of an earlier Perl cleaning pass
+sub clean_inline {
+    my ( $operation, $css, $cleaner, %opts ) = @_;
+
+    my $tags;
+    my $perl = sub {
+        my $clean = $cleaner->clean($css);
+        $tags = _perl_tags( $css, $clean ) if defined $css;
+        return $opts{rewrite_urls} ? _rewrite_urls($clean) : $clean;
+    };
+
+    # an absent or empty value holds no stylesheet to compare
+    return $perl->() unless defined $css && length $css;
+
+    my ( $ran, $output, @perl_error );
+    my $control = sub {
+        unless ( eval { $output = $perl->(); 1 } ) {
+            @perl_error = ($@);
+            die $perl_error[0];
+        }
+        $ran = 1;
+        return { ok => 1, body => _bytes($output), tags => $tags };
+    };
+
+    {
+        # s2_run looks at its own $@ after end_css has run
+        local ( $@, $!, $? );
+        my $shadowed = eval {
+            my $rollout = DW::ServiceRollout->new( $operation, 'css' );
+            _shadow( $rollout, $css, $control, %opts ) if $rollout;
+            1;
+        };
+        $log->warn("$operation: comparison not run: $@") unless $shadowed || @perl_error;
+    }
+
+    # the Perl cleaner's own failures are still the caller's
+    die $perl_error[0] if @perl_error;
+    return $ran ? $output : $perl->();
+}
+
+sub _shadow {
+    my ( $rollout, $css, $control, %opts ) = @_;
+
+    # the service takes bytes; some callers hold characters
+    my $input = _bytes($css);
+    my $rust  = sub {
+        my $finish = sub {
+            my ($body) = @_;
+
+            # rewrite in the form the Perl cleaner's output has
+            $body = Encode::decode( 'UTF-8', $body ) if utf8::is_utf8($css);
+            return _bytes( $opts{rewrite_urls} ? _rewrite_urls($body) : $body );
+        };
+        my $outcome =
+            _alarm_paused( sub { return rust_outcome( $rollout->config, $input, $finish ) } );
+
+        # nothing is served over HTTP here
+        delete $outcome->{content_type};
+        return $outcome;
+    };
+
+    $rollout->run(
+        calls   => { perl => $control, rust => $rust },
+        compare => \&compare_inline,
+        record  => sub {
+            my ( $perl, $rust ) = @_;
+            return _alarm_paused(
+                sub {
+                    my $record = replay_record(
+                        prepared        => $input,
+                        perl            => $perl,
+                        rust            => $rust,
+                        discrepancy_log => $rollout->config->{discrepancy_log},
+                    );
+                    $record->{input_may_include_perl_cleaned_css} = 1 if $opts{precleaned};
+                    return $record;
+                }
+            );
+        },
+    );
+    $rollout->finish('success');
+    return;
+}
+
+# A copy of a string as bytes: characters are encoded as UTF-8, and a string
+# which already holds bytes is left as it is.
+sub _bytes {
+    my ($string) = @_;
+    utf8::encode($string) if utf8::is_utf8($string);
+    return $string;
+}
+
+# Runs supplemental work with any pending alarm paused, then re-arms it with the
+# time it had left. S2 limits a style's run time with an alarm, and a slow
+# service must not use that up and turn a working page into an error.
+sub _alarm_paused {
+    my ($code) = @_;
+
+    my $left  = Time::HiRes::alarm(0);
+    my $value = eval { $code->() };
+    my $error = $@;
+    Time::HiRes::alarm($left) if $left;
+
+    die $error if $error;
+    return $value;
+}
+
 # Sends a stylesheet, as bytes, to the service at $url. Returns a hashref with
-# the cleaned UTF-8 bytes (possibly empty) in body and the service's policy
-# revision, or with error set if there is no usable response.
+# the cleaned UTF-8 bytes (possibly empty) in body, the service's policy revision
+# and the name of the profile it says it used, or with error set if there is no
+# usable response.
 sub clean_stylesheet {
     my ( $url, $css ) = @_;
 
@@ -203,10 +336,12 @@ sub clean_stylesheet {
         return { error => $problem, status => $status };
     }
 
+    my $profile = $res->header('X-DW-CSS-Profile');
     return {
         body     => $res->content,
         revision => scalar $res->header('X-DW-CSS-Policy-Revision'),
         status   => $status,
+        defined $profile ? ( profile => $profile ) : (),
     };
 }
 
@@ -256,6 +391,15 @@ sub compare {
 
     return { result => 'exact' } unless @differences;
     return { result => 'different', differences => \@differences };
+}
+
+# A stylesheet inside a page has no response of its own to label it, so only the
+# bytes can differ.
+sub compare_inline {
+    my ( $perl, $rust ) = @_;
+
+    return { result => 'exact' } if $perl->{body} eq $rust->{body};
+    return { result => 'different', differences => ['body'] };
 }
 
 # The encoding the response itself declares: a byte order mark outranks the
@@ -313,27 +457,42 @@ sub _unified_diff {
     return $output;
 }
 
-# What the discrepancy log keeps about one request: enough to run either cleaner
-# again without fetching, with exact bytes in base64.
+# What the discrepancy log keeps about one comparison: enough to run either
+# cleaner again without fetching, with exact bytes in base64.
 #
-#   url      - the stylesheet's URL
-#   response - the origin's HTTP::Response
+#   url      - the stylesheet's URL, if it was fetched
+#   response - and then the origin's HTTP::Response
 #   prepared - what both cleaners were given
 sub replay_record {
     my (%args) = @_;
-    my $res = $args{response};
 
     my $output = sub {
         my ($outcome) = @_;
         my %record =
             map { $_ => $outcome->{$_} }
-            qw( ok error status duration_seconds content_type revision expected_revision tags );
+            qw( ok error status duration_seconds content_type profile revision expected_revision
+            tags );
         if ( defined $outcome->{body} ) {
-            $record{encoding}    = _encoding($outcome);
+            $record{encoding}    = _encoding($outcome) if $outcome->{content_type};
             $record{body_base64} = encode_base64( $outcome->{body}, '' );
         }
         return \%record;
     };
+
+    my @origin;
+    if ( my $res = $args{response} ) {
+        @origin = (
+            source_url        => _text( $args{url} ),
+            source_url_base64 => encode_base64( $args{url}, '' ),
+            origin            => {
+                status         => $res->code,
+                content_type   => scalar $res->header('Content-Type'),
+                pragma         => scalar $res->header('Pragma'),
+                client_aborted => scalar $res->header('Client-Aborted'),
+            },
+            input_base64 => encode_base64( $res->content, '' ),
+        );
+    }
 
     my ( $perl, $rust ) = @args{qw( perl rust )};
     my @delta;
@@ -342,15 +501,7 @@ sub replay_record {
 
     return {
         @delta,
-        source_url        => _text( $args{url} ),
-        source_url_base64 => encode_base64( $args{url}, '' ),
-        origin            => {
-            status         => $res->code,
-            content_type   => scalar $res->header('Content-Type'),
-            pragma         => scalar $res->header('Pragma'),
-            client_aborted => scalar $res->header('Client-Aborted'),
-        },
-        input_base64    => encode_base64( $res->content,   '' ),
+        @origin,
         prepared_base64 => encode_base64( $args{prepared}, '' ),
         perl            => $output->($perl),
         rust            => $output->($rust),

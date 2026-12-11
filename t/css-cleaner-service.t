@@ -1,8 +1,8 @@
 # t/css-cleaner-service.t
 #
-# /extcss and the CSS cleaner service: which service responses are accepted,
-# what each cleaner is given, what is cached, compared and logged, and what is
-# sent when the service fails.
+# The CSS cleaner service: which service responses are accepted, what each
+# cleaner is given by /extcss and by the other places that clean a stylesheet,
+# what is cached, compared and logged, and what is returned when something fails.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -30,10 +30,16 @@ BEGIN { require "$ENV{LJHOME}/t/lib/ljtestlib.pl"; }
 use DW::Controller::CSSProxy;
 use DW::CSSCleaner;
 use DW::Request::Standard;
+use Encode ();
+use HTMLCleaner;
 use HTTP::Request;
 use LJ::CleanHTML;
+use LJ::S2;
 use LJ::Test qw( with_fake_memcache );
 use LWP::UserAgent;
+use S2;
+use S2::Compiler;
+use Time::HiRes ();
 
 my $revision = $DW::CSSCleaner::DEFAULT_REVISION;
 
@@ -94,7 +100,8 @@ unless ($pid) {
                 'Content-Length: ' . ( $args{length} // length $out ),
                 'Connection: close',
             );
-            push @head, 'X-DW-CSS-Policy-Revision: ' . ( $args{revision} // $revision )
+            push @head, 'X-DW-CSS-Policy-Revision: ' . ( $args{revision} // $revision ),
+                'X-DW-CSS-Profile: extcss'
                 unless $args{no_revision};
             push @head, "Location: $args{location}" if $args{location};
             print {$conn} join( "\r\n", @head, '', '' ), $out;
@@ -161,7 +168,12 @@ sub hits {
 {
     is_deeply(
         DW::CSSCleaner::clean_stylesheet( "$base/echo/", "p { content: '\xc3\xa9' }" ),
-        { body => "p { content: '\xc3\xa9' }", revision => $revision, status => 200 },
+        {
+            body     => "p { content: '\xc3\xa9' }",
+            revision => $revision,
+            profile  => 'extcss',
+            status   => 200
+        },
         'bytes go out and come back unchanged'
     );
 
@@ -412,6 +424,226 @@ with_fake_memcache {
         extcss('older');
         is( hits('older'), 3, 'cached once it is the expected revision' );
     }
+
+    # a "css" entry replaces the "extcss" one for the proxy, disabled or not
+    {
+        local %LJ::SERVICE_ROLLOUT = ( rollout( 'echo', 0, 100 ), css => { enabled => 0 } );
+        my $before = hits('echo');
+        extcss('css-disabled');
+        is( hits('echo'), $before, 'disabled "css" turns the proxy rollout off' );
+
+        my %shared = rollout( 'empty', 100, 100 );
+        %LJ::SERVICE_ROLLOUT = ( extcss => { enabled => 0 }, css => $shared{extcss} );
+        is( extcss('css-enabled')->response_content, '', '"css" can still make Rust primary' );
+        my ($record) = records();
+        is( $record->{operation},     'extcss', 'under the same operation name' );
+        is( $record->{rust}{profile}, 'extcss', 'with the profile the service used' );
+    }
 };
+
+# Stylesheets cleaned outside the proxy, each through its real caller.
+my %source = (
+    css_html_style => sub {
+        my ($css) = @_;
+        my $html = "<style>$css</style>";
+        LJ::CleanHTML::clean( \$html, { mode => 'allow' } );
+        return $html;
+    },
+    css_htmlcleaner_style => sub {
+        my ($css)  = @_;
+        my $html   = '';
+        my $parser = HTMLCleaner->new( output => sub { $html .= $_[0] } );
+        $parser->parse("<style>$css</style>");
+        $parser->eof;
+        return $html;
+    },
+    css_s2_final_buffer => sub {
+        my ($css) = @_;
+        my $ctx = [];
+        $ctx->[S2::SCRATCH] = {};
+        my $printed = '';
+        local $S2::pout   = sub { $printed .= $_[0] };
+        local $S2::pout_s = $S2::pout;
+        S2::Builtin::LJ::start_css($ctx);
+        S2::pout($css);
+        S2::Builtin::LJ::end_css($ctx);
+        return $printed;
+    },
+    css_s2_custom_css => sub {
+        my ($css) = @_;
+        LJ::S2::escape_prop_value( $css, 'css', 'custom_css' );
+        return $css;
+    },
+);
+
+# the "css" entry, with the Rust primary percentage up to show it is not used
+sub css_rollout {
+    my ($mode) = @_;
+    return (
+        css => {
+            enabled          => 1,
+            rust_url         => "$base/$mode",
+            rust_primary_pct => 100,
+            shadow_pct       => 100,
+            discrepancy_log  => "$log_dir/log",
+        }
+    );
+}
+
+my $http_css = 'p { background: url(http://example.com/a.png) }';
+
+for my $operation ( sort keys %source ) {
+    my $clean = $source{$operation};
+    local %LJ::SERVICE_ROLLOUT;
+    my $perl_only = $clean->($http_css);
+
+    {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 0, 100 );
+        my $before = hits('echo');
+        $clean->($http_css);
+        is( hits('echo'), $before, "$operation: the proxy's own settings do not turn it on" );
+    }
+
+    # an echoing service matches only if its output gets what Perl's output got
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        my $before = hits('echo');
+        is( $clean->($http_css),      $perl_only,  "$operation: same result" );
+        is( hits('echo'),             $before + 1, "$operation: compared" );
+        is( received(),               $http_css,   "$operation: given the same input" );
+        is( scalar( () = records() ), 0,           "$operation: same URL rewriting" );
+    }
+
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+        is( $clean->($http_css), $perl_only, "$operation: Perl answers at 100% Rust primary" );
+        my ($record) = records();
+        is_deeply(
+            [ @$record{qw( operation primary )}, $record->{comparison}{result} ],
+            [ $operation, 'perl', 'different' ],
+            "$operation: difference logged"
+        );
+        is( decode_base64( $record->{prepared_base64} ), $http_css, "$operation: with the input" );
+        ok( !exists $record->{source_url} && !exists $record->{origin},
+            "$operation: and no origin" );
+    }
+
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('error');
+        is( $clean->($http_css), $perl_only, "$operation: unaffected by a failing service" );
+        is( ( records() )[0]{comparison}{result}, 'incomplete', "$operation: logged" );
+    }
+}
+
+# characters are encoded for the service only; bytes go as they are
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+    my $characters = qq{p::after { content: "\x{e9}\x{263a}" }};
+    for my $operation (qw( css_html_style css_s2_final_buffer css_s2_custom_css )) {
+        my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $source{$operation}->($characters) };
+        is( $source{$operation}->($characters), $perl_only, "$operation: characters returned" );
+        is( received(), Encode::encode( 'UTF-8', $characters ), "$operation: UTF-8 sent" );
+        is( scalar( () = records() ), 0, "$operation: and compared as UTF-8" );
+    }
+
+    my $bytes = qq{p::after { content: "\xc3\xa9\xff" }};
+    $source{css_s2_final_buffer}->($bytes);
+    is( received(), $bytes, 'bytes are not re-encoded' );
+    records();
+}
+
+# S2 properties: custom_css as written, and no other CSS property
+{
+    my $source = <<'S2';
+layerinfo "type" = "core";
+property string custom_css { string_mode = "css"; }
+property string custom_colors_template { string_mode = "css"; }
+set custom_css = "@import url(other.css);";
+set custom_colors_template = "%%new%% p { color: %%foreground%% }";
+S2
+    my $compiled;
+    S2::Compiler->new( {} )->compile_source(
+        {
+            type           => 'core',
+            source         => \$source,
+            output         => \$compiled,
+            layerid        => 1,
+            builtinPackage => 'S2::Builtin::LJ',
+        }
+    );
+    S2::load_layer( 1, $compiled, 1 );
+    my $context = S2::make_context(1);
+
+    local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+    my $before = hits('echo');
+    LJ::S2::escape_all_props( $context, [1] );
+
+    is( hits('echo'), $before + 1, 'only one property is a whole stylesheet' );
+    is( received(), '@import url(other.css);', 'sent before the Perl cleaner saw it' );
+    like( $context->[S2::PROPS]{custom_css}, qr/import rule/, 'and Perl cleaned it' );
+    like( $context->[S2::PROPS]{custom_colors_template},
+        qr/%%foreground%%/, 'the template is left for rendering' );
+    records();
+}
+
+# HTMLCleaner uses the base cleaner, without LJ::CSS::Cleaner's replacement
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+    my $css = '.comment-bake-cookie {}';
+    like( $source{css_htmlcleaner_style}->($css), qr/potential scripting: cookie/, 'rejected' );
+    unlike( $source{css_s2_final_buffer}->($css), qr/suspect/, 'but not by LJ::CSS::Cleaner' );
+    records();
+}
+
+# nothing around the Perl cleaner can change what it does
+{
+    my $clean = $source{css_s2_final_buffer};
+    local %LJ::SERVICE_ROLLOUT;
+    my $perl_only = $clean->($http_css);
+
+    {
+        local %LJ::SERVICE_ROLLOUT = ( css => 'not a hash' );
+        is( $clean->($http_css), $perl_only, 'broken settings' );
+    }
+
+    local %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+    for my $broken (
+        qw( DW::CSSCleaner::rust_outcome DW::CSSCleaner::compare_inline
+        DW::CSSCleaner::replay_record DW::ServiceRollout::finish )
+        )
+    {
+        no strict 'refs';
+        no warnings 'redefine';
+        local *{$broken} = sub { die "boom\n" };
+        is( $clean->($http_css), $perl_only, "$broken fails" );
+        records();
+    }
+
+    {
+        no warnings 'redefine';
+        local *CSS::Cleaner::clean = sub { die "cleaner broke\n" };
+        ok( !eval { $clean->($http_css); 1 }, "the Perl cleaner's failure is passed on" );
+        is( $@, "cleaner broke\n", 'unchanged' );
+    }
+
+    # s2_run reads $@ after end_css
+    $@ = "style failed\n";
+    $clean->($http_css);
+    is( $@, "style failed\n", 'a pending error is not cleared' );
+    records();
+}
+
+# S2 allows a style only so long; waiting for the service does not count
+{
+    local %LJ::SERVICE_ROLLOUT      = css_rollout('trickle');
+    local $DW::CSSCleaner::DEADLINE = 1.5;
+    my $fired;
+    local $SIG{ALRM} = sub { $fired = 1 };
+    Time::HiRes::alarm(1);
+    $source{css_s2_final_buffer}->($http_css);
+    my $left = Time::HiRes::alarm(0);
+    ok( !$fired && $left > 0.5, "the caller's alarm is paused around a slow service" );
+    records();
+}
 
 done_testing;

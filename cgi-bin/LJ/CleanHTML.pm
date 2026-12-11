@@ -16,6 +16,7 @@ use strict;
 
 use Encode qw(decode);
 use URI;
+use DW::CSSCleaner;
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
 use HTML::TokeParser;
@@ -720,9 +721,8 @@ TOKEN:
                 my $style = $p->get_text("/style");
                 $p->get_tag("/style");
                 if ( LJ::is_enabled('css_cleaner') ) {
-                    my $cleaner = LJ::CSS::Cleaner->new;
-                    $style = $cleaner->clean($style);
-                    LJ::Hooks::run_hook( 'css_cleaner_transform', \$style );
+                    $style = DW::CSSCleaner::clean_inline( 'css_html_style', $style,
+                        LJ::CSS::Cleaner->new, rewrite_urls => 1 );
                     if ($LJ::IS_DEV_SERVER) {
                         $style = "/* cleaned */\n" . $style;
                     }

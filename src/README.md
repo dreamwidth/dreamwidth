@@ -14,12 +14,13 @@ cargo test
 
 ## css-cleaner (`dw-css-cleaner`)
 
-A proof of concept: a parser-based alternative to the Perl cleaner for external
-stylesheets served by the CSS proxy (`/extcss`), rolled out by percentage so the
-two can be compared on real stylesheets. It is not part of any production
-deployment, and it is not ready to answer real users (see
-[Before Rust answers real users](#before-rust-answers-real-users)). It does not
-cover S2 styles or inline `style` attributes.
+A proof of concept: a parser-based alternative to the Perl cleaner, rolled out by
+percentage so the two can be compared on real stylesheets. The CSS proxy
+(`/extcss`) can be answered by either one. [Stylesheets cleaned in
+pages](#stylesheets-cleaned-in-pages), including S2 styles, are only compared.
+`style` attributes and other declaration lists are not covered. The service is not
+part of any production deployment, and it is not ready to answer real users (see
+[Before Rust answers real users](#before-rust-answers-real-users)).
 
 ### Running it
 
@@ -81,7 +82,7 @@ be able to read the file and any replacement (mode 0644, for example).
 
 `POST /v1/css/stylesheet`, with the stylesheet as the body. Input is read as
 UTF-8; a leading BOM is dropped and malformed bytes are replaced. There is no
-body size limit here: the CSS proxy caps what it fetches.
+body size limit here: the caller decides what to send.
 
 `?profile=NAME` picks a profile; without it, the file's `defaults.stylesheet` is
 used. A name the file does not have is `404`. An empty or malformed name, or more
@@ -200,21 +201,27 @@ In `config-local.pl`, then restart the web server (also after any change):
 
 ```perl
 %SERVICE_ROLLOUT = (
-    extcss => {
+    css => {
         enabled          => 1,
         rust_url         => "http://127.0.0.1:8190",
         rust_primary_pct => 0,
         shadow_pct       => 1,
-        discrepancy_log  => "/var/log/dreamwidth-private/extcss.jsonl",
+        discrepancy_log  => "/var/log/dreamwidth-private/css.jsonl",
         # rust_revision  => "...",
     },
 );
 ```
 
-Percentages run from 0 to 100. `rust_primary_pct` picks which stylesheet URLs
-Rust answers; the choice is stable for a URL, and raising the number only adds
-URLs. `shadow_pct` is the chance that a cache miss also runs the other cleaner,
-for comparison only.
+The `css` entry covers every CSS operation. A site with the older `extcss` entry
+and no `css` entry keeps its proxy rollout as it was, and nothing else is
+compared. Once there is a `css` entry, even one with `enabled => 0`, the `extcss`
+entry is ignored.
+
+Percentages run from 0 to 100. `rust_primary_pct` applies to `/extcss` only: it
+picks which stylesheet URLs Rust answers; the choice is stable for a URL, and
+raising the number only adds URLs. `shadow_pct` is the chance that one cleaning
+(for `/extcss`, one cache miss) also runs the other cleaner, for comparison only.
+It is the same number for every source.
 
 | `rust_primary_pct` / `shadow_pct` | Effect |
 | --- | --- |
@@ -224,11 +231,60 @@ for comparison only.
 | 1, 10, ... / any | that share of URLs is answered by Rust |
 | 100 / 1 | Rust answers; Perl checks 1% (the reverse comparison) |
 
-Without `enabled`, the proxy uses only the Perl cleaner and sends no rollout
-metrics. The mechanism is `DW::ServiceRollout`; the stylesheet-specific parts are in
+Without `enabled`, only the Perl cleaner runs and no rollout metrics are sent. The mechanism is `DW::ServiceRollout`; the stylesheet-specific parts are in
 `DW::CSSCleaner`.
 
-### What happens on a request
+### Stylesheets cleaned in pages
+
+Perl's output is always what is used here, whatever `rust_primary_pct` says. Each
+compared call gives the service the same input the Perl cleaner was given (a
+string of characters is encoded as UTF-8 for the service; bytes are sent as they
+are), then runs `css_cleaner_transform` on the service's output only where the
+caller runs it on Perl's.
+
+| `operation` | Input | URL rewriting |
+| --- | --- | --- |
+| `css_s2_custom_css` | the S2 `custom_css` property as written, when a style context is built | yes |
+| `css_s2_final_buffer` | everything an S2 style printed between `start_css()` and `end_css()` | yes |
+| `css_htmlcleaner_style` | the contents of a `<style>` element in S2 output printed through `HTMLCleaner` | no |
+| `css_html_style` | the contents of a `<style>` element `LJ::CleanHTML` keeps, when `css_cleaner` is enabled | yes |
+
+- `css_s2_final_buffer` input can contain property values the Perl cleaner has
+  already processed, such as `custom_css`, so it compares one cleaning pass.
+  `css_s2_custom_css` is the comparison on what the user wrote. Final buffer
+  records say `input_may_include_perl_cleaned_css`.
+- `css_htmlcleaner_style` is the plain `CSS::Cleaner`. Its input can include the
+  `<!-- -->` marker S2 uses to flush the parser; both cleaners see it.
+- `css_html_style` is only reached where `<style>` is not removed first. Entry,
+  comment and bio cleaning remove it; embed content, icon comments and
+  descriptions, and mood theme descriptions do not.
+- Absent and empty stylesheets are not compared.
+
+Not compared: `style` attributes and other declaration lists (including S2
+`css-attrib` properties), `custom_colors_template` and any other S2 CSS property
+besides `custom_css` (the template is not a stylesheet until `%%...%%` is filled
+in; its result is part of a `css_s2_final_buffer`).
+
+#### Time added
+
+There is no queue or cache: a compared call runs inside the page request or
+background job that is cleaning, after the Perl cleaner. It adds a request to the
+service (limited to 2 seconds, so an unresponsive service costs that much every
+time) and, if the results differ and a log is set, a run of `diff` and a write.
+A pending alarm, such as S2's limit on how long a style may run, is paused for the
+service call and the `diff`, so they do not count against it.
+
+One request can compare several times. A journal page with custom CSS compares
+`custom_css` when the style context is built and the final buffer when it is
+printed; its stylesheet (`/res/.../stylesheet`), when not answered `304`, does
+both again; a reading page with custom colors prints another buffer; and each
+`<style>` element a cleaner keeps is one more. An element `LJ::CleanHTML` keeps
+which S2 then prints through `HTMLCleaner` is compared by both. Code outside web
+requests that cleans HTML or builds a style context is included. Nothing remembers
+an earlier result, so the same stylesheet is compared again each time it is
+cleaned.
+
+### What happens on a proxy request
 
 1. The proxy picks the primary for the URL and looks in that cleaner's cache.
    A hit is served without fetching or cleaning anything.
@@ -261,10 +317,12 @@ response.
 
 ### Comparing
 
-A result is `exact` when both bodies are the same bytes and would be decoded the
-same way: Perl output is sent without a charset and Rust output as UTF-8, which
-only matters for non-ASCII content. It is `incomplete` when either cleaner
-failed, and `different` otherwise.
+A result is `exact` when both bodies are the same bytes and, for `/extcss`, would
+be decoded the same way: Perl output is sent without a charset and Rust output as
+UTF-8, which only matters for non-ASCII content. Stylesheets in pages have no
+response of their own, so only their bytes are compared. A result is `incomplete`
+when either cleaner failed, and `different` otherwise. The prefixes callers add
+around cleaned CSS (`/* Cleaned CSS: */` and the like) are not compared.
 
 **Expect most non-empty stylesheets to be `different`.** The Perl cleaner
 returns its input untouched (or a comment explaining a rejection), while the
@@ -279,37 +337,41 @@ DogStatsD distributions, in seconds.
 
 | `dw.service_rollout.` | Counts or measures | Other tags |
 | --- | --- | --- |
-| `opportunity` | requests that reached the rollout's cache lookup | |
+| `opportunity` | `/extcss` requests that reached the rollout's cache lookup | |
 | `cache_hit` | of those, answered from cache | |
 | `call` | cleaner calls | `role`, `implementation`, `result`, and the classification below |
 | `call_duration_seconds` | one cleaner call, with its URL rewriting | `role`, `implementation`, `result` |
 | `compare` | comparisons | `result` (exact, different, incomplete) and both cleaners' classification |
 | `record` | discrepancy log writes | `result` (written, error) |
-| `request_duration_seconds` | the whole request in the proxy | `mode` (paired, unpaired), `outcome` (cache_hit, success, error, origin_error) |
+| `request_duration_seconds` | the whole request in the proxy; elsewhere, one cleaning with any comparison | `mode` (paired, unpaired), `outcome` (cache_hit, success, error, origin_error) |
 
 Classification: `perl_result` (pass, reject, error), `perl_reject_reason`
 (import_rule, charset_rule, scripting, backslash_hex, html_open_tag,
 html_close_tag, irregular_entity, low_bytes, other), `rust_result` (nonempty,
-empty, error) and `rust_revision` (expected, unexpected). Metrics carry no URLs
-or CSS.
+empty, error) and `rust_revision` (expected, unexpected). `operation` is `extcss`
+or one of the four names above. Metrics carry no URLs or CSS.
 
 ### Discrepancy log
 
 Every comparison that is not `exact` appends one JSON object per line to
-`<discrepancy_log>.<pid>`, one file per web process, created mode 0600. It holds
-users' stylesheets and URLs, so put it in a directory only the web user can
-read; the directory is not created for you, and nothing rotates or expires the
-files. A failed write is logged and counted and does not affect the response.
+`<discrepancy_log>.<pid>`, one file per process, created mode 0600. It holds
+users' stylesheets and URLs, including CSS rendered into pages that are not
+public, so put it in a directory only the user running the site can read; the
+directory is not created for you, and nothing rotates or expires the files. A
+failed write is logged and counted and does not affect the response. Because most
+non-empty stylesheets differ, expect nearly every compared call to run `diff` and
+add a record holding the input, both outputs and their diff.
 
-Each record has the source URL, the origin's status, `Content-Type`, `Pragma`
-and `Client-Aborted` (set when the proxy's fetch limit cut the body short), the
-fetched bytes and the bytes given to the cleaners, each cleaner's status,
-output, content type, encoding, revision and time, and a unified diff. Fields
-ending `_base64` are exact bytes; the other text is for reading. To run the
-service again on one record, without fetching:
+Each record has the bytes given to the cleaners, each cleaner's status, output,
+profile, revision and time, and a unified diff. An `extcss` record also has the
+source URL, the origin's status, `Content-Type`, `Pragma` and `Client-Aborted`
+(set when the proxy's fetch limit cut the body short), the fetched bytes, and each
+output's content type and encoding. Records from pages say nothing about where the
+stylesheet came from. Fields ending `_base64` are exact bytes; the other text is
+for reading. To run the service again on one record, without fetching:
 
 ```sh
-sed -n 1p extcss.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
+sed -n 1p css.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
     curl --data-binary @- http://127.0.0.1:8190/v1/css/stylesheet
 ```
 

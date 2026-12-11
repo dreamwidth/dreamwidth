@@ -24,6 +24,7 @@ use S2;
 use S2::Color;
 use S2::Checker;
 use S2::Compiler;
+use DW::CSSCleaner;
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
 use LJ::S2::RecentPage;
@@ -920,7 +921,7 @@ sub escape_all_props {
 
             my $prop = S2::get_property( $lid, $pname );
             my $mode = $prop->{string_mode} || "plain";
-            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode );
+            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname );
         }
     }
 }
@@ -939,6 +940,7 @@ sub escape_prop_value_ret {
 
 sub escape_prop_value {
     my $mode  = $_[1];
+    my $name  = $_[2] // '';      # the property, when the value is the whole of it
     my $css_c = _css_cleaner();
 
     # This function modifies its first parameter in place.
@@ -961,6 +963,14 @@ sub escape_prop_value {
         elsif ( $mode eq 'html' || $mode eq 'html-oneline' ) {
             LJ::CleanHTML::clean_event( \$_[0] );
             $_[0] =~ s!\n!<br />!g if defined $_[0] && $mode eq 'html';
+        }
+        elsif ( $mode eq 'css' && $name eq 'custom_css' ) {
+
+            # custom_css is a whole stylesheet, so the Rust cleaner can be
+            # compared on it as written. Other CSS properties, such as
+            # custom_colors_template, are only completed at render time.
+            $_[0] = DW::CSSCleaner::clean_inline( 'css_s2_custom_css', $_[0], $css_c,
+                rewrite_urls => 1 );
         }
         elsif ( $mode eq 'css' ) {
             my $clean = $css_c->clean( $_[0] );
@@ -2857,11 +2867,15 @@ sub end_css {
     S2::set_output_safe( $sc->{_start_css_pout_s} );
 
     # our CSS to clean:
-    my $css     = $sc->{_start_css_buffer};
-    my $cleaner = LJ::CSS::Cleaner->new;
+    my $css = $sc->{_start_css_buffer};
 
-    my $clean = $cleaner->clean($css);
-    LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
+    # The buffer can hold property values which the Perl cleaner has already
+    # processed, so this compares one cleaning pass, not what the user wrote.
+    my $clean = DW::CSSCleaner::clean_inline(
+        'css_s2_final_buffer', $css, LJ::CSS::Cleaner->new,
+        rewrite_urls => 1,
+        precleaned   => 1
+    );
 
     $sc->{_start_css_pout}->( "/* Cleaned CSS: */\n" . $clean . "\n" );
 }

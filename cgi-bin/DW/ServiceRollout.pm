@@ -7,7 +7,8 @@
 # comparison, the metrics for both, and a log of the requests where they differ.
 # The caller owns the calls themselves, the comparison and any caching.
 #
-# Each operation is configured in %LJ::SERVICE_ROLLOUT:
+# Each operation is configured in %LJ::SERVICE_ROLLOUT, under its own name or
+# under an entry it shares with related operations:
 #
 #   enabled          - nothing here happens unless this is true
 #   rust_primary_pct - 0 to 100: keys whose response comes from Rust
@@ -43,11 +44,13 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 my %OTHER = ( perl => 'rust', rust => 'perl' );
 
 # Returns the rollout for one request, or undef when the operation's rollout is
-# not enabled. The request is timed from here.
+# not enabled. The request is timed from here. $settings names the
+# %LJ::SERVICE_ROLLOUT entry to read, if it is not the operation's name; metrics,
+# the log and the choice of primary still go by the operation.
 sub new {
-    my ( $class, $operation ) = @_;
+    my ( $class, $operation, $settings ) = @_;
 
-    my $config = $LJ::SERVICE_ROLLOUT{$operation};
+    my $config = $LJ::SERVICE_ROLLOUT{ $settings // $operation };
     return undef unless $config && $config->{enabled};
 
     return bless {

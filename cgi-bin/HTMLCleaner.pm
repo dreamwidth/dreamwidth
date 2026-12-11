@@ -19,6 +19,7 @@ package HTMLCleaner;
 use strict;
 use base 'HTML::Parser';
 use CSS::Cleaner;
+use DW::CSSCleaner;
 
 sub new {
     my ( $class, %opts ) = @_;
@@ -182,7 +183,12 @@ sub end {
 
     if ( $self->{'_eating_style'} ) {
         $self->{'_eating_style'} = 0;
-        $self->{'output'}->( $self->{cleaner}->clean( $self->{'_style_contents'} ) );
+        $self->{'output'}->(
+            DW::CSSCleaner::clean_inline(
+                'css_htmlcleaner_style', $self->{'_style_contents'},
+                $self->{cleaner}
+            )
+        );
     }
 
     $self->{'output'}->("</$tagname>");
