@@ -348,6 +348,24 @@
         {
             "name": "Latin-1 accented byte after hexadecimal entity promotion",
             "css_hex": "2e706172656e74e9262378323139323b207b206d617267696e3a2030207d"
+        },
+        {
+            "name": "decimal entity upgrades the following hexadecimal pass",
+            "css_hex": "636f6e74656e743a20222623383539343b2623783546e93b706172656e7422"
+        },
+        {
+            "name": "diagnostic preserves a historical spelling",
+            "input": "characters",
+            "css": "content: \"thiſ.\"",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: thiſ */"
+        },
+        {
+            "name": "non-ASCII decimal entity digit",
+            "input": "characters",
+            "css": "content: \"&#٣;\"",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
         }
     ]
 }

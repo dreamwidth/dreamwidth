@@ -121,17 +121,23 @@ input as written, or replace all of it with a comment saying why. It parses
 nothing, rewrites no URLs and is not a complete safety policy. The site calls it
 only to [compare](#s2-setup-time-values); Perl's output is always used.
 
+Use `input=bytes` (the default) for a Perl byte string, or `input=characters`
+for a Perl character string encoded as UTF-8. An unknown mode, multiple
+`input` parameters, or invalid UTF-8 in character mode returns `400`.
+
 Success is `200` and `Content-Type: application/octet-stream`, with the three
 headers above and:
 
 | Header | Value |
 | --- | --- |
+| `X-DW-CSS-Fragment-Input` | `bytes` or `characters`, the input mode the service used |
 | `X-DW-CSS-Fragment-Result` | `pass` or `reject`. Only this says which; the body does not |
 | `X-DW-CSS-Reject-Reason` | on `reject` only: `low_bytes`, `html_open_tag`, `html_close_tag`, `backslash_hex`, `import_rule`, `charset_rule`, `irregular_entity` or `scripting` |
 
-On `pass` the body is the request body, byte for byte: nothing is decoded, and a
-BOM or malformed UTF-8 stays. On `reject` it is the Perl cleaner's comment, such
-as `/* suspect CSS: import rule */`. Any other status is a failure.
+On `pass` the response returns the original bytes. A BOM stays, as does
+malformed UTF-8 in byte mode. On `reject` the response is the Perl cleaner's
+diagnostic comment encoded as UTF-8, such as `/* suspect CSS: import rule */`.
+Any other status is a failure.
 Rechecking an existing diagnostic can return the same bytes with a Rust
 `reject` verdict. Perl's rollout metrics classify identical input and output
 as a pass.
@@ -140,17 +146,16 @@ A profile picks the Perl cleaner to match: `lj` is `LJ::CSS::Cleaner`, which
 overlooks `comment-bake-cookie`, and `plain` is `CSS::Cleaner`. The shipped
 default `fragment` is `lj`; `fragment-plain` is `plain`.
 
-Both are tested against the [same cases](css-cleaner/tests/fixtures/fragment.json)
-(`t/css-fragment-compat.t` and `cargo test`). They match the Perl cleaners on byte
-strings, with these exceptions:
+The [shared cases](css-cleaner/tests/fixtures/fragment.json) compare both
+input modes against the Perl cleaners. They cover the switch to Unicode
+rules when decoding a numeric entity above 255 in a byte string. The
+character classes and case folds come from Perl 5.34 with Unicode 13.0.
+Results can differ with other Unicode versions.
 
-- Spaces, word characters and letter case are ASCII only. Perl uses Unicode rules
-  for a string of characters, and for the whole of a byte string once a numeric
-  entity in it names a character above 255. Results can differ either way for
-  such input; here such a character is neither a space nor part of a word. How far
-  they differ has not been measured.
-- A numeric entity above `0x7FFFFFFFFFFFFFFF` returns `422`. The Perl cleaner dies
-  on one.
+- Character mode requires Unicode scalar values. Perl can also hold
+  surrogate code points and values above U+10FFFF.
+- A numeric entity beyond Perl's supported range, or a wide character in
+  the word parsed by Perl's `hex()`, returns `422`.
 - The Perl cleaner's `rule_handler` option, which nothing uses, is not provided.
 
 ### Profiles
@@ -431,17 +436,18 @@ declaration list comparisons above, each of those cleanings is compared with the
 - Both comparisons describe one run of the Perl cleaner: it runs once, and both
   count its result and time. Each is sampled on its own at `shadow_pct`. A failure
   of one does not affect the other.
-- The service gets the bytes Perl was given (a string of characters encoded as
-  UTF-8), and `css_cleaner_transform` runs on what it returns where the caller
-  runs it on Perl's.
+- The service gets the bytes Perl was given with the matching input mode.
+  The caller encodes a character string to UTF-8 for transport and checks
+  that the service echoes the mode. `css_cleaner_transform` runs on each
+  cleaner's output where the caller already uses it.
 - Only the bytes are compared. The verdict in `X-DW-CSS-Fragment-Result` and
   Perl's `perl_result` are labels, not a test of equivalence: rechecking an
   existing diagnostic can give identical bytes which the service calls `reject`
   and Perl's metrics call `pass`.
-- Most should be `exact`. The [known exceptions](#fragment-check) concern input
-  Perl reads with Unicode rules: a string of characters, which its record marks
-  `input_was_characters` `1`, or bytes with a numeric entity above 255, marked
-  `0`. Where the Perl cleaner dies, nothing is compared.
+- A fragment record marks `input_was_characters` as `1` for a Perl
+  character string or `0` for bytes. [Known exceptions](#fragment-check)
+  include differences across Unicode versions. Where the Perl cleaner
+  dies, there is no result to compare.
 - Records say `input_may_include_perl_cleaned_css` in the same cases as the other
   comparison of the value.
 
@@ -590,8 +596,10 @@ stylesheet came from. [Color template](#color-templates) records have extra
 fields. Fields ending `_base64` are exact bytes; the other text is
 for reading. To replay a record, post its decoded `prepared_base64` to
 `/v1/css/declarations` for a declaration record, `/v1/css/fragment` for a
-fragment one, or `/v1/css/stylesheet` for a stylesheet or `extcss` record. On any
-route, add `?profile=NAME` if the record has a `requested_profile`. For example, to
+fragment one, or `/v1/css/stylesheet` for a stylesheet or `extcss` record. Set
+`input=characters` for a fragment record with `input_was_characters` set to `1`.
+On any route, add a `profile=NAME` query parameter if the record has a
+`requested_profile`. For example, to
 replay the first record if it is a stylesheet without a requested profile:
 
 ```sh

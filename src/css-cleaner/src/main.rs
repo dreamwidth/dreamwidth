@@ -24,8 +24,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use dw_css_cleaner::{
-    check_fragment, clean_declarations, clean_stylesheet, is_profile_name, CleanError, Profile,
-    ProfileSet, ENGINE_REVISION,
+    check_fragment, clean_declarations, clean_stylesheet, is_profile_name, CheckError, CleanError,
+    Input, Profile, ProfileSet, ENGINE_REVISION,
 };
 
 use store::Store;
@@ -40,6 +40,10 @@ const PROFILE_HEADER: &str = "x-dw-css-profile";
 const PROFILE_REVISION_HEADER: &str = "x-dw-css-profile-revision";
 const FRAGMENT_RESULT_HEADER: &str = "x-dw-css-fragment-result";
 const REJECT_REASON_HEADER: &str = "x-dw-css-reject-reason";
+const FRAGMENT_INPUT_HEADER: &str = "x-dw-css-fragment-input";
+/// What a fragment request's `input` may say, first the one meant if it says nothing.
+const FRAGMENT_INPUTS: [(&str, Input); 2] =
+    [("bytes", Input::Bytes), ("characters", Input::Characters)];
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -98,6 +102,19 @@ fn select_profile<T>(
     }
 }
 
+/// How the query says to read a fragment, with the name to answer with.
+fn select_input(query: &[(String, String)]) -> Result<(&'static str, Input), StatusCode> {
+    let mut named = query.iter().filter(|(key, _)| key == "input");
+    match (named.next(), named.next()) {
+        (None, _) => Ok(FRAGMENT_INPUTS[0]),
+        (Some((_, wanted)), None) => FRAGMENT_INPUTS
+            .into_iter()
+            .find(|(name, _)| name == wanted)
+            .ok_or(StatusCode::BAD_REQUEST),
+        _ => Err(StatusCode::BAD_REQUEST),
+    }
+}
+
 async fn stylesheet(
     State(store): State<Arc<Store>>,
     Query(query): Query<Vec<(String, String)>>,
@@ -134,26 +151,36 @@ async fn fragment(
         Err(status) => return status.into_response(),
     };
 
+    let (input_name, input) = match select_input(&query) {
+        Ok(selected) => selected,
+        Err(status) => return status.into_response(),
+    };
+
     let compat = profile.compat();
     let checked = source.clone();
-    let rejection =
-        match tokio::task::spawn_blocking(move || check_fragment(&checked, compat)).await {
-            Ok(Ok(rejection)) => rejection,
-            Ok(Err(error)) => {
-                eprintln!("could not check CSS: {error}");
-                return StatusCode::UNPROCESSABLE_ENTITY.into_response();
-            }
-            Err(error) => {
-                eprintln!("cleaner task failed: {error}");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        };
+    let check = move || check_fragment(&checked, compat, input);
+    let rejection = match tokio::task::spawn_blocking(check).await {
+        Ok(Ok(rejection)) => rejection,
+        Ok(Err(error)) => {
+            eprintln!("could not check CSS: {error}");
+            let status = match error {
+                CheckError::NotUtf8 => StatusCode::BAD_REQUEST,
+                CheckError::UnusableEntity => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            return status.into_response();
+        }
+        Err(error) => {
+            eprintln!("cleaner task failed: {error}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
 
     let headers = [
         (header::CONTENT_TYPE.as_str(), "application/octet-stream"),
         (REVISION_HEADER, profile.revision()),
         (PROFILE_HEADER, profile.name()),
         (PROFILE_REVISION_HEADER, profile.revision()),
+        (FRAGMENT_INPUT_HEADER, input_name),
     ];
     match rejection {
         None => (headers, [(FRAGMENT_RESULT_HEADER, "pass")], source).into_response(),
@@ -439,6 +466,65 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, _, _) = post_list(&store, "?profile=old", "color: green").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn reads_a_fragment_as_bytes_or_as_characters() {
+        let profiles = two_profiles(r#""https""#)
+            .replace(
+                r#""stylesheet": "one""#,
+                r#""stylesheet": "one", "fragment": "old""#,
+            )
+            .replace(
+                r#""profiles": {"#,
+                r#""profiles": {"old": {"fragment": {"compat": "lj"}},"#,
+            );
+        let file = ProfilesFile::new("fragment-input", &profiles);
+        let (store, _) = store::open(file.0.clone()).unwrap();
+        let fragment = |query: &str| format!("/v1/css/fragment{query}");
+        // an accented letter ends a word of bytes, and is part of a word of characters
+        let accented = ".parent\u{e9} { margin: 0 }";
+
+        for query in ["", "?input=bytes", "?other=1"] {
+            let (status, headers, body) = post_to(&store, &fragment(query), accented).await;
+            assert_eq!(status, StatusCode::OK, "{query}");
+            assert_eq!(headers[FRAGMENT_INPUT_HEADER], "bytes", "{query}");
+            assert_eq!(headers[FRAGMENT_RESULT_HEADER], "reject", "{query}");
+            assert_eq!(body, "/* suspect CSS: potential scripting: parent */");
+        }
+
+        let characters = fragment("?input=characters");
+        let (status, headers, body) = post_to(&store, &characters, accented).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[FRAGMENT_INPUT_HEADER], "characters");
+        assert_eq!(headers[FRAGMENT_RESULT_HEADER], "pass");
+        assert_eq!(body, accented.as_bytes());
+
+        let (_, headers, _) = post_to(&store, &characters, ".window {}").await;
+        assert_eq!(headers[FRAGMENT_INPUT_HEADER], "characters");
+        assert_eq!(headers[FRAGMENT_RESULT_HEADER], "reject");
+
+        // only characters have to be UTF-8
+        let latin1 = b"content: \"caf\xe9\"";
+        let (status, headers, _) = post_to(&store, &characters, latin1).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!headers.contains_key(FRAGMENT_RESULT_HEADER));
+        let (status, _, body) = post_to(&store, &fragment("?input=bytes"), latin1).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, latin1.as_slice());
+
+        for query in [
+            "?input=",
+            "?input",
+            "?input=Bytes",
+            "?input=utf-8",
+            "?input=bytes&input=bytes",
+            "?input=characters&input=bytes",
+        ] {
+            let (status, headers, _) = post_to(&store, &fragment(query), "ccc").await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+            assert!(!headers.contains_key(FRAGMENT_INPUT_HEADER), "{query}");
+        }
     }
 
     #[tokio::test]

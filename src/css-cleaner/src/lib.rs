@@ -29,7 +29,7 @@ use lightningcss::targets::{Features, Targets};
 use lightningcss::traits::ToCss;
 
 pub use fragment::{
-    check as check_fragment, Compat, EntityOutOfRange, Rejection, FRAGMENT_ENGINE_REVISION,
+    check as check_fragment, CheckError, Compat, Input, Rejection, FRAGMENT_ENGINE_REVISION,
 };
 pub use profile::{
     is_profile_name, AtRule, FragmentProfile, Profile, ProfileError, ProfileSet, ENGINE_REVISION,

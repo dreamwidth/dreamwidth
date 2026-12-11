@@ -106,6 +106,7 @@ unless ($pid) {
         # the service says which profile it used; the "stale" one ignores the query
         my ($asked) = $path =~ /\?profile=([^&]*)/;
         $asked =~ s/%([0-9A-F]{2})/chr hex $1/ge if defined $asked;
+        my ($fragment_input) = $path =~ /[?&]input=([^&]*)/;
 
         my $reply = sub {
             my (%args) = @_;
@@ -131,8 +132,10 @@ unless ($pid) {
 
             if ($is_fragment) {
                 my $result = exists $args{result} ? $args{result} : 'pass';
+                my $input  = exists $args{input}  ? $args{input}  : $fragment_input // 'bytes';
                 push @head, "X-DW-CSS-Fragment-Result: $result"     if defined $result;
                 push @head, "X-DW-CSS-Reject-Reason: $args{reason}" if defined $args{reason};
+                push @head, "X-DW-CSS-Fragment-Input: $input"       if defined $input;
             }
             print {$conn} join( "\r\n", @head, '', '' ), $out;
         };
@@ -175,6 +178,8 @@ unless ($pid) {
         }
         elsif ( $mode eq 'as-css' )         { $reply->( type   => 'text/css; charset=utf-8' ) }
         elsif ( $mode eq 'no-result' )      { $reply->( result => undef ) }
+        elsif ( $mode eq 'no-input' )       { $reply->( input  => undef ) }
+        elsif ( $mode eq 'wrong-input' )    { $reply->( input  => 'characters' ) }
         elsif ( $mode eq 'unknown-result' ) { $reply->( result => 'maybe' ) }
         elsif ( $mode eq 'no-reason' )      { $reply->( result => 'reject' ) }
         elsif ( $mode eq 'unknown-reason' ) {
@@ -914,8 +919,8 @@ S2
 
     # only these responses say what was done with the fragment
     for my $mode (
-        qw( as-css no-result unknown-result no-reason unknown-reason pass-with-reason unmarked short
-        error redirect )
+        qw( as-css no-result no-input wrong-input unknown-result no-reason unknown-reason
+        pass-with-reason unmarked short error redirect )
         )
     {
         my $reply = DW::CSSCleaner::clean_fragment( "$base/$mode", 'p {}' );
@@ -950,7 +955,11 @@ S2
     like( $property->('@import "a";'), qr/import rule/, 'Perl rejects' );
     is_deeply( [ map { $_->{operation} } records() ],
         ['css_s2_property'], 'and the fragment check rejects with the same bytes' );
-    is( fragment_requested(), 'rejects/v1/css/fragment?profile=strict-1', 'its own profile' );
+    is(
+        fragment_requested(),
+        'rejects/v1/css/fragment?profile=strict-1&input=bytes',
+        'its own profile'
+    );
     is( requested(), 'rejects/v1/css/stylesheet', 'which the stylesheet comparison does not use' );
     is_deeply(
         [ sort grep { !/^(?:operation|primary|role|implementation|result):/ } @counted ],
@@ -1008,6 +1017,8 @@ S2
             local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
             is( $clean->($css),      $expected, "$name: Perl result" );
             is( fragment_received(), $sent,     "$name: the fragment check gets the same bytes" );
+            my $mode = $characters ? 'characters' : 'bytes';
+            is( fragment_requested(), "echo/v1/css/fragment?input=$mode", "$name: mode sent" );
             is_deeply( [ grep { $_->{operation} =~ /_fragment$/ } records() ],
                 [], "$name: exact, with URLs rewritten only where Perl's are" );
         }

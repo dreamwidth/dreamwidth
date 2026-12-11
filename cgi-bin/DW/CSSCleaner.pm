@@ -133,6 +133,7 @@ sub _perl_tags {
 #
 #   declarations - css is a declaration list, not a stylesheet
 #   fragment     - css gets the service's fragment check, which parses nothing
+#   fragment_input - whether Perl was given bytes or characters
 #   profile      - the service profile to ask for, instead of its default
 sub rust_outcome {
     my ( $config, $css, $finish, %opts ) = @_;
@@ -149,7 +150,11 @@ sub rust_outcome {
         : expected_revision($config);
     my %got     = ( expected_revision => $expected );
     my $outcome = eval {
-        my $reply = $clean->( $config->{rust_url}, $css, profile => $opts{profile} );
+        my $reply = $clean->(
+            $config->{rust_url}, $css,
+            profile => $opts{profile},
+            input   => $opts{fragment_input}
+        );
         @got{qw( status revision profile )} = @$reply{qw( status revision profile )};
 
         return { %got, ok => 0, error => $reply->{error}, tags => ['rust_result:error'] }
@@ -170,7 +175,7 @@ sub rust_outcome {
         return {
             %got,
             ok           => 1,
-            body         => $finish->( $reply->{body} ),
+            body         => $finish->( $reply->{body}, $reply->{result} ),
             content_type => $CONTENT_TYPE{rust},
             tags         => \@tags,
         };
@@ -374,23 +379,27 @@ sub _shadow {
     }
 
     my $rust = sub {
-        my $finish = sub {
-            my ($body) = @_;
+        my $characters = utf8::is_utf8($css);
+        my $finish     = sub {
+            my ( $body, $fragment_result ) = @_;
 
-            # Rewrite in the form the Perl cleaner's output has. The fragment
-            # check returns what it was sent, so that is decoded without
-            # replacing anything Perl's characters can hold.
-            if ( utf8::is_utf8($css) ) {
-                if   ( $opts{fragment} ) { utf8::decode($body) }
-                else                     { $body = Encode::decode( 'UTF-8', $body ) }
+            # A rejection is a UTF-8 diagnostic even if the input was bytes.
+            if ( $opts{fragment} ) {
+                if ( $characters || $fragment_result eq 'reject' ) {
+                    die "invalid UTF-8 in fragment response\n" unless utf8::decode($body);
+                }
+            }
+            elsif ($characters) {
+                $body = Encode::decode( 'UTF-8', $body );
             }
             return _bytes( $opts{rewrite_urls} ? _rewrite_urls($body) : $body );
         };
         my $outcome = rust_outcome(
             $rollout->config, $input, $finish,
-            declarations => $opts{declarations},
-            fragment     => $opts{fragment},
-            profile      => $profile
+            declarations   => $opts{declarations},
+            fragment       => $opts{fragment},
+            fragment_input => $characters ? 'characters' : 'bytes',
+            profile        => $profile
         );
 
         # nothing is served over HTTP here
@@ -472,7 +481,7 @@ sub clean_declarations {
 
 sub clean_fragment {
     my ( $url, $css, %opts ) = @_;
-    return _clean( $url, 'fragment', $css, $opts{profile} );
+    return _clean( $url, 'fragment', $css, $opts{profile}, $opts{input} // 'bytes' );
 }
 
 # What a fragment response says was done, or nothing if it does not say it in a
@@ -489,11 +498,14 @@ sub _fragment_verdict {
 }
 
 sub _clean {
-    my ( $url, $kind, $css, $wanted ) = @_;
+    my ( $url, $kind, $css, $wanted, $input ) = @_;
 
     ( my $base = $url // '' ) =~ s!/+$!!;
-    my $query    = defined $wanted ? '?profile=' . uri_escape_utf8($wanted) : '';
     my $fragment = $kind eq 'fragment';
+    my @params;
+    push @params, 'profile=' . uri_escape_utf8($wanted) if defined $wanted;
+    push @params, 'input=' . uri_escape_utf8($input)    if $fragment;
+    my $query = @params ? '?' . join( '&', @params ) : '';
 
     # Not LJ::get_useragent: its default agent refuses private addresses, which
     # is where this service lives.
@@ -543,6 +555,9 @@ sub _clean {
     }
     elsif ( $fragment && !( %verdict = _fragment_verdict($res) ) ) {
         $problem = 'no fragment result';
+    }
+    elsif ( $fragment && ( $res->header('X-DW-CSS-Fragment-Input') // '' ) ne $input ) {
+        $problem = 'unexpected fragment input mode';
     }
 
     # when it can't connect, LWP makes up a response of its own
