@@ -255,7 +255,7 @@ ul.entry-management-links {
 #comments .comment { // Doesn't affect the comment on a reply page
   min-width: 28em;
   @media #{$small-only} {
-    min-width: 75vw;
+    min-width: 0; // Any minimum would push indented comments off the screen.
   }
 
   .edittime {
@@ -304,6 +304,21 @@ ul.entry-management-links {
           object-position: left;
         }
       }
+    }
+  }
+}
+
+// Phones can't fit 25px for every level of a deep thread, so stop indenting after
+// depth 5. !important is needed to beat the inline margin set by the siteviews
+// layout.
+@media #{$small-only} {
+  #comments .comment-thread > .dwexpcomment {
+    margin-left: 100px !important;
+  }
+
+  @for $depth from 1 through 4 {
+    #comments .comment-depth-#{$depth} > .dwexpcomment {
+      margin-left: ($depth - 1) * 25px !important;
     }
   }
 }
@@ -384,6 +399,10 @@ ul.entry-management-links {
 // Single-line collapsed comments -- more rightward slop, but easier to track
 .comment-wrapper.partial {
   white-space: nowrap;
+  @media #{$small-only} {
+    white-space: normal; // A single line would be wider than a phone screen.
+  }
+
   .comment-title {
     font-size: 1em;
     display: inline;
