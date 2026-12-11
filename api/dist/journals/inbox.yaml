@@ -1,5 +1,5 @@
 paths:
-  /users/{username}/inbox/items/{item_id}:
+  /journals/{username}/inbox/items/{item_id}:
     parameters:
       - in: path
         name: username

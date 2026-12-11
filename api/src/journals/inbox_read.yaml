@@ -1,6 +1,6 @@
 ---
 paths:
-  /users/{username}/inbox/items/{item_id}:
+  /journals/{username}/inbox/items/{item_id}/read:
     parameters:
       - in: path
         name: username
@@ -16,32 +16,33 @@ paths:
         required: true
         schema:
           type: integer
-    get:
-      description: Returns one inbox item with its full text. Does not mark it read.
+    put:
+      description: Marks one inbox item read or unread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_read]
+              properties:
+                is_read:
+                  type: boolean
       responses:
         200:
-          description: The item, its plain text body, and what it replies to.
+          description: The confirmed read state and the folder list.
           content:
             application/json:
               schema:
                 type: object
-                required: [item, body]
+                required: [is_read]
                 properties:
-                  item:
-                    $ref: ../components/schemas/inbox_item.yaml
-                  body:
-                    # no type, so that both strings and null validate
-                    nullable: true
-                    description: Plain text, or null when there is none to give.
-                  context:
-                    type: object
-                    properties:
-                      title:
-                        type: string
-                      author:
-                        type: string
-                      text:
-                        type: string
+                  is_read:
+                    type: boolean
+                  folders:
+                    $ref: ../components/schemas/inbox_folders.yaml
+        400:
+          $ref: ../components/errors/400.yaml
         401:
           $ref: ../components/errors/401.yaml
         403:

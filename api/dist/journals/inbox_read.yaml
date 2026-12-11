@@ -1,5 +1,5 @@
 paths:
-  /users/{username}/inbox:
+  /journals/{username}/inbox/items/{item_id}/read:
     parameters:
       - in: path
         name: username
@@ -7,64 +7,37 @@ paths:
         required: true
         schema:
           type: string
-    get:
-      description: Lists your notification inbox, newest first.
-      parameters:
-        - in: query
-          name: folder
-          description: '"all" (the default), "unread", or the id of another folder from
-            the folders list.'
-          schema:
-            type: string
-        - in: query
-          name: cursor
-          description: The next_cursor of the previous page of the same folder.
-          schema:
-            type: string
-            pattern: ^\d+\.\d+$
+      - in: path
+        name: item_id
+        description: An inbox item id.
+        required: true
+        schema:
+          type: integer
+    put:
+      description: Marks one inbox item read or unread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - is_read
+              properties:
+                is_read:
+                  type: boolean
       responses:
         "200":
-          description: One page of items and the folder list.
+          description: The confirmed read state and the folder list.
           content:
             application/json:
               schema:
                 type: object
                 required:
-                  - items
-                  - folders
+                  - is_read
                 properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      required:
-                        - id
-                        - type
-                        - created_at
-                        - is_read
-                        - title
-                      properties:
-                        id:
-                          type: string
-                        type:
-                          type: string
-                        created_at:
-                          type: integer
-                          description: Unix time in seconds.
-                        is_read:
-                          type: boolean
-                        title:
-                          type: string
-                        summary:
-                          type: string
-                        url:
-                          type: string
-                        actor:
-                          type: string
-                        journal:
-                          type: string
-                  next_cursor:
-                    type: string
+                  is_read:
+                    type: boolean
                   folders:
                     type: array
                     description: Every folder, in display order.
@@ -112,6 +85,11 @@ paths:
               schema: *a1
         "404":
           description: Username specified does not exist.
+          content:
+            application/json:
+              schema: *a1
+        "410":
+          description: The item is no longer in the inbox.
           content:
             application/json:
               schema: *a1

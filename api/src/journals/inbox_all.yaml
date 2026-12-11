@@ -1,6 +1,6 @@
 ---
 paths:
-  /users/{username}/inbox:
+  /journals/{username}/inbox:
     parameters:
       - in: path
         name: username

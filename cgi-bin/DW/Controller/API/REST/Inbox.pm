@@ -24,9 +24,9 @@ use JSON;
 use DW::Controller::API::REST;
 use DW::Inbox::API;
 
-DW::Controller::API::REST->path( 'inbox/inbox.yaml', 1, { get => \&list_items } );
-DW::Controller::API::REST->path( 'inbox/item.yaml',  1, { get => \&get_item } );
-DW::Controller::API::REST->path( 'inbox/read.yaml',  1, { put => \&set_read } );
+DW::Controller::API::REST->path( 'journals/inbox_all.yaml',  1, { get => \&list_items } );
+DW::Controller::API::REST->path( 'journals/inbox.yaml',      1, { get => \&get_item } );
+DW::Controller::API::REST->path( 'journals/inbox_read.yaml', 1, { put => \&set_read } );
 
 # The inbox of the account named in the path, which must be the one that owns
 # the API key. Returns ( $inbox ), or ( undef, $error_status ).

@@ -30,7 +30,7 @@ my ( $u,     $key )       = api_user();
 my ( $other, $other_key ) = api_user();
 my $author = temp_user();
 
-my $inbox_path = '/users/' . $u->user . '/inbox';
+my $inbox_path = '/journals/' . $u->user . '/inbox';
 
 # Reload what an API request may have changed or must not serve from cache.
 sub reset_caches {
@@ -83,7 +83,7 @@ subtest 'credentials and ownership' => sub {
     ok( !$body->{item}{is_read}, 'and the item is still unread' );
 
     # naming your own account doesn't reach someone else's item ids
-    my $own_path = '/users/' . $other->user . '/inbox';
+    my $own_path = '/journals/' . $other->user . '/inbox';
     my ( undef, $list ) = request( GET => $own_path, key => $other_key );
     is_deeply( $list->{items}, [], "another account sees none of these items" );
     ($res) = request( GET => "$own_path/items/$comment_id", key => $other_key );
