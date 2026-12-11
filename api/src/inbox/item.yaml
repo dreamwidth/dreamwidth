@@ -1,0 +1,52 @@
+---
+paths:
+  /inbox/items/{item_id}:
+    parameters:
+      - in: path
+        name: item_id
+        description: An inbox item id.
+        required: true
+        schema:
+          type: integer
+    get:
+      description: Returns one inbox item with its full text. Does not mark it read.
+      responses:
+        200:
+          description: The item, its plain text body, and what it replies to.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, body]
+                properties:
+                  item:
+                    $ref: ../components/schemas/inbox_item.yaml
+                  body:
+                    # no type, so that both strings and null validate
+                    nullable: true
+                    description: Plain text, or null when there is none to give.
+                  context:
+                    type: object
+                    properties:
+                      title:
+                        type: string
+                      author:
+                        type: string
+                      text:
+                        type: string
+        401:
+          $ref: ../components/errors/401.yaml
+        403:
+          description: This account has no notification inbox.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/error.yaml
+        410:
+          description: The item is no longer in the inbox.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/error.yaml
+        500:
+          $ref: ../components/errors/500.yaml
