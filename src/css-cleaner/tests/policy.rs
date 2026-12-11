@@ -199,6 +199,18 @@ fn recovery_keeps_the_declarations_around_an_invalid_one() {
 }
 
 #[test]
+fn recovery_keeps_valid_declarations_in_a_keyframe() {
+    let malformed =
+        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; *zoom: 1; opacity: .75 } }";
+    let valid =
+        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; opacity: .75 } }";
+    let expected = clean(valid);
+    assert!(expected.contains("margin-left: 32px"), "{expected}");
+    assert!(expected.contains("opacity:"), "{expected}");
+    assert_eq!(clean(malformed), expected);
+}
+
+#[test]
 fn does_not_rewrite_into_newer_syntax() {
     let output = clean(
         r#"

@@ -43,7 +43,7 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 # Sites running a service with another revision, which includes one with an
 # edited default profile, set rust_revision in the rollout config.
 our $DEFAULT_REVISION =
-      'css-3+lightningcss-1.0.0-alpha.72+dw.1+extcss+'
+      'css-3+lightningcss-1.0.0-alpha.72+dw.2+extcss+'
     . 'ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a';
 
 # Seconds allowed for the whole exchange with the service.

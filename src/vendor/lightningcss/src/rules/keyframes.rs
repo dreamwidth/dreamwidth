@@ -380,15 +380,17 @@ impl<'i> ToCss for Keyframe<'i> {
   }
 }
 
-pub(crate) struct KeyframeListParser;
+pub(crate) struct KeyframeListParser<'a, 'i> {
+  pub options: &'a ParserOptions<'i>,
+}
 
-impl<'a, 'i> AtRuleParser<'i> for KeyframeListParser {
+impl<'i> AtRuleParser<'i> for KeyframeListParser<'_, 'i> {
   type Prelude = ();
   type AtRule = Keyframe<'i>;
   type Error = ParserError<'i>;
 }
 
-impl<'a, 'i> QualifiedRuleParser<'i> for KeyframeListParser {
+impl<'i> QualifiedRuleParser<'i> for KeyframeListParser<'_, 'i> {
   type Prelude = Vec<KeyframeSelector>;
   type QualifiedRule = Keyframe<'i>;
   type Error = ParserError<'i>;
@@ -406,21 +408,19 @@ impl<'a, 'i> QualifiedRuleParser<'i> for KeyframeListParser {
     _: &ParserState,
     input: &mut Parser<'i, 't>,
   ) -> Result<Self::QualifiedRule, ParseError<'i, ParserError<'i>>> {
-    // For now there are no options that apply within @keyframes
-    let options = ParserOptions::default();
     Ok(Keyframe {
       selectors,
-      declarations: DeclarationBlock::parse(input, &options)?,
+      declarations: DeclarationBlock::parse(input, self.options)?,
     })
   }
 }
 
-impl<'i> DeclarationParser<'i> for KeyframeListParser {
+impl<'i> DeclarationParser<'i> for KeyframeListParser<'_, 'i> {
   type Declaration = Keyframe<'i>;
   type Error = ParserError<'i>;
 }
 
-impl<'i> RuleBodyItemParser<'i, Keyframe<'i>, ParserError<'i>> for KeyframeListParser {
+impl<'i> RuleBodyItemParser<'i, Keyframe<'i>, ParserError<'i>> for KeyframeListParser<'_, 'i> {
   fn parse_qualified(&self) -> bool {
     true
   }

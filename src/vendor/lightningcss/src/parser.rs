@@ -875,7 +875,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Ok(())
       }
       AtRulePrelude::Keyframes(name, vendor_prefix) => {
-        let mut parser = KeyframeListParser;
+        let mut parser = KeyframeListParser { options: self.options };
         let iter = RuleBodyParser::new(input, &mut parser);
         self.rules.0.push(CssRule::Keyframes(KeyframesRule {
           name,

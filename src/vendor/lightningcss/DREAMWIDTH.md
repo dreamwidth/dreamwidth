@@ -1,7 +1,7 @@
 # Lightning CSS, patched
 
 A copy of the [Lightning CSS](https://github.com/parcel-bundler/lightningcss)
-crate with one change, used by `dw-css-cleaner` through the `[patch.crates-io]`
+crate with local error-recovery fixes, used by `dw-css-cleaner` through the `[patch.crates-io]`
 entry in [`src/Cargo.toml`](../../Cargo.toml). It is third-party code under the
 Mozilla Public License 2.0 ([`LICENSE`](LICENSE)), not the license of the rest of
 Dreamwidth.
@@ -17,10 +17,10 @@ Dreamwidth.
 Copied from the package: `Cargo.toml`, `LICENSE` and all of `src/`, which is what
 building it needs. Everything else in the package (tests, benches, examples, the
 Node and CLI wrappers and the website) is left out, so some targets `Cargo.toml`
-names are not here. Apart from the change below the copied files are as
+names are not here. Apart from the changes below the copied files are as
 published; don't reformat them.
 
-## The change
+## Changes
 
 When an item in a style rule's block failed to parse, the release also dropped
 the valid declarations before it in that block. For example,
@@ -40,6 +40,11 @@ still collected and reported as before.
            } else {
              if iter.parser.options.error_recovery {
 ```
+
+`NestedRuleParser` also passes the stylesheet's parser options to
+`KeyframeListParser` in `src/rules/keyframes.rs`. This lets keyframe declarations
+use the existing recovery behavior in `DeclarationBlock::parse`, so one
+malformed declaration can be skipped without discarding the keyframe.
 
 ## Changing it
 

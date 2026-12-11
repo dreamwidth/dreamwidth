@@ -200,10 +200,8 @@ Shadow calls (`rust_primary_pct` 0) serve only Perl output.
 
 ### Known limitations
 
-These remain in the pinned Lightning CSS:
+One limitation remains in the printer:
 
-- An invalid declaration in a keyframe can drop the entire keyframe, including
-  its valid declarations.
 - The `dppx` resolution unit is written as `x`, which browsers older than about
   2018 (Safari: 2022) don't read. Only setting browser targets avoids this.
 
