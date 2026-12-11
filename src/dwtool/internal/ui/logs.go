@@ -9,10 +9,10 @@ import (
 
 // logsState holds state for the log viewer.
 type logsState struct {
-	service  model.Service
-	logGroup string
-	prevView view // view to return to on esc
-	events   []model.LogEvent
+	service      model.Service
+	logGroup     string
+	prevView     view // view to return to on esc
+	events       []model.LogEvent
 	scrollOffset int
 	follow       bool // auto-scroll to bottom on new events
 	loading      bool

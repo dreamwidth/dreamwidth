@@ -22,6 +22,11 @@ import (
 
 func main() {
 	if len(os.Args) > 1 {
+		// Subcommands classify services by name; workers.json tells them
+		// which workers run their own image. The TUI and deploy-category
+		// load it themselves (with --workers-json).
+		_, _ = config.LoadWorkers("")
+
 		switch os.Args[1] {
 		case "log-scan":
 			runLogScan(os.Args[2:])

@@ -18,20 +18,20 @@ type DeployTarget struct {
 
 // Service represents an ECS service with its current state.
 type Service struct {
-	Name         string
-	Status       string
-	RunningCount int
-	DesiredCount int
-	PendingCount int
-	Deploying    bool // true when a rollout is in progress (multiple deployments)
-	ImageDigest  string // abbreviated sha256 digest
-	DeployedAt   time.Time
-	Group        string // "web", worker category, or "proxy"
-	Workflow     string // GitHub Actions workflow filename (primary)
-	WorkflowSvc  string // the "service" input value for the workflow
-	ImageBase    string // GHCR image base (e.g., ghcr.io/dreamwidth/web22)
+	Name          string
+	Status        string
+	RunningCount  int
+	DesiredCount  int
+	PendingCount  int
+	Deploying     bool   // true when a rollout is in progress (multiple deployments)
+	ImageDigest   string // abbreviated sha256 digest
+	DeployedAt    time.Time
+	Group         string         // "web", worker category, or "proxy"
+	Workflow      string         // GitHub Actions workflow filename (primary)
+	WorkflowSvc   string         // the "service" input value for the workflow
+	ImageBase     string         // GHCR image base (e.g., ghcr.io/dreamwidth/web22)
 	DeployTargets []DeployTarget // all available deploy sources (len > 1 means choice)
-	Deployments   []Deployment  // active deployments (PRIMARY + any in-progress)
+	Deployments   []Deployment   // active deployments (PRIMARY + any in-progress)
 }
 
 // Deployment represents an ECS deployment (part of a service's rollout history).
@@ -84,9 +84,9 @@ type TargetGroupWeight struct {
 type SQSQueue struct {
 	Name       string // display name (prefix stripped)
 	URL        string
-	Pending    int    // ApproximateNumberOfMessages
-	InFlight   int    // ApproximateNumberOfMessagesNotVisible
-	Delayed    int    // ApproximateNumberOfMessagesDelayed
+	Pending    int // ApproximateNumberOfMessages
+	InFlight   int // ApproximateNumberOfMessagesNotVisible
+	Delayed    int // ApproximateNumberOfMessagesDelayed
 	IsDLQ      bool
 	Throughput string // computed: "~N/min" or "-"
 }

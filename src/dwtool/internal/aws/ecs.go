@@ -274,6 +274,13 @@ func classifyService(name string) (group, workflow, workflowSvc, imageBase strin
 	// Workers: strip "worker-" prefix for the workflow service input
 	if strings.HasPrefix(svc, "worker-") {
 		workerName := strings.TrimPrefix(svc, "worker-")
+		// A worker with its own image (workers.json "image") deploys only
+		// digests of that image.
+		if image := config.WorkerImage(workerName); image != "" {
+			return "worker", config.WorkflowWorker22, workerName, image, []model.DeployTarget{
+				{Label: "image", Workflow: config.WorkflowWorker22, WorkflowSvc: workerName, ImageBase: image},
+			}
+		}
 		return "worker", config.WorkflowWorker, workerName, config.ImageBaseWorker, []model.DeployTarget{
 			{Label: "worker", Workflow: config.WorkflowWorker, WorkflowSvc: workerName, ImageBase: config.ImageBaseWorker},
 			{Label: "worker22", Workflow: config.WorkflowWorker22, WorkflowSvc: workerName, ImageBase: config.ImageBaseWorker22},
