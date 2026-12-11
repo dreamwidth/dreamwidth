@@ -40,7 +40,7 @@ Requires Node 18+. `npm test` fails if the checked-in bundle isn't what the
 sources and `package-lock.json` build.
 
 `npm run build` runs `build.js`: esbuild bundles `src/index.js` into an IIFE
-(`--target=es2018`), and the build script asks esbuild which packages ended up
+(`--target=es6`), and the build script asks esbuild which packages ended up
 with code in the output, including indirect dependencies, and copies each one's
 license file word for word into a comment at the top. It stops if a package has
 no license file. esbuild itself is a build tool and not part of the output.
