@@ -17,7 +17,14 @@ import { undo, redo } from "prosemirror-history";
 import { undoInputRule } from "prosemirror-inputrules";
 import { splitListItem, liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { goToNextCell, isInTable } from "prosemirror-tables";
-import { indent, outdent, inList, unjoinCut, exitCodeOnBlankLine } from "./commands.js";
+import {
+    indent,
+    outdent,
+    inList,
+    unjoinCut,
+    exitCodeOnBlankLine,
+    breakLine,
+} from "./commands.js";
 
 function tabCommand(schema, direction, listCommand) {
     return (state, dispatch) => {
@@ -49,7 +56,8 @@ export function buildKeymap(schema, commands, noMargins) {
         Enter: chainCommands(
             commands.editImage,
             exitCodeOnBlankLine(schema),
-            splitListItem(schema.nodes.list_item)
+            splitListItem(schema.nodes.list_item),
+            breakLine(schema)
         ),
         "Mod-[": takeKey(outdent(schema, noMargins)),
         "Mod-]": takeKey(indent(schema, noMargins)),

@@ -46,6 +46,7 @@ import {
     blockAlignment,
     setAlignment,
     listSelectedLines,
+    onSelectedLines,
     indent,
     outdent,
     currentTextStyle,
@@ -557,7 +558,8 @@ export function buildToolbar(schema, strings, pageOptions) {
         if (!currentView) return;
         const opt = blockChoices.find((o) => o.value == select.value);
         if (opt) {
-            setBlockType(opt.type, opt.attrs)(currentView.state, currentView.dispatch);
+            const command = onSelectedLines(setBlockType(opt.type, opt.attrs));
+            command(currentView.state, currentView.dispatch);
             currentView.focus();
         }
     });
@@ -705,7 +707,7 @@ export function buildToolbar(schema, strings, pageOptions) {
         name: "blockquote",
         title: strings.blockquote,
         html: ICONS.quote,
-        command: wrapIn(schema.nodes.blockquote),
+        command: onSelectedLines(wrapIn(schema.nodes.blockquote)),
     });
     if (!comment)
         addButton(group, {

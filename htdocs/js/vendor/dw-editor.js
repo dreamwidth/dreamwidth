@@ -14553,6 +14553,8 @@ var DWEditor = (() => {
       inline: true,
       group: "inline",
       selectable: false,
+      // Becomes a newline in a code block, and back, keeping the lines.
+      linebreakReplacement: true,
       parseDOM: [{ tag: "br", getAttrs: extraOf }],
       toDOM(node) {
         return ["br", withExtra({}, node.attrs.extra)];
@@ -15468,24 +15470,18 @@ var DWEditor = (() => {
     );
   }
   function spanSize(el) {
-    if (el.localName != "span")
-      return null;
-    if (!el.attributes.length)
-      return "";
-    if (el.attributes.length != 1 || !el.hasAttribute("style"))
-      return null;
+    if (el.localName != "span") return null;
+    if (!el.attributes.length) return "";
+    if (el.attributes.length != 1 || !el.hasAttribute("style")) return null;
     const style = textStyleFromCSS(el.getAttribute("style"));
-    if (!style || style.color || style.background)
-      return null;
+    if (!style || style.color || style.background) return null;
     return ABSOLUTE_SIZE.test(style.fontSize) ? style.fontSize : null;
   }
   function setsSize(el) {
     const style = el.getAttribute("style") || "";
-    if (/(?:^|;)\s*font\s*:/i.test(style))
-      return false;
+    if (/(?:^|;)\s*font\s*:/i.test(style)) return false;
     const size = getStyleProp(parseStyle(style) || [], "font-size");
-    if (size !== null)
-      return ABSOLUTE_SIZE.test(size);
+    if (size !== null) return ABSOLUTE_SIZE.test(size);
     return el.localName == "font" && /^[1-7]$/.test(el.getAttribute("size") || "");
   }
   function inheritsSize(el) {
@@ -15519,8 +15515,7 @@ var DWEditor = (() => {
         }
         pushSize(node, inner);
         if (own !== null) {
-          while (node.firstChild)
-            parent.insertBefore(node.firstChild, node);
+          while (node.firstChild) parent.insertBefore(node.firstChild, node);
           node.remove();
         }
       } else if (size && !isSpace(node)) {
@@ -15529,8 +15524,7 @@ var DWEditor = (() => {
           run2.setAttribute("style", "font-size: " + size + ";");
           parent.insertBefore(run2, node);
         }
-        while (run2.nextSibling != node)
-          run2.appendChild(run2.nextSibling);
+        while (run2.nextSibling != node) run2.appendChild(run2.nextSibling);
         run2.appendChild(node);
       }
     });
@@ -15543,8 +15537,7 @@ var DWEditor = (() => {
     el.replaceWith(box);
     box.appendChild(el);
     pushSize(box, "");
-    while (box.firstChild)
-      box.before(box.firstChild);
+    while (box.firstChild) box.before(box.firstChild);
     box.remove();
   }
   function visit(el) {
@@ -17088,6 +17081,57 @@ var DWEditor = (() => {
     }
     return { $from, $to };
   }
+  function onSelectedLines(command) {
+    return (state, dispatch) => {
+      if (!dispatch) return command(state);
+      const $end = endOfSelectedLines(state);
+      const split2 = splitSelectedLines(state, $end);
+      if (!split2 && $end == state.selection.$to) return command(state, dispatch);
+      const lines = split2 || state.tr;
+      mapSelectedLines(lines, state.selection, $end);
+      const { doc: doc3, selection } = lines;
+      return command(EditorState.create({ doc: doc3, selection }), (tr) => {
+        tr.steps.forEach((step) => lines.step(step));
+        lines.setSelection(Selection.fromJSON(lines.doc, tr.selection.toJSON()));
+        dispatch(lines.scrollIntoView());
+      });
+    };
+  }
+  function breakLine(schema2) {
+    const { doc: doc3, list_item, cut, paragraph, hard_break } = schema2.nodes;
+    return (state, dispatch) => {
+      const { selection } = state;
+      const { $from, empty: empty2 } = selection;
+      const block = $from.parent;
+      if (!(selection instanceof TextSelection) || !canSplitLines(block, schema2)) return false;
+      if (!$from.sameParent(selection.$to)) return false;
+      const wrapper = $from.node(-1);
+      if (wrapper.type == list_item) return false;
+      const canLeave = wrapper.type != doc3 && wrapper.type != cut && !wrapper.type.spec.tableRole;
+      if (canLeave && empty2 && !block.content.size) return false;
+      const last = block.childCount - 1;
+      const blank = (i2) => {
+        const { type, attrs, marks: marks2 } = block.child(i2);
+        return type == hard_break && !attrs.extra && !marks2.some((m) => m.type.name.startsWith("html_mark"));
+      };
+      if (canLeave && empty2 && $from.parentOffset == block.content.size && $from.index(-1) == wrapper.childCount - 1 && last >= 1 && blank(last) && blank(last - 1)) {
+        const after = $from.indexAfter(-2);
+        if ($from.node(-2).canReplaceWith(after, after, paragraph)) {
+          if (dispatch) {
+            const tr = state.tr.delete($from.pos - 2, $from.pos);
+            const pos = tr.mapping.map($from.after(-1));
+            tr.insert(pos, paragraph.create());
+            tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+            dispatch(tr.scrollIntoView());
+          }
+          return true;
+        }
+      }
+      if (dispatch)
+        dispatch(state.tr.replaceSelectionWith(hard_break.create()).scrollIntoView());
+      return true;
+    };
+  }
   function canSplitListStart(state, range) {
     const { schema: schema2, selection } = state;
     const { $from } = selection;
@@ -17233,13 +17277,14 @@ var DWEditor = (() => {
   }
   function indent(schema2, noMargins) {
     const sink = sinkListItem(schema2.nodes.list_item);
+    const addMargin = (state, dispatch) => updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
+      const px = marginPx(current);
+      return px == null ? void 0 : px + INDENT_STEP + "px";
+    });
     return (state, dispatch) => {
       if (inList(state, schema2)) return sink(state, dispatch);
       if (noMargins && noMargins()) return false;
-      return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
-        const px = marginPx(current);
-        return px == null ? void 0 : px + INDENT_STEP + "px";
-      });
+      return onSelectedLines(addMargin)(state, dispatch);
     };
   }
   function outdent(schema2, noMargins) {
@@ -17249,13 +17294,16 @@ var DWEditor = (() => {
       if (!px) return void 0;
       return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;
     });
-    return (state, dispatch) => {
-      if (inList(state, schema2)) return liftItem(state, dispatch);
-      if (!(noMargins && noMargins()) && unmargin(state, dispatch)) return true;
+    const liftOut = (state, dispatch) => {
       const { $from, $to } = state.selection;
       const range = $from.blockRange($to);
       if (range && range.parent.type == schema2.nodes.cut) return false;
       return lift2(state, dispatch);
+    };
+    return (state, dispatch) => {
+      if (inList(state, schema2)) return liftItem(state, dispatch);
+      if (!(noMargins && noMargins()) && onSelectedLines(unmargin)(state, dispatch)) return true;
+      return onSelectedLines(liftOut)(state, dispatch);
     };
   }
   var NO_STYLE = { color: null, background: null, fontSize: null };
@@ -17379,7 +17427,7 @@ var DWEditor = (() => {
       const end = $from.end();
       const lead = inOne && $from.pos > start;
       const tail = inOne && !empty2 && $to.pos < end;
-      if (!lead) return wrap2(state, dispatch);
+      if (!lead) return (empty2 ? wrap2 : onSelectedLines(wrap2))(state, dispatch);
       const $para = state.doc.resolve($from.before());
       if (!$para.parent.canReplaceWith($para.index(), $para.index(), schema2.nodes.cut))
         return false;
@@ -17869,8 +17917,27 @@ var DWEditor = (() => {
       return tr;
     });
   }
+  function onAnyLine(rule, schema2) {
+    const match = new RegExp(rule.match.source.replace("^", "(?:^|\uFFFC)"));
+    return new InputRule(match, (state, found2, start, end) => {
+      const afterBreak = found2[0][0] == "\uFFFC";
+      if (afterBreak && state.doc.nodeAt(start).type != schema2.nodes.hard_break) return null;
+      if (!canSplitLines(state.selection.$from.parent, schema2))
+        return afterBreak ? null : rule.handler(state, found2, start, end);
+      let tr = null;
+      onSelectedLines((lines, dispatch) => {
+        if (!dispatch) return true;
+        const { to, $from } = lines.selection;
+        const text = [found2[0].slice(afterBreak ? 1 : 0), ...found2.slice(1)];
+        const change = rule.handler(lines, text, $from.start(), to);
+        if (change) dispatch(change);
+        return !!change;
+      })(state, (change) => tr = change);
+      return tr;
+    });
+  }
   function buildInputRules(schema2) {
-    const rules = [
+    const lineRules = [
       wrappingInputRule(/^\s*>\s$/, schema2.nodes.blockquote),
       wrappingInputRule(
         /^(\d+)\.\s$/,
@@ -17882,7 +17949,10 @@ var DWEditor = (() => {
       textblockTypeInputRule(/^```$/, schema2.nodes.code_block),
       textblockTypeInputRule(/^(#{1,4})\s$/, schema2.nodes.heading, (match) => ({
         level: match[1].length
-      })),
+      }))
+    ].map((rule) => onAnyLine(rule, schema2));
+    const rules = [
+      ...lineRules,
       markInputRule(/(\*\*([^*\s][^*]*[^*\s]|[^*\s])\*\*)$/, schema2.marks.strong),
       markInputRule(/(?:^|[^*])(\*([^*\s][^*]*[^*\s]|[^*\s])\*)$/, schema2.marks.em),
       markInputRule(/(`([^`]+)`)$/, schema2.marks.code)
@@ -17913,7 +17983,8 @@ var DWEditor = (() => {
       Enter: chainCommands(
         commands.editImage,
         exitCodeOnBlankLine(schema2),
-        splitListItem(schema2.nodes.list_item)
+        splitListItem(schema2.nodes.list_item),
+        breakLine(schema2)
       ),
       "Mod-[": takeKey(outdent(schema2, noMargins)),
       "Mod-]": takeKey(indent(schema2, noMargins)),
@@ -19577,7 +19648,8 @@ var DWEditor = (() => {
       if (!currentView) return;
       const opt = blockChoices.find((o) => o.value == select.value);
       if (opt) {
-        setBlockType2(opt.type, opt.attrs)(currentView.state, currentView.dispatch);
+        const command = onSelectedLines(setBlockType2(opt.type, opt.attrs));
+        command(currentView.state, currentView.dispatch);
         currentView.focus();
       }
     });
@@ -19714,7 +19786,7 @@ var DWEditor = (() => {
       name: "blockquote",
       title: strings.blockquote,
       html: ICONS.quote,
-      command: wrapIn(schema2.nodes.blockquote)
+      command: onSelectedLines(wrapIn(schema2.nodes.blockquote))
     });
     if (!comment)
       addButton(group, {

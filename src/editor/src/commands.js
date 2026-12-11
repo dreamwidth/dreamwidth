@@ -17,7 +17,14 @@
 import { lift, wrapIn } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
-import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
+import {
+    AllSelection,
+    TextSelection,
+    Selection,
+    EditorState,
+    Plugin,
+    PluginKey,
+} from "prosemirror-state";
 import { Mark } from "prosemirror-model";
 import { CellSelection } from "prosemirror-tables";
 import {
@@ -35,7 +42,7 @@ const TEXT_BLOCKS = ["paragraph", "heading", "html_textblock"];
 // One indent step, the same as the old editor's.
 const INDENT_STEP = 40;
 
-function canSplitLines(node, schema) {
+export function canSplitLines(node, schema) {
     return node.type == schema.nodes.paragraph || node.type == schema.nodes.html_textblock;
 }
 
@@ -132,6 +139,75 @@ function mapSelectedLines(tr, selection, $end) {
         tr.setSelection(new TextSelection(forward ? $from : $textEnd, forward ? $textEnd : $from));
     }
     return { $from, $to };
+}
+
+// Run a block command on just the selected lines of <br>-joined text, giving
+// them blocks of their own first, as one change.
+export function onSelectedLines(command) {
+    return (state, dispatch) => {
+        if (!dispatch) return command(state);
+        const $end = endOfSelectedLines(state);
+        const split = splitSelectedLines(state, $end);
+        // A selection ending at the start of the next block leaves it out.
+        if (!split && $end == state.selection.$to) return command(state, dispatch);
+        const lines = split || state.tr;
+        mapSelectedLines(lines, state.selection, $end);
+        const { doc, selection } = lines;
+        return command(EditorState.create({ doc, selection }), (tr) => {
+            tr.steps.forEach((step) => lines.step(step));
+            lines.setSelection(Selection.fromJSON(lines.doc, tr.selection.toJSON()));
+            dispatch(lines.scrollIntoView());
+        });
+    };
+}
+
+// Enter is a line break, as in the old editor, so lines don't get paragraph
+// spacing. Lists, headings and code blocks keep their own Enter (this returns
+// false there).
+export function breakLine(schema) {
+    const { doc, list_item, cut, paragraph, hard_break } = schema.nodes;
+    return (state, dispatch) => {
+        const { selection } = state;
+        const { $from, empty } = selection;
+        const block = $from.parent;
+        if (!(selection instanceof TextSelection) || !canSplitLines(block, schema)) return false;
+        // Across blocks, the default removes the selection and splits.
+        if (!$from.sameParent(selection.$to)) return false;
+        const wrapper = $from.node(-1);
+        if (wrapper.type == list_item) return false;
+        // Enter never leaves a cut, which would put its hidden text on show.
+        const canLeave = wrapper.type != doc && wrapper.type != cut && !wrapper.type.spec.tableRole;
+        // On an empty paragraph in a quote or the like, the default lifts it out.
+        if (canLeave && empty && !block.content.size) return false;
+
+        // A second blank line at the end of a quote leaves it.
+        const last = block.childCount - 1;
+        // A break in markup such as <a name> is not dropped with the blank line.
+        const blank = (i) => {
+            const { type, attrs, marks } = block.child(i);
+            return type == hard_break && !attrs.extra &&
+                !marks.some((m) => m.type.name.startsWith("html_mark"));
+        };
+        if (
+            canLeave && empty && $from.parentOffset == block.content.size &&
+            $from.index(-1) == wrapper.childCount - 1 && last >= 1 && blank(last) && blank(last - 1)
+        ) {
+            const after = $from.indexAfter(-2);
+            if ($from.node(-2).canReplaceWith(after, after, paragraph)) {
+                if (dispatch) {
+                    const tr = state.tr.delete($from.pos - 2, $from.pos);
+                    const pos = tr.mapping.map($from.after(-1));
+                    tr.insert(pos, paragraph.create());
+                    tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+                    dispatch(tr.scrollIntoView());
+                }
+                return true;
+            }
+        }
+        if (dispatch)
+            dispatch(state.tr.replaceSelectionWith(hard_break.create()).scrollIntoView());
+        return true;
+    };
 }
 
 // ProseMirror won't nest the first block of the first list item. A break
@@ -327,13 +403,15 @@ export function inList(state, schema) {
 // is true where margins can't be used (comments, whose cleaner strips them).
 export function indent(schema, noMargins) {
     const sink = sinkListItem(schema.nodes.list_item);
-    return (state, dispatch) => {
-        if (inList(state, schema)) return sink(state, dispatch);
-        if (noMargins && noMargins()) return false;
-        return updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
+    const addMargin = (state, dispatch) =>
+        updateBlockStyle(state.tr, dispatch, "margin-left", (current) => {
             const px = marginPx(current);
             return px == null ? undefined : px + INDENT_STEP + "px";
         });
+    return (state, dispatch) => {
+        if (inList(state, schema)) return sink(state, dispatch);
+        if (noMargins && noMargins()) return false;
+        return onSelectedLines(addMargin)(state, dispatch);
     };
 }
 
@@ -348,13 +426,17 @@ export function outdent(schema, noMargins) {
             if (!px) return undefined;
             return px - INDENT_STEP > 0 ? px - INDENT_STEP + "px" : null;
         });
-    return (state, dispatch) => {
-        if (inList(state, schema)) return liftItem(state, dispatch);
-        if (!(noMargins && noMargins()) && unmargin(state, dispatch)) return true;
+    // Checks the selection it is given, after any trimming to lines.
+    const liftOut = (state, dispatch) => {
         const { $from, $to } = state.selection;
         const range = $from.blockRange($to);
         if (range && range.parent.type == schema.nodes.cut) return false;
         return lift(state, dispatch);
+    };
+    return (state, dispatch) => {
+        if (inList(state, schema)) return liftItem(state, dispatch);
+        if (!(noMargins && noMargins()) && onSelectedLines(unmargin)(state, dispatch)) return true;
+        return onSelectedLines(liftOut)(state, dispatch);
     };
 }
 
@@ -525,7 +607,9 @@ export function insertCut(schema) {
         const end = $from.end();
         const lead = inOne && $from.pos > start;
         const tail = inOne && !empty && $to.pos < end;
-        if (!lead) return wrap(state, dispatch);
+        // Selected lines go behind the cut without the rest of their paragraph.
+        // A bare cursor at the start cuts from there on: the whole paragraph.
+        if (!lead) return (empty ? wrap : onSelectedLines(wrap))(state, dispatch);
         // A cut can only go where a block can.
         const $para = state.doc.resolve($from.before());
         if (!$para.parent.canReplaceWith($para.index(), $para.index(), schema.nodes.cut))

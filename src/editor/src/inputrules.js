@@ -20,6 +20,8 @@ import {
     textblockTypeInputRule,
     InputRule,
 } from "prosemirror-inputrules";
+import { EditorState } from "prosemirror-state";
+import { onSelectedLines, canSplitLines } from "./commands.js";
 
 // Apply a mark to the text matched by group 2, deleting the delimiters
 // (the classic markInputRule helper).
@@ -48,8 +50,33 @@ function markInputRule(regexp, markType) {
     });
 }
 
+// A rule for the start of a block, also run at the start of any line in it.
+// The line it applies to gets a block of its own first.
+function onAnyLine(rule, schema) {
+    // A line break reads as U+FFFC in the text rules match against.
+    const match = new RegExp(rule.match.source.replace("^", "(?:^|\ufffc)"));
+    return new InputRule(match, (state, found, start, end) => {
+        const afterBreak = found[0][0] == "\ufffc";
+        // Other inline nodes read the same way.
+        if (afterBreak && state.doc.nodeAt(start).type != schema.nodes.hard_break) return null;
+        // A heading's lines can't be taken apart.
+        if (!canSplitLines(state.selection.$from.parent, schema))
+            return afterBreak ? null : rule.handler(state, found, start, end);
+        let tr = null;
+        onSelectedLines((lines, dispatch) => {
+            if (!dispatch) return true;
+            const { to, $from } = lines.selection;
+            const text = [found[0].slice(afterBreak ? 1 : 0), ...found.slice(1)];
+            const change = rule.handler(lines, text, $from.start(), to);
+            if (change) dispatch(change);
+            return !!change;
+        })(state, (change) => (tr = change));
+        return tr;
+    });
+}
+
 export function buildInputRules(schema) {
-    const rules = [
+    const lineRules = [
         wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
         wrappingInputRule(
             /^(\d+)\.\s$/,
@@ -62,6 +89,9 @@ export function buildInputRules(schema) {
         textblockTypeInputRule(/^(#{1,4})\s$/, schema.nodes.heading, (match) => ({
             level: match[1].length,
         })),
+    ].map((rule) => onAnyLine(rule, schema));
+    const rules = [
+        ...lineRules,
         markInputRule(/(\*\*([^*\s][^*]*[^*\s]|[^*\s])\*\*)$/, schema.marks.strong),
         markInputRule(/(?:^|[^*])(\*([^*\s][^*]*[^*\s]|[^*\s])\*)$/, schema.marks.em),
         markInputRule(/(`([^`]+)`)$/, schema.marks.code),

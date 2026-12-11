@@ -515,6 +515,8 @@ const nodes = {
         inline: true,
         group: "inline",
         selectable: false,
+        // Becomes a newline in a code block, and back, keeping the lines.
+        linebreakReplacement: true,
         parseDOM: [{ tag: "br", getAttrs: extraOf }],
         toDOM(node) {
             return ["br", withExtra({}, node.attrs.extra)];

@@ -238,7 +238,7 @@ test("Enter edits a selected image and is left alone elsewhere", async () => {
         view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
         keydown(view, "Enter");
         assert.equal(dialog(), null);
-        assert.equal(view.state.doc.child(0).textContent, "be", "the paragraph was split");
+        assert.equal(view.state.doc.child(0).child(1).type.name, "hard_break", "a line break");
     });
 });
 

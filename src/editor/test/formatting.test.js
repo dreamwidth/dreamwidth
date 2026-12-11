@@ -16,6 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { history, undo } from "prosemirror-history";
+import { setBlockType, wrapIn } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
 import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
 import { addRowAfter, mergeCells, CellSelection } from "prosemirror-tables";
@@ -31,6 +32,9 @@ import {
     insertTable,
     blockAlignment,
     exitCodeOnBlankLine,
+    breakLine,
+    insertCut,
+    onSelectedLines,
 } from "../src/commands.js";
 
 function assertSurvives(html, message) {
@@ -733,4 +737,88 @@ test("Enter elsewhere in a code block still adds a line", () => {
     assert.equal(command(cursorAfter(stateFor("<pre>code</pre>"), "code")), false, "no blank line");
     assert.equal(command(cursorAfter(stateFor("<pre>a\n\nb</pre>"), "a\n")), false, "not the last line");
     assert.equal(command(cursorAfter(stateFor("<p>text\n</p>"), "text")), false, "not a code block");
+});
+
+test("Enter is a line break, leaving a quote only after a blank line, and never a cut", () => {
+    const enter = breakLine(schema);
+    const press = (from, after, times) => {
+        let state = cursorAfter(stateFor(from), after);
+        for (let i = 0; i < times; i++) state = run(state, enter);
+        return html(state.apply(state.tr.insertText("x")));
+    };
+    assert.equal(press("<p>one</p>", "one", 1), normalized("<p>one<br>x</p>"));
+    assert.equal(
+        press("<blockquote><p>q</p></blockquote>", "q", 2),
+        normalized("<blockquote><p>q<br><br>x</p></blockquote>"),
+    );
+    assert.equal(
+        press("<blockquote><p>q</p></blockquote>", "q", 3),
+        normalized("<blockquote><p>q</p></blockquote><p>x</p>"),
+    );
+    assert.equal(
+        press('<cut><p>hidden</p></cut>', "hidden", 3),
+        normalized("<cut><p>hidden<br><br><br>x</p></cut>"),
+    );
+    assert.equal(enter(cursorAfter(stateFor("<ul><li><p>item</p></li></ul>"), "item")), false);
+    assert.equal(enter(cursorAfter(stateFor("<h2>head</h2>"), "head")), false);
+});
+
+test("block commands act on the selected line of <br>-joined text", () => {
+    const run2 = (command) =>
+        html(run(select(stateFor("<p>one<br>two<br>three</p>"), "two"), command));
+    assert.equal(
+        run2(onSelectedLines(setBlockType(schema.nodes.heading, { level: 2 }))),
+        normalized("<p>one</p><h2>two</h2><p>three</p>"),
+    );
+    assert.equal(
+        run2(onSelectedLines(wrapIn(schema.nodes.blockquote))),
+        normalized("<p>one</p><blockquote><p>two</p></blockquote><p>three</p>"),
+    );
+    assert.match(run2(indent(schema)), /<p>one<\/p><p style="margin-left: 40px;">two<\/p><p>three/);
+    const cut = html(run(select(stateFor("<p>one<br>two</p>"), "one"), insertCut(schema)));
+    assert.match(cut, /^<cut[^>]*><p>one<\/p><\/cut><p>two<\/p>$/);
+    // Selecting up to the start of the next paragraph leaves that one out.
+    let state = stateFor("<p>one</p><p>two</p>");
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1, 6)));
+    assert.match(html(run(state, insertCut(schema))), /^<cut[^>]*><p>one<\/p><\/cut><p>two<\/p>$/);
+});
+
+test("typing shortcuts work at the start of a line after a break", async () => {
+    const { EditorView } = await import("prosemirror-view");
+    const { buildInputRules } = await import("../src/inputrules.js");
+    const typed = (from, after) => {
+        const view = new EditorView(document.createElement("div"), {
+            state: cursorAfter(
+                EditorState.create({
+                    doc: importHTML(schema, from),
+                    plugins: [buildInputRules(schema)],
+                }),
+                after,
+            ),
+        });
+        const at = view.state.selection.from;
+        view.someProp("handleTextInput", (f) => f(view, at, at, " "));
+        const out = html(view.state);
+        view.destroy();
+        return out;
+    };
+    assert.equal(
+        typed("<p>one<br>-<br>three</p>", "-"),
+        normalized("<p>one</p><ul><li></li></ul><p>three</p>"),
+    );
+    assert.equal(
+        typed("<p>-<br>two</p>", "-"),
+        normalized("<ul><li></li></ul><p>two</p>"),
+    );
+    // A heading's lines can't be taken apart, so nothing is rewritten.
+    assert.equal(typed("<h2>one<br>-</h2>", "-"), normalized("<h2>one<br>-</h2>"));
+});
+
+test("outdent never lifts text out of a cut, however the selection ends", () => {
+    let state = stateFor("<cut><p>secret</p></cut><p>public</p>");
+    const end = cursorAfter(state, "public").selection.from - "public".length;
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2, end)));
+    let next = state;
+    outdent(schema)(state, (tr) => (next = state.apply(tr)));
+    assert.equal(html(next), html(state));
 });

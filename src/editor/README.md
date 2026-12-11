@@ -37,6 +37,15 @@ The page-side glue that swaps the editor in and out based on the format
 in `htdocs/scss/components/dw-editor.scss` (compiled to
 `htdocs/stc/css/components/dw-editor.css` by `bin/build-static.sh`).
 
+## Enter and lines
+
+Enter inserts a line break, as the old editor did; in lists, headings and code
+blocks it does what it usually does there. A second blank line at the end of a
+quote leaves the quote; Enter never leaves a cut. So a paragraph is often many
+lines, and block commands (lists, alignment, quote, indent, block type, Cut over a
+selection) and the typing shortcuts first give the lines they apply to blocks of
+their own.
+
 ## Comments
 
 `mount(..., { profile })` takes `entry` (the default), `comment` or `anon`:
