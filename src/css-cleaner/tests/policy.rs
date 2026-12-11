@@ -1,6 +1,6 @@
 // src/css-cleaner/tests/policy.rs
 //
-// Tests for the stylesheet cleaning policy.
+// Tests for the cleaning done by the default profiles as shipped.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -11,10 +11,18 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-use dw_css_cleaner::{clean_stylesheet, POLICY_REVISION};
+use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet, ENGINE_REVISION};
+
+fn shipped() -> ProfileSet {
+    ProfileSet::parse(include_bytes!("../profiles.json")).expect("shipped profiles are valid")
+}
+
+fn clean_bytes(css: &[u8]) -> String {
+    clean_stylesheet(css, shipped().default_stylesheet()).expect("stylesheet cleans")
+}
 
 fn clean(css: &str) -> String {
-    clean_stylesheet(css.as_bytes()).expect("stylesheet cleans")
+    clean_bytes(css.as_bytes())
 }
 
 #[test]
@@ -143,12 +151,76 @@ fn recovers_from_invalid_css() {
 }
 
 #[test]
-fn recovery_loses_earlier_declarations_in_the_same_block() {
-    // A limitation of the pinned Lightning CSS, recorded in src/README.md. If
-    // an upgrade makes this fail, it has been fixed: update the README.
-    let output = clean("p { color: green; *zoom: 1; margin: 0 }");
-    assert!(!output.contains("color: green"), "{output}");
-    assert!(output.contains("margin: 0"), "{output}");
+fn recovery_keeps_the_declarations_around_an_invalid_one() {
+    // Each pair is a stylesheet with invalid parts and the same one without
+    // them: cleaning must give the same result for both.
+    for (invalid, valid) in [
+        (
+            ".entry { margin: 12px; *zoom: 1; color: red }",
+            ".entry { margin: 12px; color: red }",
+        ),
+        (
+            "p { margin: 0 !important; color: green; *zoom: 1 }",
+            "p { margin: 0 !important; color: green }",
+        ),
+        (
+            "p { margin: 1px; *zoom: 1; color: green !important; width 10px;
+                 border-color: red; zoom: 1 !ie; padding: 2px !important; *clear: both }",
+            "p { margin: 1px; color: green !important; border-color: red;
+                 padding: 2px !important }",
+        ),
+        // A name with no colon after it.
+        (
+            "p { margin: 0; color green; padding: 0 }",
+            "p { margin: 0; padding: 0 }",
+        ),
+        (
+            "@media screen { p { margin: 0; *zoom: 1; color: green } }",
+            "@media screen { p { margin: 0; color: green } }",
+        ),
+        (
+            "p { color: green; & a { margin: 0 !important; *zoom: 1; padding: 0 } }",
+            "p { color: green; & a { margin: 0 !important; padding: 0 } }",
+        ),
+        (
+            "p { color: green; @media screen { margin: 0; *zoom: 1; padding: 0 } }",
+            "p { color: green; @media screen { margin: 0; padding: 0 } }",
+        ),
+        // An error after a nested rule keeps what came before that rule.
+        (
+            "p { margin: 0; & a { color: red } *zoom: 1; padding: 0 }",
+            "p { margin: 0; & a { color: red } padding: 0 }",
+        ),
+    ] {
+        let expected = clean(valid);
+        assert!(expected.contains("margin"), "{valid}\n{expected}");
+        assert_eq!(clean(invalid), expected, "{invalid}");
+    }
+}
+
+#[test]
+fn recovery_keeps_valid_declarations_in_a_keyframe() {
+    let malformed =
+        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; *zoom: 1; opacity: .75 } }";
+    let valid =
+        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; opacity: .75 } }";
+    let expected = clean(valid);
+    assert!(expected.contains("margin-left: 32px"), "{expected}");
+    assert!(expected.contains("opacity:"), "{expected}");
+    assert_eq!(clean(malformed), expected);
+}
+
+#[test]
+fn prints_compatible_resolution_units_in_media_queries_and_image_sets() {
+    let output = clean(
+        "@media (min-resolution: 1dppx) { p { color: green } }\n\
+         p { background-image: image-set(url(https://example.test/a.png) 2x) }",
+    );
+    assert!(output.contains("min-resolution: 1dppx"), "{output}");
+    assert!(
+        output.contains("image-set(") && output.contains(" 2x)"),
+        "{output}"
+    );
 }
 
 #[test]
@@ -181,14 +253,84 @@ fn empty_and_fully_removed_stylesheets_succeed_with_no_output() {
 
 #[test]
 fn decodes_utf8_with_bom_and_replaces_malformed_bytes() {
-    let output = clean_stylesheet(b"\xef\xbb\xbfp::after { content: \"a\xff\xc3\xa9\" }").unwrap();
+    let output = clean_bytes(b"\xef\xbb\xbfp::after { content: \"a\xff\xc3\xa9\" }");
     assert!(output.starts_with('p'), "{output}");
     assert!(output.contains("a\u{fffd}\u{e9}"), "{output}");
 }
 
+fn clean_list(css: &[u8]) -> String {
+    let profiles = shipped();
+    let profile = profiles
+        .default_declarations()
+        .expect("shipped declarations default");
+    clean_declarations(css, profile).expect("declarations clean")
+}
+
+#[test]
+fn keeps_a_conventional_declaration_list_without_a_wrapper() {
+    let output = clean_list(
+        br#"display: -webkit-box; display: flex; --accent: #336699;
+            color: rgba(255, 0, 0, 0.5) !important; font-family: "Noto Sans", serif;
+            background: url("https://example.com/a.png")"#,
+    );
+    for expected in [
+        "display: -webkit-box",
+        "display: flex",
+        "--accent: #",
+        "rgba(255, 0, 0, .5) !important",
+        "Noto Sans",
+        "https://example.com/a.png",
+    ] {
+        assert!(output.contains(expected), "missing {expected}:\n{output}");
+    }
+    assert!(!output.contains(['{', '}']), "{output}");
+}
+
+#[test]
+fn removes_only_the_listed_declarations_that_use_other_url_schemes() {
+    let output = clean_list(
+        br#"color: green; background: url("data:text/plain,example");
+            --img: url("data:text/plain,example") !important; margin: 0"#,
+    );
+    assert_eq!(output, "color: green; margin: 0");
+}
+
+#[test]
+fn skips_rules_and_invalid_declarations_in_a_list() {
+    for css in [
+        "color: green; p { color: red }; margin: 0",
+        "color: green; & a { color: red }; margin: 0",
+        "color: green; @media screen { color: red } margin: 0",
+        "color: green; @import 'red.css'; margin: 0",
+        "color: green; ???; margin: 0",
+        "color: green; *zoom: 1; margin: 0",
+    ] {
+        assert_eq!(
+            clean_list(css.as_bytes()),
+            "color: green; margin: 0",
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn a_declaration_list_is_decoded_like_a_stylesheet() {
+    let output = clean_list(b"\xef\xbb\xbfcontent: \"a\xff\xc3\xa9\"");
+    assert_eq!(output, "content: \"a\u{fffd}\u{e9}\"");
+}
+
+#[test]
+fn empty_and_fully_removed_declaration_lists_succeed_with_no_output() {
+    assert_eq!(clean_list(b""), "");
+    assert_eq!(clean_list(b" ; /* nothing */ "), "");
+    assert_eq!(clean_list(b"background: url(data:text/plain,example)"), "");
+}
+
 #[test]
 fn revision_names_the_pinned_parser() {
-    let (_, version) = POLICY_REVISION.split_once("+lightningcss-").unwrap();
+    let (_, parser) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
+    // `+dw.N` counts changes to the vendored copy of that release.
+    let (version, _) = parser.split_once("+dw.").unwrap();
     let manifest = include_str!("../../Cargo.toml");
     assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
 }

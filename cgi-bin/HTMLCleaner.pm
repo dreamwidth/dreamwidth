@@ -19,6 +19,7 @@ package HTMLCleaner;
 use strict;
 use base 'HTML::Parser';
 use CSS::Cleaner;
+use DW::CSSCleaner;
 
 sub new {
     my ( $class, %opts ) = @_;
@@ -88,7 +89,12 @@ sub start {
         next if /(?:^=)|[\x0b\x0d]/;
 
         if ( $_ eq "style" ) {
-            $attr->{$_} = $self->{cleaner}->clean_property( $attr->{$_} );
+            $attr->{$_} = DW::CSSCleaner::clean_inline(
+                'css_htmlcleaner_style_attr', $attr->{$_},
+                $self->{cleaner},
+                declarations => 1,
+                fragment     => 1
+            );
         }
 
         if (   $tagname eq 'input'
@@ -182,7 +188,12 @@ sub end {
 
     if ( $self->{'_eating_style'} ) {
         $self->{'_eating_style'} = 0;
-        $self->{'output'}->( $self->{cleaner}->clean( $self->{'_style_contents'} ) );
+        $self->{'output'}->(
+            DW::CSSCleaner::clean_inline(
+                'css_htmlcleaner_style', $self->{'_style_contents'},
+                $self->{cleaner}, fragment => 1
+            )
+        );
     }
 
     $self->{'output'}->("</$tagname>");

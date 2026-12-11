@@ -1,7 +1,9 @@
 # Workspace for Dreamwidth's Rust services. See README.md.
 [workspace]
 resolver = "2"
-members = ["css-cleaner"]
+members = ["css-cleaner", "fetch"]
+# A patched third-party crate, not one of ours. See vendor/lightningcss/DREAMWIDTH.md.
+exclude = ["vendor/lightningcss"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,13 +12,28 @@ license = "Artistic-1.0-Perl OR GPL-1.0-or-later"
 publish = false
 
 [workspace.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 # Output is part of the cleaning policy, so the parser is pinned exactly. Change
-# this together with POLICY_REVISION and its Perl default.
+# this, or the patch to its vendored copy, together with ENGINE_REVISION and the
+# default revision in the Perl client.
 cssparser = "=0.37.0"
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+# No default features: no HTTP/2, system proxy, cookie store or decompression.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
+url = "2.5"
+webpki-roots = "1"
+
+[patch.crates-io]
+lightningcss = { path = "vendor/lightningcss" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

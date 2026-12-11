@@ -1,6 +1,6 @@
 [package]
 name = "dw-css-cleaner"
-description = "Stylesheet cleaning service for Dreamwidth"
+description = "CSS cleaning service for Dreamwidth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,9 +8,15 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
 cssparser.workspace = true
+dw-fetch = { path = "../fetch" }
 lightningcss.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 tower.workspace = true

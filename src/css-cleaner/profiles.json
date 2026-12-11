@@ -1,0 +1,50 @@
+{
+    "schema": 1,
+    "defaults": {
+        "stylesheet": "extcss",
+        "declarations": "declarations",
+        "fragment": "fragment"
+    },
+    "profiles": {
+        "extcss": {
+            "at_rules": [
+                "media",
+                "supports",
+                "container",
+                "layer",
+                "scope",
+                "starting-style",
+                "nest",
+                "keyframes",
+                "font-face",
+                "page",
+                "counter-style",
+                "font-palette-values",
+                "font-feature-values",
+                "property",
+                "namespace"
+            ],
+            "urls": {
+                "schemes": ["http", "https"],
+                "allow_without_scheme": true
+            }
+        },
+        "declarations": {
+            "at_rules": [],
+            "urls": {
+                "schemes": ["http", "https"],
+                "allow_without_scheme": true
+            }
+        },
+        "fragment": {
+            "fragment": {
+                "compat": "lj"
+            }
+        },
+        "fragment-plain": {
+            "fragment": {
+                "compat": "plain"
+            }
+        }
+    }
+}

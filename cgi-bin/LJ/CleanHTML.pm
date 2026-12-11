@@ -16,6 +16,7 @@ use strict;
 
 use Encode qw(decode);
 use URI;
+use DW::CSSCleaner;
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
 use HTML::TokeParser;
@@ -94,6 +95,23 @@ qr/^(?:area|base|basefont|br|col|embed|frame|hr|img|input|isindex|link|meta|para
 # returns: Nothing.
 # </LJFUNC>
 sub clean {
+    my @args = @_;
+
+    # CSS in the HTML is compared with the service once, when this is done
+    my ( $want, @result ) = (wantarray);
+    my $compare = DW::CSSCleaner::hold_comparisons(
+        sub {
+            if    ($want)           { @result    = _clean_html(@args) }
+            elsif ( defined $want ) { $result[0] = _clean_html(@args) }
+            else                    { _clean_html(@args) }
+        }
+    );
+    $compare->();
+
+    return $want ? @result : $result[0];
+}
+
+sub _clean_html {
     my $data = shift;
     return undef unless defined $$data;
 
@@ -145,6 +163,9 @@ sub clean {
     my $cut_retrieve = $opts->{cut_retrieve} || 0;
     my $journal      = $opts->{journal}      || "";
     my $ditemid      = $opts->{ditemid}      || "";
+
+    # whose style attributes these are, for the CSS cleaner rollout
+    my $style_operation = $opts->{style_operation} || 'css_html_style_attr';
 
     my %action = ();
     my %remove = ();
@@ -720,9 +741,12 @@ TOKEN:
                 my $style = $p->get_text("/style");
                 $p->get_tag("/style");
                 if ( LJ::is_enabled('css_cleaner') ) {
-                    my $cleaner = LJ::CSS::Cleaner->new;
-                    $style = $cleaner->clean($style);
-                    LJ::Hooks::run_hook( 'css_cleaner_transform', \$style );
+                    $style = DW::CSSCleaner::clean_inline(
+                        'css_html_style', $style,
+                        LJ::CSS::Cleaner->new,
+                        rewrite_urls => 1,
+                        fragment     => 1
+                    );
                     if ($LJ::IS_DEV_SERVER) {
                         $style = "/* cleaned */\n" . $style;
                     }
@@ -905,8 +929,12 @@ TOKEN:
                         if ( $opts->{'clean_js_css'} && LJ::is_enabled('css_cleaner') ) {
 
                             # and then run it through a harder CSS cleaner that does a full parse
-                            my $css = LJ::CSS::Cleaner->new;
-                            $hash->{style} = $css->clean_property( $hash->{style} );
+                            $hash->{style} = DW::CSSCleaner::clean_inline(
+                                $style_operation, $hash->{style},
+                                LJ::CSS::Cleaner->new,
+                                declarations => 1,
+                                fragment     => 1
+                            );
                         }
                     }
 
@@ -1843,6 +1871,7 @@ sub clean_event {
             mode                    => 'allow',
             remove                  => $event_remove,
             cleancss                => 1,
+            style_operation         => 'css_event_style_attr',
             maximgwidth             => $opts->{maximgwidth},
             maximgheight            => $opts->{maximgheight},
             imageplaceundef         => $opts->{imageplaceundef},
@@ -1951,6 +1980,7 @@ sub clean_comment {
             allow              => \@comment_all,
             cleancss           => 1,
             strongcleancss     => 1,
+            style_operation    => 'css_comment_style_attr',
             extractlinks       => $opts->{anon_comment},
             extractimages      => $opts->{anon_comment},
             noearlyclose       => 1,

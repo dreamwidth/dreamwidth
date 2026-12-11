@@ -24,6 +24,7 @@ use S2;
 use S2::Color;
 use S2::Checker;
 use S2::Compiler;
+use DW::CSSCleaner;
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
 use LJ::S2::RecentPage;
@@ -329,29 +330,36 @@ sub s2_run {
 
     my $css_mode = $ctype eq "text/css";
 
-    S2::Builtin::LJ::start_css($ctx) if $css_mode;
-    eval {
-        if ( ref $entry ) {
-            foreach (@$entry) {
-                S2::run_code( $ctx, $_, $page )
-                    if S2::function_exists( $ctx, $_ );
-            }
-        }
-        else {
-            S2::run_code( $ctx, $entry, $page );
-        }
-    };
-    S2::Builtin::LJ::end_css($ctx) if $css_mode;
+    # S2 limits how long a style may run. Compare only after rendering and
+    # cleaning finish successfully.
+    my $error;
+    my $compare_stylesheets = DW::CSSCleaner::hold_comparisons(
+        sub {
+            S2::Builtin::LJ::start_css($ctx) if $css_mode;
+            eval {
+                if ( ref $entry ) {
+                    foreach (@$entry) {
+                        S2::run_code( $ctx, $_, $page )
+                            if S2::function_exists( $ctx, $_ );
+                    }
+                }
+                else {
+                    S2::run_code( $ctx, $entry, $page );
+                }
+            };
+            $error = $@;
+            S2::Builtin::LJ::end_css($ctx) if $css_mode;
 
-    $LJ::S2::CURR_PAGE = undef;
-
-    if ($@) {
-        my $error = $@;
+            $LJ::S2::CURR_PAGE = undef;
+            $cleaner->eof if $cleaner && !$error;
+        }
+    );
+    if ($error) {
         $error =~ s/\n/<br \/>\n/g;
         S2::pout("<b>Error running style:</b> $error");
         return 0;
     }
-    $cleaner->eof if $cleaner;    # flush any remaining text/tag not yet spit out
+    $compare_stylesheets->();
     return 1;
 }
 
@@ -913,16 +921,27 @@ sub s2_context {
 
 sub escape_all_props {
     my ( $ctx, $lids ) = @_;
+    my %seen_css;
 
-    foreach my $lid (@$lids) {
-        foreach my $pname ( S2::get_property_names($lid) ) {
-            next unless $ctx->[S2::PROPS]{$pname};
+    # All of a context's CSS is compared with the service in one request, once
+    # every property is cleaned. It has no time limit of its own here.
+    my $compare = DW::CSSCleaner::hold_comparisons(
+        sub {
+            foreach my $lid (@$lids) {
+                foreach my $pname ( S2::get_property_names($lid) ) {
+                    next unless $ctx->[S2::PROPS]{$pname};
 
-            my $prop = S2::get_property( $lid, $pname );
-            my $mode = $prop->{string_mode} || "plain";
-            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode );
+                    my $prop = S2::get_property( $lid, $pname );
+                    my $mode = $prop->{string_mode} || "plain";
+                    my $precleaned =
+                        ( $mode eq 'css' || $mode eq 'css-attrib' ) && $seen_css{$pname}++;
+                    escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname, $precleaned );
+                }
+            }
         }
-    }
+    );
+    $compare->();
+    return;
 }
 
 my $css_cleaner;
@@ -938,19 +957,21 @@ sub escape_prop_value_ret {
 }
 
 sub escape_prop_value {
-    my $mode  = $_[1];
+    my ( undef, $mode, $name, $precleaned ) = @_;
+    $name //= '';
     my $css_c = _css_cleaner();
 
     # This function modifies its first parameter in place.
+    # List and map references can be reused across style contexts.
 
     if ( ref $_[0] eq 'ARRAY' ) {
         for ( my $i = 0 ; $i < scalar( @{ $_[0] } ) ; $i++ ) {
-            escape_prop_value( $_[0][$i], $mode );
+            escape_prop_value( $_[0][$i], $mode, $name, 1 );
         }
     }
     elsif ( ref $_[0] eq 'HASH' ) {
         foreach my $k ( keys %{ $_[0] } ) {
-            escape_prop_value( $_[0]{$k}, $mode );
+            escape_prop_value( $_[0]{$k}, $mode, $name, 1 );
         }
     }
     elsif ( !ref $_[0] ) {
@@ -963,9 +984,21 @@ sub escape_prop_value {
             $_[0] =~ s!\n!<br />!g if defined $_[0] && $mode eq 'html';
         }
         elsif ( $mode eq 'css' ) {
-            my $clean = $css_c->clean( $_[0] );
-            LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
-            $_[0] = $clean;
+
+            # Property names can come from users' layouts, so only these fixed
+            # operation names reach metrics.
+            my $template = $name eq 'custom_colors_template';
+            my $operation =
+                  $template             ? 'css_s2_color_template'
+                : $name eq 'custom_css' ? 'css_s2_custom_css'
+                :                         'css_s2_property';
+            $_[0] = DW::CSSCleaner::clean_inline(
+                $operation, $_[0], $css_c,
+                rewrite_urls   => 1,
+                color_template => $template,
+                precleaned     => $precleaned,
+                fragment       => 1
+            );
         }
         elsif ( $mode eq 'css-attrib' ) {
             if ( $_[0] =~ /[\{\}]/ ) {
@@ -974,8 +1007,12 @@ sub escape_prop_value {
                 $_[0] = "/* bad CSS: can't use braces in a style attribute */";
                 return;
             }
-            my $clean = $css_c->clean_property( $_[0] );
-            $_[0] = $clean;
+            $_[0] = DW::CSSCleaner::clean_inline(
+                'css_s2_attrib', $_[0], $css_c,
+                declarations => 1,
+                precleaned   => $precleaned,
+                fragment     => 1
+            );
         }
         elsif ( defined $_[0] ) {    # plain
             $_[0] =~ s/</&lt;/g;
@@ -2857,11 +2894,16 @@ sub end_css {
     S2::set_output_safe( $sc->{_start_css_pout_s} );
 
     # our CSS to clean:
-    my $css     = $sc->{_start_css_buffer};
-    my $cleaner = LJ::CSS::Cleaner->new;
+    my $css = $sc->{_start_css_buffer};
 
-    my $clean = $cleaner->clean($css);
-    LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
+    # The buffer can hold property values which the Perl cleaner has already
+    # processed, so this compares one cleaning pass, not what the user wrote.
+    my $clean = DW::CSSCleaner::clean_inline(
+        'css_s2_final_buffer', $css, LJ::CSS::Cleaner->new,
+        rewrite_urls => 1,
+        precleaned   => 1,
+        fragment     => 1
+    );
 
     $sc->{_start_css_pout}->( "/* Cleaned CSS: */\n" . $clean . "\n" );
 }

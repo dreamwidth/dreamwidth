@@ -68,7 +68,7 @@ sub extcss_handler {
     # Without a rollout, everything here is the Perl cleaner. With one, a URL is
     # answered by either implementation, and each has its own cache: Rust's is
     # also keyed by the policy revision we expect.
-    my $rollout = DW::ServiceRollout->new('extcss');
+    my $rollout = DW::ServiceRollout->new( 'extcss', DW::CSSCleaner::extcss_settings() );
     my $primary = $rollout ? $rollout->choose_primary($url) : 'perl';
     my $revision =
         $primary eq 'rust' ? DW::CSSCleaner::expected_revision( $rollout->config ) : undef;
