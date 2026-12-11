@@ -33,6 +33,21 @@ reach it. It fetches nothing and needs no secrets.
 
 The site does not use it until a rollout is configured; see below.
 
+### Container image
+
+The [CSS cleaner build workflow](../.github/workflows/css-cleaner-build.yml)
+tests and publishes a Linux x86-64 image to `ghcr.io/dreamwidth/dw-css-cleaner`
+when its build inputs change on `main`. It tags the image with the Git commit
+and records the digest-qualified image reference in the GitHub Actions summary.
+Use that reference as the `image` in an ECS container definition. The image
+listens on port `8190` for requests from the private network.
+
+To build the same image locally, run from the repository root:
+
+```sh
+docker build -f etc/docker/css-cleaner/Dockerfile -t dw-css-cleaner .
+```
+
 ### Protocol
 
 `POST /v1/css/stylesheet`, with the stylesheet as the body. Input is read as
