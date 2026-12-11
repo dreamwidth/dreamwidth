@@ -26,6 +26,7 @@ import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
+import { extraWithStyle, styleOfExtra } from "./style.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
@@ -281,6 +282,38 @@ function insertDrop(view, event, slice, settings) {
     view.dispatch(tr.setMeta("uiEvent", "drop"));
 }
 
+// A pasted paragraph or heading that is open at the start, as the first block
+// of a paste is, merges its text into an empty destination block and drops its
+// own style (its alignment). When the paste leaves the destination block with
+// nothing else in it, make that block the pasted one.
+function pasteIntoEmptyBlock(view, slice) {
+    const pasted = slice.content.firstChild;
+    if (!pasted || !pasted.isTextblock || !pasted.attrs.extra) return false;
+    const { $from, $to } = view.state.selection;
+    const dest = $from.parent;
+    if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
+    if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
+    // Lay the pasted style over the destination's attributes, so its direction
+    // and other styles stay.
+    let extra = dest.attrs.extra;
+    for (const [prop, value] of styleOfExtra(pasted.attrs.extra)) {
+        extra = extraWithStyle(extra, prop, value);
+        if (extra === undefined) return false;
+    }
+    const attrs =
+        pasted.type == dest.type
+            ? Object.assign({}, dest.attrs, { extra })
+            : Object.assign({}, pasted.attrs, { extra });
+    const tr = view.state.tr.replaceSelection(slice);
+    const start = $from.before();
+    const merged = tr.doc.nodeAt(start);
+    if (!merged || !merged.isTextblock || !merged.textContent.startsWith(pasted.textContent))
+        return false;
+    tr.setNodeMarkup(start, pasted.type, attrs);
+    view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+    return true;
+}
+
 export function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     // What ProseMirror itself would use: null means it goes through the page.
@@ -357,14 +390,19 @@ export function pastePlugin(settings) {
             handlePaste(view, event, slice) {
                 // Nothing left of a comment's paste: leave the selection be,
                 // rather than replacing it with nothing.
-                if (comment()) return !slice.content.size;
-                if (!event.clipboardData) return false;
-                // Inside a code or HTML block, text is just text.
-                if (view.state.selection.$from.parent.type.spec.code) return false;
-                const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
-                if (!raw) return false;
-                insertRawBlock(view, raw);
-                return true;
+                if (comment()) return !slice.content.size || pasteIntoEmptyBlock(view, slice);
+                // A poll or embed is recognised from the plain text first, even
+                // when the clipboard's HTML is an aligned paragraph.
+                if (event.clipboardData) {
+                    // Inside a code or HTML block, text is just text.
+                    if (view.state.selection.$from.parent.type.spec.code) return false;
+                    const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
+                    if (raw) {
+                        insertRawBlock(view, raw);
+                        return true;
+                    }
+                }
+                return pasteIntoEmptyBlock(view, slice);
             },
 
             transformPastedHTML(html) {

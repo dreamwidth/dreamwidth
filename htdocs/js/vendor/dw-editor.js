@@ -14283,9 +14283,21 @@ var DWEditor = (() => {
     const decls = (parseStyle(dom.getAttribute("style")) || []).filter(
       ([prop]) => BLOCK_STYLE_PROPS.includes(prop)
     );
+    const align = (dom.getAttribute("align") || "").trim().toLowerCase();
+    if (ALIGNMENTS.includes(align) && !decls.some(([prop]) => prop == "text-align")) {
+      decls.push(["text-align", align]);
+    }
     return decls.length ? { style: formatStyle(decls) } : null;
   }
   var EXTRA = { extra: { default: null } };
+  var BLOCK_CHILDREN = "address,article,aside,blockquote,center,details,div,dl,fieldset,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,ul";
+  function alignedDivAttrs(dom) {
+    if (!ALIGNMENTS.includes((dom.getAttribute("align") || "").trim().toLowerCase()))
+      return false;
+    if (Array.from(dom.attributes).some((a) => a.name.indexOf("data-dw-") == 0)) return false;
+    if (dom.querySelector(BLOCK_CHILDREN)) return false;
+    return { extra: blockExtra(dom) };
+  }
   var SUMMARY_BLOCKS = "address,blockquote,center,div,h1,h2,h3,h4,h5,h6,li,ol,p,pre,ul";
   function withSummary(dom) {
     const copy2 = dom.cloneNode(true);
@@ -14327,7 +14339,8 @@ var DWEditor = (() => {
           tag: "p[data-dw-bare]",
           getAttrs: (dom) => ({ extra: blockExtra(dom), bare: true })
         },
-        { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) }
+        { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) },
+        { tag: "div[align]", getAttrs: alignedDivAttrs }
       ],
       toDOM(node) {
         const attrs = withExtra({}, node.attrs.extra);
@@ -19722,6 +19735,28 @@ var DWEditor = (() => {
     view.focus();
     view.dispatch(tr.setMeta("uiEvent", "drop"));
   }
+  function pasteIntoEmptyBlock(view, slice2) {
+    const pasted = slice2.content.firstChild;
+    if (!pasted || !pasted.isTextblock || !pasted.attrs.extra) return false;
+    const { $from, $to } = view.state.selection;
+    const dest = $from.parent;
+    if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
+    if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
+    let extra = dest.attrs.extra;
+    for (const [prop, value] of styleOfExtra(pasted.attrs.extra)) {
+      extra = extraWithStyle(extra, prop, value);
+      if (extra === void 0) return false;
+    }
+    const attrs = pasted.type == dest.type ? Object.assign({}, dest.attrs, { extra }) : Object.assign({}, pasted.attrs, { extra });
+    const tr = view.state.tr.replaceSelection(slice2);
+    const start = $from.before();
+    const merged = tr.doc.nodeAt(start);
+    if (!merged || !merged.isTextblock || !merged.textContent.startsWith(pasted.textContent))
+      return false;
+    tr.setNodeMarkup(start, pasted.type, attrs);
+    view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+    return true;
+  }
   function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     const clipboard = (event) => brokenClipboardAPI2 ? null : event.clipboardData;
@@ -19776,13 +19811,16 @@ var DWEditor = (() => {
           }
         },
         handlePaste(view, event, slice2) {
-          if (comment()) return !slice2.content.size;
-          if (!event.clipboardData) return false;
-          if (view.state.selection.$from.parent.type.spec.code) return false;
-          const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
-          if (!raw) return false;
-          insertRawBlock(view, raw);
-          return true;
+          if (comment()) return !slice2.content.size || pasteIntoEmptyBlock(view, slice2);
+          if (event.clipboardData) {
+            if (view.state.selection.$from.parent.type.spec.code) return false;
+            const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
+            if (raw) {
+              insertRawBlock(view, raw);
+              return true;
+            }
+          }
+          return pasteIntoEmptyBlock(view, slice2);
         },
         transformPastedHTML(html) {
           if (!comment()) return keepBareBreaks(html);
