@@ -212,6 +212,38 @@ footer {
     }
 }
 
+/**
+ * Shop: points transfer
+ * The default olive links, white button labels, white field errors and orange
+ * error labels are too faint on their backgrounds here, so pick readable colors.
+ */
+.shop-transferpoints {
+    .alert-box .ljuser a {
+        color: $background-color;
+    }
+
+    .panel .ljuser a,
+    .panel.callout a {
+        color: $anchor-font-color;
+
+        &:hover, &:focus {
+            color: $anchor-font-color-hover;
+        }
+    }
+
+    .button.primary {
+        @include button-style($bg: scale-color($primary-color, $lightness: -30%));
+    }
+
+    .error small.error {
+        color: $background-color;
+    }
+
+    .error label {
+        color: $form-label-font-color;
+    }
+}
+
 @import "skins/page-layout-hacks";
 
 /** Dark theme for color picker **/
