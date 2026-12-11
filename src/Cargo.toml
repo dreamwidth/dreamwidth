@@ -10,11 +10,14 @@ license = "Artistic-1.0-Perl OR GPL-1.0-or-later"
 publish = false
 
 [workspace.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 # Output is part of the cleaning policy, so the parser is pinned exactly. Change
-# this together with POLICY_REVISION and its Perl default.
+# this together with ENGINE_REVISION and the default revision in the Perl client.
 cssparser = "=0.37.0"
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 

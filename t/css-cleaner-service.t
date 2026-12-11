@@ -38,11 +38,12 @@ use LWP::UserAgent;
 my $revision = $DW::CSSCleaner::DEFAULT_REVISION;
 
 # The client and service must agree for the client's default cache to work.
+# The service's tests check this constant against the profiles file it ships.
 {
-    my $policy = "$ENV{LJHOME}/src/css-cleaner/src/lib.rs";
-    open my $fh, '<', $policy or die "open $policy: $!";
+    my $tests = "$ENV{LJHOME}/src/css-cleaner/tests/profiles.rs";
+    open my $fh, '<', $tests or die "open $tests: $!";
     local $/;
-    my ($service_revision) = <$fh> =~ /\bconst POLICY_REVISION:\s*&str\s*=\s*"([^"]+)"/;
+    my ($service_revision) = <$fh> =~ /\bconst SHIPPED_DEFAULT_REVISION:\s*&str\s*=\s*"([^"]+)"/;
     is( $service_revision, $revision, 'the service and Perl client agree on the default revision' );
 }
 

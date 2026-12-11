@@ -1,6 +1,6 @@
 // src/css-cleaner/tests/policy.rs
 //
-// Tests for the stylesheet cleaning policy.
+// Tests for the cleaning done by the default profile as shipped.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -11,10 +11,18 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-use dw_css_cleaner::{clean_stylesheet, POLICY_REVISION};
+use dw_css_cleaner::{clean_stylesheet, ProfileSet, ENGINE_REVISION};
+
+fn shipped() -> ProfileSet {
+    ProfileSet::parse(include_bytes!("../profiles.json")).expect("shipped profiles are valid")
+}
+
+fn clean_bytes(css: &[u8]) -> String {
+    clean_stylesheet(css, shipped().default_stylesheet()).expect("stylesheet cleans")
+}
 
 fn clean(css: &str) -> String {
-    clean_stylesheet(css.as_bytes()).expect("stylesheet cleans")
+    clean_bytes(css.as_bytes())
 }
 
 #[test]
@@ -181,14 +189,14 @@ fn empty_and_fully_removed_stylesheets_succeed_with_no_output() {
 
 #[test]
 fn decodes_utf8_with_bom_and_replaces_malformed_bytes() {
-    let output = clean_stylesheet(b"\xef\xbb\xbfp::after { content: \"a\xff\xc3\xa9\" }").unwrap();
+    let output = clean_bytes(b"\xef\xbb\xbfp::after { content: \"a\xff\xc3\xa9\" }");
     assert!(output.starts_with('p'), "{output}");
     assert!(output.contains("a\u{fffd}\u{e9}"), "{output}");
 }
 
 #[test]
 fn revision_names_the_pinned_parser() {
-    let (_, version) = POLICY_REVISION.split_once("+lightningcss-").unwrap();
+    let (_, version) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
     let manifest = include_str!("../../Cargo.toml");
     assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
 }

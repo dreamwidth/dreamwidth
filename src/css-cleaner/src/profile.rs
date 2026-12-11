@@ -1,0 +1,373 @@
+// src/css-cleaner/src/profile.rs
+//
+// Named cleaning profiles: the JSON schema, its validation, the revision of each
+// profile and the choices it makes. No I/O.
+//
+// Authors:
+//      Mark Smith <mark@dreamwidth.org>
+//
+// Copyright (c) 2026 by Dreamwidth Studios, LLC.
+//
+// This program is free software; you may redistribute it and/or modify it under
+// the same terms as Perl itself. For a copy of the license, please reference
+// 'perldoc perlartistic' or 'perldoc perlgpl'.
+
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+
+use lightningcss::properties::custom::CustomPropertyName;
+use lightningcss::properties::PropertyId;
+use serde::de::{Error, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Identifies what this build does with a given set of rules. Change it whenever
+/// the filtering code or the pinned Lightning CSS version changes. It is part of
+/// every profile revision.
+pub const ENGINE_REVISION: &str = "css-2+lightningcss-1.0.0-alpha.72";
+
+const SCHEMA: u32 = 1;
+
+/// The name which selects every custom property.
+const CUSTOM_PROPERTIES: &str = "--*";
+
+/// The at-rules a profile can keep. Anything else is always removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AtRule {
+    Media,
+    Supports,
+    Container,
+    Layer,
+    Scope,
+    StartingStyle,
+    Nest,
+    Keyframes,
+    FontFace,
+    Page,
+    CounterStyle,
+    FontPaletteValues,
+    FontFeatureValues,
+    Property,
+    Namespace,
+}
+
+#[derive(Debug)]
+pub struct ProfileError(String);
+
+impl fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+/// Every profile from one profiles file, all of them valid.
+#[derive(Debug)]
+pub struct ProfileSet {
+    default_stylesheet: Arc<Profile>,
+    profiles: BTreeMap<String, Arc<Profile>>,
+}
+
+impl ProfileSet {
+    pub fn parse(json: &[u8]) -> Result<Self, ProfileError> {
+        let file: File = serde_json::from_slice(json).map_err(|e| ProfileError(e.to_string()))?;
+        if file.schema != SCHEMA {
+            return Err(ProfileError(format!(
+                "schema is {}, and only {SCHEMA} is supported",
+                file.schema
+            )));
+        }
+
+        let mut profiles = BTreeMap::new();
+        for (name, rules) in file.profiles {
+            if !is_profile_name(&name) {
+                return Err(ProfileError(format!(
+                    "profile name {name:?} is not a lowercase slug ([a-z0-9][a-z0-9-]*)"
+                )));
+            }
+            let profile = Profile::new(&name, rules)
+                .map_err(|why| ProfileError(format!("profile {name:?}: {why}")))?;
+            profiles.insert(name, Arc::new(profile));
+        }
+
+        let name = file.defaults.stylesheet;
+        let default_stylesheet = profiles.get(&name).cloned().ok_or_else(|| {
+            ProfileError(format!("defaults.stylesheet names no profile: {name:?}"))
+        })?;
+
+        Ok(ProfileSet {
+            default_stylesheet,
+            profiles,
+        })
+    }
+
+    pub fn default_stylesheet(&self) -> &Arc<Profile> {
+        &self.default_stylesheet
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Arc<Profile>> {
+        self.profiles.get(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<Profile>> {
+        self.profiles.values()
+    }
+}
+
+/// Lowercase ASCII slugs, which are also safe to send as an HTTP header value.
+pub fn is_profile_name(name: &str) -> bool {
+    let alphanumeric = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.starts_with(alphanumeric) && name.chars().all(|c| alphanumeric(c) || c == '-')
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    schema: u32,
+    defaults: Defaults,
+    #[serde(deserialize_with = "read_profiles")]
+    profiles: BTreeMap<String, Rules>,
+}
+
+fn read_profiles<'de, D: Deserializer<'de>>(input: D) -> Result<BTreeMap<String, Rules>, D::Error> {
+    struct Profiles;
+
+    impl<'de> Visitor<'de> for Profiles {
+        type Value = BTreeMap<String, Rules>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object with unique profile names")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut input: M) -> Result<Self::Value, M::Error> {
+            let mut profiles = BTreeMap::new();
+            while let Some((name, rules)) = input.next_entry::<String, Rules>()? {
+                match profiles.entry(name) {
+                    Entry::Vacant(profile) => profile.insert(rules),
+                    Entry::Occupied(profile) => {
+                        return Err(M::Error::custom(format!(
+                            "duplicate profile {:?}",
+                            profile.key()
+                        )));
+                    }
+                };
+            }
+            Ok(profiles)
+        }
+    }
+
+    input.deserialize_map(Profiles)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Defaults {
+    stylesheet: String,
+}
+
+/// One profile's rules. Serializing the normalized form of this is what the
+/// revision hashes, so sets are ordered and an absent filter stays distinct from
+/// an empty one.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rules {
+    at_rules: BTreeSet<AtRule>,
+    urls: Urls,
+    #[serde(default)]
+    properties: PropertyLists,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Urls {
+    schemes: BTreeSet<String>,
+    allow_without_scheme: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PropertyLists {
+    #[serde(default, deserialize_with = "read_property_list")]
+    include: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "read_property_list")]
+    exclude: Option<BTreeSet<String>>,
+}
+
+fn read_property_list<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<BTreeSet<String>>, D::Error> {
+    BTreeSet::deserialize(input).map(Some)
+}
+
+#[derive(Debug)]
+pub struct Profile {
+    name: String,
+    revision: String,
+    rules: Rules,
+    include: Option<Selection>,
+    exclude: Option<Selection>,
+}
+
+impl Profile {
+    fn new(name: &str, mut rules: Rules) -> Result<Self, String> {
+        rules.urls.schemes = rules
+            .urls
+            .schemes
+            .iter()
+            .map(|scheme| {
+                if is_scheme(scheme) {
+                    Ok(scheme.to_ascii_lowercase())
+                } else {
+                    Err(format!("{scheme:?} is not a URL scheme"))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+
+        let include = rules.properties.include.as_ref().map(Selection::new);
+        let exclude = rules.properties.exclude.as_ref().map(Selection::new);
+
+        let normalized = serde_json::to_vec(&rules).map_err(|e| e.to_string())?;
+        let hash: String = Sha256::digest(normalized)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+
+        Ok(Profile {
+            name: name.to_string(),
+            revision: format!("{ENGINE_REVISION}+{name}+{hash}"),
+            include: include.transpose()?,
+            exclude: exclude.transpose()?,
+            rules,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Changes with the engine, the profile's name or its rules, and with
+    /// nothing else in the file.
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    pub(crate) fn allows_at_rule(&self, at_rule: AtRule) -> bool {
+        self.rules.at_rules.contains(&at_rule)
+    }
+
+    pub(crate) fn allows_scheme(&self, scheme: &str) -> bool {
+        self.rules
+            .urls
+            .schemes
+            .contains(&scheme.to_ascii_lowercase())
+    }
+
+    pub(crate) fn allows_urls_without_scheme(&self) -> bool {
+        self.rules.urls.allow_without_scheme
+    }
+
+    /// Whether the property filters keep a declaration. An include list keeps a
+    /// declaration only if it covers everything the property sets; an exclude
+    /// list removes one which sets anything it names.
+    pub(crate) fn allows_property(&self, id: &PropertyId<'_>) -> bool {
+        if self.include.is_none() && self.exclude.is_none() {
+            return true;
+        }
+        match id {
+            PropertyId::Custom(CustomPropertyName::Custom(_)) => {
+                self.include.as_ref().is_none_or(|list| list.custom)
+                    && !self.exclude.as_ref().is_some_and(|list| list.custom)
+            }
+            // A name the parser does not know cannot be listed.
+            PropertyId::Custom(CustomPropertyName::Unknown(_)) => self.include.is_none(),
+            PropertyId::All => {
+                // `all` resets every property but these two and custom ones.
+                self.include
+                    .as_ref()
+                    .is_none_or(|list| list.longhands.contains("all"))
+                    && !self.exclude.as_ref().is_some_and(|list| {
+                        list.longhands
+                            .iter()
+                            .any(|name| name != "direction" && name != "unicode-bidi")
+                    })
+            }
+            _ => {
+                let mut sets = BTreeSet::new();
+                add_longhands(id, &mut sets);
+                self.include
+                    .as_ref()
+                    .is_none_or(|list| sets.is_subset(&list.longhands))
+                    && self
+                        .exclude
+                        .as_ref()
+                        .is_none_or(|list| sets.is_disjoint(&list.longhands))
+            }
+        }
+    }
+}
+
+/// A configured property list, with shorthands expanded.
+#[derive(Debug)]
+struct Selection {
+    custom: bool,
+    longhands: BTreeSet<String>,
+}
+
+impl Selection {
+    fn new(names: &BTreeSet<String>) -> Result<Self, String> {
+        let mut selection = Selection {
+            custom: false,
+            longhands: BTreeSet::new(),
+        };
+        for name in names {
+            if name == CUSTOM_PROPERTIES {
+                selection.custom = true;
+            } else if !add_known_property(name, &mut selection.longhands) {
+                return Err(format!(
+                    "unknown property {name:?} (use unprefixed names, or \
+                     {CUSTOM_PROPERTIES} for custom properties)"
+                ));
+            }
+        }
+        Ok(selection)
+    }
+}
+
+/// Adds the longhands of an unprefixed property name the parser knows. Some
+/// names exist only with a vendor prefix, so each prefix is tried.
+fn add_known_property(name: &str, longhands: &mut BTreeSet<String>) -> bool {
+    for prefix in ["", "-webkit-", "-moz-", "-ms-", "-o-"] {
+        let prefixed = format!("{prefix}{name}");
+        let id = PropertyId::from(prefixed.as_str());
+        if !matches!(id, PropertyId::Custom(_)) && id.name() == name {
+            add_longhands(&id, longhands);
+            return true;
+        }
+    }
+    false
+}
+
+/// Adds the unprefixed names a property sets: its longhands if it is a
+/// shorthand, and otherwise itself.
+fn add_longhands(id: &PropertyId<'_>, names: &mut BTreeSet<String>) {
+    match id.longhands() {
+        Some(longhands) if !longhands.is_empty() => {
+            for longhand in &longhands {
+                add_longhands(longhand, names);
+            }
+        }
+        _ => {
+            names.insert(id.name().to_string());
+        }
+    }
+}
+
+pub(crate) fn is_scheme(scheme: &str) -> bool {
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}

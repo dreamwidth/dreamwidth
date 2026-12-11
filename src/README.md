@@ -23,6 +23,8 @@ cover S2 styles or inline `style` attributes.
 
 ### Running it
 
+From `src/`:
+
 ```sh
 cargo run --release -p dw-css-cleaner
 ```
@@ -30,6 +32,10 @@ cargo run --release -p dw-css-cleaner
 It listens on `127.0.0.1:8190`; set `DW_CSS_CLEANER_BIND` (`host:port`) to change
 that. It has no authentication, so only bind it where trusted callers alone can
 reach it. It fetches nothing and needs no secrets.
+
+What it keeps is set by a [profiles file](#profiles). It reads
+`css-cleaner/profiles.json` relative to the working directory; set
+`DW_CSS_CLEANER_PROFILES` to use another file.
 
 The site does not use it until a rollout is configured; see below.
 
@@ -56,28 +62,104 @@ To build the same image locally, run from the repository root:
 docker build -f etc/docker/css-cleaner/Dockerfile -t dw-css-cleaner .
 ```
 
+The image keeps its copy of the shipped file at
+`/etc/dw-css-cleaner/profiles.json` and sets `DW_CSS_CLEANER_PROFILES` to it. To
+edit profiles on a running container, mount a directory holding your own file and
+point the variable at it:
+
+```sh
+docker run -v /srv/css-profiles:/profiles:ro \
+    -e DW_CSS_CLEANER_PROFILES=/profiles/profiles.json \
+    -p 127.0.0.1:8190:8190 dw-css-cleaner
+```
+
+Mount the directory, not the file: a file mounted on its own does not show a
+replacement made by renaming over it. The service runs as uid 65534, which must
+be able to read the file and any replacement (mode 0644, for example).
+
 ### Protocol
 
 `POST /v1/css/stylesheet`, with the stylesheet as the body. Input is read as
 UTF-8; a leading BOM is dropped and malformed bytes are replaced. There is no
 body size limit here: the CSS proxy caps what it fetches.
 
-Success is `200`, `Content-Type: text/css; charset=utf-8` and an
-`X-DW-CSS-Policy-Revision` header. An empty body is a success: nothing was kept.
-Any other status is a failure.
+`?profile=NAME` picks a profile; without it, the file's `defaults.stylesheet` is
+used. A name the file does not have is `404`. An empty or malformed name, or more
+than one, is `400`.
 
-### Policy
+Success is `200`, `Content-Type: text/css; charset=utf-8` and these headers. An
+empty body is a success: nothing was kept. Any other status is a failure.
+
+| Header | Value |
+| --- | --- |
+| `X-DW-CSS-Profile` | the profile used |
+| `X-DW-CSS-Profile-Revision` | its revision |
+| `X-DW-CSS-Policy-Revision` | the same revision, which the Perl client reads |
+
+A revision is the engine revision (the filtering code and the pinned parser), the
+profile name and a SHA-256 of the profile's normalized rules. Reordering a file or
+editing another profile does not change it.
+
+### Profiles
+
+```json
+{
+    "schema": 1,
+    "defaults": { "stylesheet": "extcss" },
+    "profiles": {
+        "extcss": {
+            "at_rules": ["media", "supports"],
+            "urls": { "schemes": ["http", "https"], "allow_without_scheme": true },
+            "properties": { "exclude": ["position"] }
+        }
+    }
+}
+```
+
+`schema` is 1, and `defaults.stylesheet` names one of the profiles. Profile names
+are unique lowercase slugs (`[a-z0-9][a-z0-9-]*`). Unknown fields are errors. See
+[`css-cleaner/profiles.json`](css-cleaner/profiles.json) for the shipped file.
+
+- `at_rules` (required): the at-rules to keep, from `media`, `supports`,
+  `container`, `layer`, `scope`, `starting-style`, `nest`, `keyframes`,
+  `font-face`, `page`, `counter-style`, `font-palette-values`,
+  `font-feature-values`, `property` and `namespace`. All other at-rules are
+  removed, including `@import`.
+- `urls` (required): the `schemes` to keep, and whether to keep URLs with none
+  (relative, protocol relative or fragment).
+- `properties` (optional): `include` and `exclude` lists of property names.
+  When present, each list must be an array.
+  - Names are lowercase, without a vendor prefix, and must be ones the parser
+    knows; they match any prefix of the property. `--*` means every custom
+    property.
+  - With `include`, a declaration is kept only if everything it sets is covered:
+    `margin` covers its four sides, and `margin: 0` is kept when all four are
+    listed. With `exclude`, a declaration which sets anything listed is removed:
+    excluding `margin-top` also removes `margin`. `exclude` wins.
+  - No `include` means no restriction; `"include": []` keeps no declarations.
+  - The lists apply to declarations in style rules, keyframes and pages, not to
+    descriptors (the contents of `@font-face`, `@counter-style`, `@property` and
+    the font value rules, and `size`, `marks`, `bleed` and `page-orientation` in
+    `@page`).
+  - Properties the parser does not know, such as `zoom`, cannot be listed: they
+    are removed when there is an `include` list and kept otherwise. Shorthands are
+    those the parser treats as such, and logical and physical properties (such as
+    `margin-inline-start` and `margin-left`) are separate names.
+
+The service rereads the file every second and loads it when its contents change.
+It switches to the new profiles only if the whole file is valid; if it is invalid
+or cannot be read, the last good profiles stay in use and the log says so once. At
+startup there is nothing to fall back on, so a missing or invalid file stops the
+service.
+
+### Cleaning
 
 - Invalid rules and declarations are skipped by parser error recovery.
-- Kept at-rules: `@media`, `@supports`, `@container`, `@layer`, `@scope`,
-  `@starting-style`, `@keyframes`, `@font-face`, `@font-feature-values`,
-  `@font-palette-values`, `@counter-style`, `@property`, `@page`, `@namespace`
-  and `@nest`. All other at-rules are removed, including `@import`.
 - The cleaner checks literal URLs in declarations and recognized URL functions.
-  It removes declarations with a literal scheme other than `http` or `https`.
-  For `@property`, `@font-feature-values` and `@font-palette-values`, it removes
-  the whole rule. Values assembled through custom-property substitution are
-  outside this check.
+  It removes declarations with a literal URL the profile does not allow. For
+  `@property`, `@font-feature-values` and `@font-palette-values`, it removes the
+  whole rule. Values assembled through custom-property substitution are outside
+  this check.
 - No browser targets are set and nothing is prefixed. The printer is told to
   keep the older forms of media ranges (`min-width`), colors with alpha
   (`rgba()`) and gradient stops, since it otherwise writes newer syntax.
@@ -162,6 +244,12 @@ metrics. The mechanism is `DW::ServiceRollout`; the stylesheet-specific parts ar
    expected policy revision. A response with another revision is served but not
    cached.
 
+The proxy names no profile, so it gets the default. After an edit to that
+profile, what is already cached is served until it expires; from then on the new
+revision does not match the expected one, so the new output is served and not
+cached. Set `rust_revision` to the new value (from the service's log or headers)
+to cache it again.
+
 Both calls happen inside the user's request, one after the other, so a compared
 request takes as long as both. A call to the service is limited to 2 seconds.
 
@@ -227,6 +315,8 @@ sed -n 1p extcss.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
 
 That shows the service's output before the URL rewriting hook.
 
-When the policy or the Lightning CSS pin changes, update `POLICY_REVISION` in
-`css-cleaner/src/lib.rs` and `$DEFAULT_REVISION` in
+When the filtering code or the Lightning CSS pin changes, update
+`ENGINE_REVISION` in `css-cleaner/src/profile.rs`. After that, or a change to the
+shipped default profile, update `SHIPPED_DEFAULT_REVISION` in
+`css-cleaner/tests/profiles.rs` and `$DEFAULT_REVISION` in
 `../cgi-bin/DW/CSSCleaner.pm` together.

@@ -35,9 +35,12 @@ use Time::HiRes ();
 
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
-# Matches POLICY_REVISION in the service. Sites running a service with another
-# revision set rust_revision in the rollout config.
-our $DEFAULT_REVISION = 'extcss-1+lightningcss-1.0.0-alpha.72';
+# The service's revision for the default profile in src/css-cleaner/profiles.json.
+# Sites running a service with another revision, which includes one with an
+# edited default profile, set rust_revision in the rollout config.
+our $DEFAULT_REVISION =
+      'css-2+lightningcss-1.0.0-alpha.72+extcss+'
+    . 'ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a';
 
 # Seconds allowed for the whole exchange with the service.
 our $DEADLINE = 2;
