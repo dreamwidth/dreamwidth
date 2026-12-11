@@ -200,10 +200,8 @@ function mark_items(e, action, qid, func) {
                 
                 // Navbar unread count, absent if nothing was unread at page load
                 let unread = $("#Inbox_Unread_Count, #Inbox_Unread_Count_Menu");
-                if (unread.length) {
-                    let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
-                    unread[0].innerHTML = unread_count;
-                }
+                let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
+                unread.text(unread_count);
 
                 // Refresh counts without replacing the folder controls or Refresh link.
                 $(data.success.folders).find('.unread_count').each(function() {

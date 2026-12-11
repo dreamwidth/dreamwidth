@@ -112,9 +112,8 @@ $.update_inbox = function() {
         'data': { 'action': 'get_unread_items'},
         'success': function(resp) {
             let unread = $("#Inbox_Unread_Count, #Inbox_Unread_Count_Menu");
-            if (!unread.length) return;
             let unread_count = resp.unread_count? ` (${resp.unread_count})` : "";
-            unread[0].innerHTML = unread_count;
+            unread.text(unread_count);
          }
     });
 };
