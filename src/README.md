@@ -17,9 +17,9 @@ cargo test
 A proof of concept: a parser-based alternative to the Perl cleaner, rolled out by
 percentage so the two can be compared on real stylesheets. The CSS proxy
 (`/extcss`) can be answered by either one. [Stylesheets cleaned in
-pages](#stylesheets-cleaned-in-pages), including S2 styles, [`style`
-attributes](#style-attributes) and [S2's setup-time
-values](#s2-setup-time-values) are only compared. See
+pages](#stylesheets-cleaned-in-pages), including S2 styles, and [`style`
+attributes](#style-attributes) are only compared, each also [as a
+fragment](#fragment-comparisons). See
 [Before Rust answers real users](#before-rust-answers-real-users) for the
 remaining production work.
 
@@ -186,7 +186,10 @@ For CSS which need not be a stylesheet, such as an S2 property value or a color
 template with placeholders. It does what the Perl cleaner does: accept the whole
 input as written, or replace all of it with a comment saying why. It parses
 nothing, rewrites no URLs and is not a complete safety policy. The site calls it
-only to [compare](#s2-setup-time-values); Perl's output is always used.
+only to [compare](#fragment-comparisons); Perl's output is always used.
+Perl's string and entity behavior provides a compatibility baseline for those
+comparisons. The stylesheet and declaration routes use CSS parsing and UTF-8
+decoding independently of that baseline.
 
 Use `input=bytes` (the default) for a Perl byte string, or `input=characters`
 for a Perl character string encoded as UTF-8. An unknown mode, multiple
@@ -356,8 +359,8 @@ Percentages run from 0 to 100. `rust_primary_pct` applies to `/extcss` only: it
 picks which stylesheet URLs Rust answers; the choice is stable for a URL, and
 raising the number only adds URLs. `shadow_pct` is the chance that one cleaning
 (for `/extcss`, one cache miss) also runs the other cleaner, for comparison only.
-It is the same number for every source; where one cleaning has [two
-comparisons](#s2-setup-time-values), each is chosen on its own.
+It is the same number for every source. A cleaning outside `/extcss` has [two
+comparisons](#fragment-comparisons), each chosen on its own.
 
 | `rust_primary_pct` / `shadow_pct` | Effect |
 | --- | --- |
@@ -375,8 +378,10 @@ a profile in the service's [profiles file](#profiles), which the service is then
 asked for by name. A source without an entry gets the service's default for its
 kind: `defaults.stylesheet`, `defaults.declarations` for `style` attributes and
 `css_s2_attrib`, or `defaults.fragment` for the `_fragment` names (without that
-default, those calls fail). A `_fragment` name takes a fragment profile and has
-its own entry: the entry for the name without the suffix does not apply to it.
+default, those calls fail). The two `HTMLCleaner` `_fragment` names ask for
+[`fragment-plain`](#fragment-comparisons) instead. A `_fragment` name takes a
+fragment profile and has its own entry: the entry for the name without the suffix
+does not apply to it.
 `/extcss` ignores `profiles` and always gets the stylesheet default. The service
 picks up a profile added to its file without a restart; pointing a source at it is
 a config change on the site. A response which does not name the requested profile
@@ -389,8 +394,8 @@ compared call gives the service the same input the Perl cleaner was given (a
 string of characters is encoded as UTF-8 for the service; bytes are sent as they
 are), then runs `css_cleaner_transform` on the service's output only where the
 caller runs it on Perl's. [Color templates](#color-templates) are the exception:
-both sides are filled in first. The S2 property operations here also get a
-[fragment comparison](#s2-setup-time-values) of the unfilled value.
+both sides are filled in first. Each operation here also gets a [fragment
+comparison](#fragment-comparisons) of the input as the Perl cleaner got it.
 
 | `operation` | Input | URL rewriting |
 | --- | --- | --- |
@@ -452,13 +457,14 @@ strings, comments, names and URLs:
 
 This shows how the service handles the CSS a template becomes. The setup-time
 cleaner needs to return a template with its placeholders intact, which the
-[fragment comparison](#s2-setup-time-values) covers.
+[fragment comparison](#fragment-comparisons) covers.
 
 ### `style` attributes
 
 These are every place the Perl cleaner cleans a declaration list. As with
-stylesheets in pages, Perl's output is always what is used. The service is given
-the string the Perl cleaner was given, which is not always what the user wrote:
+stylesheets in pages, Perl's output is always what is used, and each is also
+[compared as a fragment](#fragment-comparisons). The service is given the string
+the Perl cleaner was given, which is not always what the user wrote:
 
 | `operation` | Perl cleaner | Input |
 | --- | --- | --- |
@@ -480,26 +486,40 @@ the string the Perl cleaner was given, which is not always what the user wrote:
   compared. No shipped style declares a `css-attrib` property.
 - Inputs are compared as the bytes Perl holds, which are not always valid UTF-8:
   in an entry or comment held as bytes, `LJ::CleanHTML` decodes an entity such as
-  `&#233;` to a single Latin-1 byte. The service replaces it, so it shows as a
-  difference.
+  `&#233;` to a single Latin-1 byte. The declaration route replaces it, so it
+  shows as a difference there.
 - Comparison is of the two cleaners' output, before the caller escapes it into
   HTML or applies its own later checks. `css_cleaner_transform` runs on neither.
 - Absent and empty values are not compared.
 
-### S2 setup-time values
+### Fragment comparisons
 
-When a style context is built, S2 cleans each `css` and `css-attrib` value as a
-piece of CSS: it is accepted as written or replaced. Besides the stylesheet or
-declaration list comparisons above, each of those cleanings is compared with the
-[fragment check](#fragment-check), which does the same, under its own name:
+The Perl cleaners treat whatever they are given, stylesheets and `style`
+attributes included, as a piece of CSS: it is accepted as written or replaced. So
+besides the comparisons above, every cleaning outside `/extcss` is compared with
+the [fragment check](#fragment-check), which does the same, under its own name:
 
-| `operation` | Input, as written | URL rewriting |
-| --- | --- | --- |
-| `css_s2_custom_css_fragment` | the `custom_css` property | yes |
-| `css_s2_color_template_fragment` | the `custom_colors_template` property, placeholders and all | yes |
-| `css_s2_property_fragment` | any other `css` property value, or each element of a list or map | yes |
-| `css_s2_attrib_fragment` | a `css-attrib` property value without braces | no |
+| `operation` | Input, as the Perl cleaner got it | Profile | URL rewriting |
+| --- | --- | --- | --- |
+| `css_s2_custom_css_fragment` | the `custom_css` property | default | yes |
+| `css_s2_color_template_fragment` | the `custom_colors_template` property, placeholders and all | default | yes |
+| `css_s2_property_fragment` | any other `css` property value, or each element of a list or map | default | yes |
+| `css_s2_attrib_fragment` | a `css-attrib` property value without braces | default | no |
+| `css_s2_final_buffer_fragment` | what an S2 style printed between `start_css()` and `end_css()` | default | yes |
+| `css_html_style_fragment` | a `<style>` element `LJ::CleanHTML` keeps | default | yes |
+| `css_htmlcleaner_style_fragment` | a `<style>` element printed through `HTMLCleaner` | `fragment-plain` | no |
+| `css_event_style_attr_fragment` | a `style` attribute in `clean_event` | default | no |
+| `css_comment_style_attr_fragment` | a `style` attribute in `clean_comment` | default | no |
+| `css_html_style_attr_fragment` | a `style` attribute in another `LJ::CleanHTML` call | default | no |
+| `css_htmlcleaner_style_attr_fragment` | a `style` attribute printed through `HTMLCleaner` | `fragment-plain` | no |
 
+- The profile matches the Perl cleaner the caller uses. For `LJ::CSS::Cleaner`
+  none is named, so the service uses `defaults.fragment`, which is `fragment`
+  (`lj`) as shipped. For `CSS::Cleaner`, which `HTMLCleaner` uses, the site asks
+  for `fragment-plain` (`plain` as shipped) by name. A `profiles` entry for a
+  `_fragment` name replaces either choice. With a profiles file of your own, keep
+  an `lj` default and a `fragment-plain` profile, or map these names to your
+  profiles; asking for a profile the file lacks makes the comparison `incomplete`.
 - Both comparisons describe one run of the Perl cleaner: it runs once, and both
   count its result and time. Each is sampled on its own at `shadow_pct`. A failure
   of one does not affect the other.
@@ -516,7 +536,7 @@ declaration list comparisons above, each of those cleanings is compared with the
   include differences across Unicode versions. Where the Perl cleaner
   dies, there is no result to compare.
 - Records say `input_may_include_perl_cleaned_css` in the same cases as the other
-  comparison of the value.
+  comparison of the same cleaning.
 
 ### Time added to pages
 
@@ -533,34 +553,34 @@ Comparing never pauses or extends a time limit:
   rendering and cleaning finish and the alarm is gone, still within the
   request. That includes the final stylesheet buffer and HTML parser flush.
   Only sampled inputs and outputs are kept until then, one copy for both
-  comparisons of a value. Failed renders send no comparisons or metrics for the
+  comparisons of a cleaning. Failed renders send no comparisons or metrics for the
   held calls.
 - Anywhere else, a cleaning which happens while a process timer is pending is not
   compared or counted: only the Perl cleaner runs. That includes a worker's time
   limit for a job (and any `s2_run` under it) and S2 code run outside `s2_run`,
   such as `prop_init()`.
 
-Building a style context compares each `css` and `css-attrib` value separately,
-and each one [twice](#s2-setup-time-values), so a style with several such
-properties, or a list in one, adds up to two requests for each value. With both
-sampled, one value can wait on two calls in turn, each limited to 2 seconds.
+Every cleaning has [two comparisons](#fragment-comparisons), so with both sampled
+it waits on two calls in turn, each limited to 2 seconds. Building a style context
+cleans each `css` and `css-attrib` value separately, so a style with several such
+properties, or a list in one, adds up to two requests for each value.
 
 `style` attributes multiply this. Each one cleaned is a separate cleaning with its
 own sampling: an entry with ten styled elements is ten, a page of entries or
 comments is the sum of theirs, and the `style` attributes a style prints through
-`HTMLCleaner` are cleaned again on every page view. Calls which are not sampled
-only add metrics. With an unresponsive service, every sampled one costs the full
-2 seconds, one after another, so start `shadow_pct` low.
+`HTMLCleaner` are cleaned again on every page view. Comparisons which are not
+sampled only add metrics. With an unresponsive service, every sampled one costs
+the full 2 seconds, one after another, so start `shadow_pct` low.
 
 One request can compare several times. A journal page with custom CSS compares
-`custom_css` (twice) when the style context is built and the final buffer when it
-is printed; its stylesheet (`/res/.../stylesheet`), when not answered `304`, does
-both again; a reading page with custom colors prints another buffer; and each
-`<style>` element a cleaner keeps is one more. An element `LJ::CleanHTML` keeps
-which S2 then prints through `HTMLCleaner` is compared by both. Code outside web
-requests that cleans HTML or builds a style context is included, unless it has a
-timer pending. Nothing remembers an earlier result, so the same stylesheet is
-compared again each time it is cleaned.
+`custom_css` when the style context is built and the final buffer when it is
+printed, each twice; its stylesheet (`/res/.../stylesheet`), when not answered
+`304`, does both again; a reading page with custom colors prints another buffer;
+and each `<style>` element a cleaner keeps is one more cleaning. An element
+`LJ::CleanHTML` keeps which S2 then prints through `HTMLCleaner` is compared by
+both. Code outside web requests that cleans HTML or builds a style context is
+included, unless it has a timer pending. Nothing remembers an earlier result, so
+the same CSS is compared again each time it is cleaned.
 
 ### What happens on a proxy request
 
@@ -608,7 +628,7 @@ service reserializes. No equivalence rules exist yet; they should follow from
 the differences actually logged, and must not parse the Perl output with the
 Rust cleaner's parser. A `style` attribute is `exact` only if it is already
 written the way the service writes it: a trailing semicolon or an unquoted
-`url()` is a difference. [Fragment comparisons](#s2-setup-time-values) are not
+`url()` is a difference. [Fragment comparisons](#fragment-comparisons) are not
 reserialized, so a difference there is one to look at.
 
 ### Metrics
@@ -635,8 +655,8 @@ rejections `rust_reject_reason` (the same reasons, without other), and
 stylesheet profile: not for `style` attributes, fragments or a source with a
 `profiles` entry. `operation` is `extcss` or one of the names in the three tables
 above, never a name from a style. Metrics carry no URLs, CSS or profile names.
-The two comparisons of an S2 setup-time value each count its one Perl call, so
-Perl calls and time summed across operations include it twice.
+The two comparisons of a cleaning each count its one Perl call, so Perl calls and
+time summed across operations include it twice.
 
 ### Discrepancy log
 
@@ -652,8 +672,8 @@ holding the input, both outputs and their diff.
 
 Each record has the bytes given to the cleaners, each cleaner's status, output,
 profile, revision and time, and a unified diff. Records other than `extcss` ones
-say their `kind` (`stylesheet`, `declarations` or `fragment`) and, for a source
-with a `profiles` entry, the `requested_profile`. A fragment record also says
+say their `kind` (`stylesheet`, `declarations` or `fragment`) and, when a profile
+was asked for by name, the `requested_profile`. A fragment record also says
 `input_was_characters` (`1` if Perl held the input as characters, else `0`), and
 its `rust.tags` have the service's verdict and any reason. An `extcss` record also has the
 source URL, the origin's status, `Content-Type`, `Pragma` and `Client-Aborted`

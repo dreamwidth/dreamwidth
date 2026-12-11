@@ -44,12 +44,13 @@ use Time::HiRes ();
 
 my $revision         = $DW::CSSCleaner::DEFAULT_REVISION;
 my %profile_revision = (
-    extcss       => $revision,
-    declarations => 'css-test+lightningcss-test+declarations+' . ( 'a' x 64 ),
-    'entry-beta' => 'css-test+lightningcss-test+entry-beta+' . ( 'b' x 64 ),
-    sheets       => 'css-test+lightningcss-test+sheets+' . ( 'c' x 64 ),
-    fragment     => 'css-test+fragment+' . ( 'd' x 64 ),
-    'strict-1'   => 'css-test+strict-1+' . ( 'e' x 64 ),
+    extcss           => $revision,
+    declarations     => 'css-test+lightningcss-test+declarations+' . ( 'a' x 64 ),
+    'entry-beta'     => 'css-test+lightningcss-test+entry-beta+' . ( 'b' x 64 ),
+    sheets           => 'css-test+lightningcss-test+sheets+' . ( 'c' x 64 ),
+    fragment         => 'css-test+fragment+' . ( 'd' x 64 ),
+    'fragment-plain' => 'css-test+fragment-plain+' . ( 'f' x 64 ),
+    'strict-1'       => 'css-test+strict-1+' . ( 'e' x 64 ),
 );
 
 # The client and service must agree for the client's default cache to work.
@@ -607,10 +608,6 @@ sub css_rollout {
 
 my $http_css = 'p { background: url(http://example.com/a.png) }';
 
-# S2's setup-time values also get the fragment check, so are two requests each
-my %requests =
-    map { $_ => 2 } qw( css_s2_custom_css css_s2_property css_s2_color_template css_s2_attrib );
-
 for my $operation ( sort keys %source ) {
     my $clean = $source{$operation};
     local %LJ::SERVICE_ROLLOUT;
@@ -627,10 +624,10 @@ for my $operation ( sort keys %source ) {
     {
         local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
         my $before = hits('echo');
-        is( $clean->($http_css), $perl_only, "$operation: same result" );
-        is( hits('echo'), $before + ( $requests{$operation} // 1 ), "$operation: compared" );
-        is( received(),               $http_css, "$operation: given the same input" );
-        is( scalar( () = records() ), 0,         "$operation: same URL rewriting" );
+        is( $clean->($http_css),      $perl_only,  "$operation: same result" );
+        is( hits('echo'),             $before + 2, "$operation: compared both ways" );
+        is( received(),               $http_css,   "$operation: given the same input" );
+        is( scalar( () = records() ), 0,           "$operation: same URL rewriting" );
     }
 
     {
@@ -1112,10 +1109,10 @@ for my $operation ( sort keys %attribute ) {
     {
         local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
         my $before = hits('echo');
-        is( $clean->($style), $perl_only, "$operation: same result" );
-        is( hits('echo'), $before + ( $requests{$operation} // 1 ), "$operation: compared once" );
-        is( requested(), 'echo/v1/css/declarations', "$operation: as a declaration list" );
-        is( received(), $style, "$operation: given the same input" );
+        is( $clean->($style), $perl_only,                 "$operation: same result" );
+        is( hits('echo'),     $before + 2,                "$operation: compared both ways" );
+        is( requested(),      'echo/v1/css/declarations', "$operation: as a declaration list" );
+        is( received(),       $style,                     "$operation: given the same input" );
         is( scalar( () = records() ), 0, "$operation: exact" );
     }
 
@@ -1193,6 +1190,151 @@ for my $operation ( sort keys %attribute ) {
     records();
 }
 
+# Every other cleaning in a page also gets the fragment check, with the profile
+# which matches the Perl cleaner used there.
+{
+    my @sheets = qw( css_html_style css_htmlcleaner_style css_s2_final_buffer );
+    my @lists  = qw( css_event_style_attr css_comment_style_attr css_html_style_attr
+        css_htmlcleaner_style_attr );
+    my %caller = ( ( map { $_ => $source{$_} } @sheets ), ( map { $_ => $attribute{$_} } @lists ) );
+    my %plain  = map { $_ => 1 } qw( css_htmlcleaner_style css_htmlcleaner_style_attr );
+
+    # what the Perl cleaner was given, and how often it ran
+    my ( $given, $cleanings );
+    my $clean_sheet = \&CSS::Cleaner::clean;
+    my $clean_list  = \&CSS::Cleaner::clean_property;
+    my $watch       = sub {
+        my ($perl) = @_;
+        return sub { $given = $_[1]; $cleanings++; return $perl->(@_) };
+    };
+    no warnings 'redefine';
+    local *CSS::Cleaner::clean          = $watch->($clean_sheet);
+    local *CSS::Cleaner::clean_property = $watch->($clean_list);
+
+    for my $operation ( @sheets, @lists ) {
+        my $clean = $caller{$operation};
+        my $css   = sub {
+            my ($text) = @_;
+            return ( grep { $_ eq $operation } @lists )
+                ? qq{content: '$text'}
+                : qq{p::after { content: "$text" }};
+        };
+        my $profile = $plain{$operation} ? 'profile=fragment-plain&' : '';
+
+        for my $case (
+            [ 'Latin-1 bytes',      "\xe9",     0 ],
+            [ 'Latin-1 characters', "\xe9",     1 ],
+            [ 'wide characters',    "\x{263a}", 1 ],
+            )
+        {
+            my ( $name, $text, $characters ) = @$case;
+
+            # HTMLCleaner's parser takes no wide characters
+            next if $plain{$operation} && $text =~ /[^\x00-\xff]/;
+            my $input = $css->($text);
+            utf8::upgrade($input) if $characters;
+
+            my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $clean->($input) };
+            local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+            $cleanings = 0;
+            is( $clean->($input), $perl_only, "$operation, $name: Perl result" );
+            is( $cleanings,       1,          "$operation, $name: cleaned once" );
+
+            my $sent = $given;
+            utf8::encode($sent) if utf8::is_utf8($sent);
+            is( fragment_received(), $sent, "$operation, $name: the bytes Perl was given" );
+            my $mode = utf8::is_utf8($given) ? 'characters' : 'bytes';
+            is(
+                fragment_requested(),
+                "echo/v1/css/fragment?${profile}input=$mode",
+                "$operation, $name: mode and profile"
+            );
+            is_deeply( [ grep { $_->{kind} eq 'fragment' } records() ],
+                [], "$operation, $name: exact" );
+        }
+
+        # one Perl cleaning and one measurement of it, now or held for later
+        for my $held ( 0, 1 ) {
+            local %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+            $cleanings = 0;
+            my $run = sub { $clean->( $css->('x') ) };
+            if ($held) {
+                DW::CSSCleaner::hold_comparisons($run)->();
+            }
+            else {
+                $run->();
+            }
+            my ( $structured, $fragment ) = records();
+            is( $cleanings, 1, "$operation, held $held: cleaned once" );
+            is_deeply(
+                [ @$fragment{qw( operation kind )} ],
+                [ "${operation}_fragment", 'fragment' ],
+                "$operation, held $held: its own name"
+            );
+            is(
+                $fragment->{perl}{duration_seconds},
+                $structured->{perl}{duration_seconds},
+                "$operation, held $held: one Perl time"
+            );
+            is_deeply(
+                [ @$fragment{qw( requested_profile input_may_include_perl_cleaned_css )} ],
+                [
+                    $plain{$operation} ? 'fragment-plain' : undef,
+                    $operation eq 'css_s2_final_buffer' ? 1 : undef
+                ],
+                "$operation, held $held: profile asked for and whether already cleaned"
+            );
+        }
+
+        # a failure of one comparison leaves the other, and the result
+        my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $clean->( $css->('x') ) };
+        for my $case ( [ 'no-fragments' => "${operation}_fragment" ],
+            [ 'only-fragments' => $operation ] )
+        {
+            my ( $mode, $failed ) = @$case;
+            local %LJ::SERVICE_ROLLOUT = css_rollout($mode);
+            is( $clean->( $css->('x') ), $perl_only, "$operation, $mode: Perl result" );
+            is_deeply(
+                [ map { [ $_->{operation}, $_->{comparison}{result} ] } records() ],
+                [ [ $failed, 'incomplete' ] ],
+                "$operation, $mode: the other is exact"
+            );
+        }
+
+        # the fragment name has its own profile entry, whichever the cleaner
+        {
+            local %LJ::SERVICE_ROLLOUT =
+                css_rollout( 'echo', profiles => { "${operation}_fragment" => 'strict-1' } );
+            $clean->( $css->('x') );
+            is(
+                fragment_requested(),
+                'echo/v1/css/fragment?profile=strict-1&input=bytes',
+                "$operation: configured profile"
+            );
+            records();
+        }
+
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        local $SIG{ALRM} = sub { die "alarm fired\n" };
+        my @before = routes();
+        Time::HiRes::alarm(20);
+        $clean->( $css->('x') );
+        Time::HiRes::alarm(0);
+        is_deeply( new_routes(@before), [ 0, 0 ], "$operation: nothing sent under an alarm" );
+    }
+
+    # the compatibility difference the two profiles stand for
+    local %LJ::SERVICE_ROLLOUT;
+    for my $operation (qw( css_html_style css_htmlcleaner_style css_htmlcleaner_style_attr )) {
+        my $out = $caller{$operation}->('font-family: comment-bake-cookie');
+        is(
+            scalar( $out =~ /potential scripting: cookie/ ),
+            $plain{$operation} ? 1 : '',
+            "$operation: comment-bake-cookie"
+        );
+    }
+}
+
 # a source can be given a profile of its own
 {
     local %LJ::SERVICE_ROLLOUT = css_rollout(
@@ -1226,7 +1368,7 @@ for my $operation ( sort keys %attribute ) {
     $source{css_html_style}->($http_css);
     $source{css_s2_final_buffer}->($http_css);
     $attribute{css_event_style_attr}->($style);
-    my ( $mapped, $unmapped, $entry ) = records();
+    my ( $mapped, $unmapped, $entry ) = grep { $_->{kind} ne 'fragment' } records();
     is_deeply(
         [
             @$mapped{qw( kind requested_profile )},
@@ -1388,6 +1530,7 @@ S2
     my ( @service_calls, $perl_runs );
     my $request      = \&DW::CSSCleaner::clean_stylesheet;
     my $list_request = \&DW::CSSCleaner::clean_declarations;
+    my $raw_request  = \&DW::CSSCleaner::clean_fragment;
     my $perl         = \&CSS::Cleaner::clean;
     no warnings 'redefine';
     my $watch = sub {
@@ -1400,6 +1543,7 @@ S2
     };
     local *DW::CSSCleaner::clean_stylesheet   = $watch->($request);
     local *DW::CSSCleaner::clean_declarations = $watch->($list_request);
+    local *DW::CSSCleaner::clean_fragment     = $watch->($raw_request);
     local *CSS::Cleaner::clean                = sub {
         $perl_runs++;
         Time::HiRes::sleep(0.1);
@@ -1411,7 +1555,7 @@ S2
     is( $perl_runs, 2,          'Perl cleaned each stylesheet once' );
     is_deeply(
         \@service_calls,
-        [ ( { timer => 0, rendered => 1 } ) x 3 ],
+        [ ( { timer => 0, rendered => 1 } ) x 6 ],
         'the service was called after the rendering and its alarm were over'
     );
 
@@ -1419,9 +1563,12 @@ S2
     is_deeply(
         [ map { [ $_->{operation}, decode_base64( $_->{prepared_base64} ) ] } @records ],
         [
-            [ css_htmlcleaner_style      => 'p { color: red }' ],
-            [ css_htmlcleaner_style_attr => 'color: green' ],
-            [ css_s2_final_buffer        => 'p { color: blue }' ],
+            [ css_htmlcleaner_style               => 'p { color: red }' ],
+            [ css_htmlcleaner_style_fragment      => 'p { color: red }' ],
+            [ css_htmlcleaner_style_attr          => 'color: green' ],
+            [ css_htmlcleaner_style_attr_fragment => 'color: green' ],
+            [ css_s2_final_buffer                 => 'p { color: blue }' ],
+            [ css_s2_final_buffer_fragment        => 'p { color: blue }' ],
         ],
         'each with the input Perl had'
     );

@@ -2892,7 +2892,8 @@ sub end_css {
     my $clean = DW::CSSCleaner::clean_inline(
         'css_s2_final_buffer', $css, LJ::CSS::Cleaner->new,
         rewrite_urls => 1,
-        precleaned   => 1
+        precleaned   => 1,
+        fragment     => 1
     );
 
     $sc->{_start_css_pout}->( "/* Cleaned CSS: */\n" . $clean . "\n" );

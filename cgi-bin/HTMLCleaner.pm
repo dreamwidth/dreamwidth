@@ -89,9 +89,12 @@ sub start {
         next if /(?:^=)|[\x0b\x0d]/;
 
         if ( $_ eq "style" ) {
-            $attr->{$_} =
-                DW::CSSCleaner::clean_inline( 'css_htmlcleaner_style_attr', $attr->{$_},
-                $self->{cleaner}, declarations => 1 );
+            $attr->{$_} = DW::CSSCleaner::clean_inline(
+                'css_htmlcleaner_style_attr', $attr->{$_},
+                $self->{cleaner},
+                declarations => 1,
+                fragment     => 1
+            );
         }
 
         if (   $tagname eq 'input'
@@ -188,7 +191,7 @@ sub end {
         $self->{'output'}->(
             DW::CSSCleaner::clean_inline(
                 'css_htmlcleaner_style', $self->{'_style_contents'},
-                $self->{cleaner}
+                $self->{cleaner}, fragment => 1
             )
         );
     }

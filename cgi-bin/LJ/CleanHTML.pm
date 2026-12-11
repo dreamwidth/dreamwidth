@@ -724,8 +724,12 @@ TOKEN:
                 my $style = $p->get_text("/style");
                 $p->get_tag("/style");
                 if ( LJ::is_enabled('css_cleaner') ) {
-                    $style = DW::CSSCleaner::clean_inline( 'css_html_style', $style,
-                        LJ::CSS::Cleaner->new, rewrite_urls => 1 );
+                    $style = DW::CSSCleaner::clean_inline(
+                        'css_html_style', $style,
+                        LJ::CSS::Cleaner->new,
+                        rewrite_urls => 1,
+                        fragment     => 1
+                    );
                     if ($LJ::IS_DEV_SERVER) {
                         $style = "/* cleaned */\n" . $style;
                     }
@@ -910,7 +914,9 @@ TOKEN:
                             # and then run it through a harder CSS cleaner that does a full parse
                             $hash->{style} = DW::CSSCleaner::clean_inline(
                                 $style_operation, $hash->{style},
-                                LJ::CSS::Cleaner->new, declarations => 1
+                                LJ::CSS::Cleaner->new,
+                                declarations => 1,
+                                fragment     => 1
                             );
                         }
                     }

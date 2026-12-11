@@ -214,7 +214,9 @@ sub _rewrite_urls {
 #                  the cleaned template; only the comparison fills it in.
 #   fragment     - also compare this cleaning with the service's fragment check,
 #                  on css as it is, under the name "<operation>_fragment". It is
-#                  sampled on its own and the Perl cleaner still runs once.
+#                  sampled on its own and the Perl cleaner still runs once. Unless
+#                  the rollout's profiles name one, a cleaner which is not
+#                  LJ::CSS::Cleaner asks for the "fragment-plain" profile.
 sub clean_inline {
     my ( $operation, $css, $cleaner, %opts ) = @_;
 
@@ -235,12 +237,14 @@ sub clean_inline {
 
     # what this one cleaning is compared as, with the options that differ
     my @comparisons = ( { operation => $operation } );
-    push @comparisons,
-        {
-        operation => "${operation}_fragment",
-        opts      => { fragment => 1, declarations => 0, color_template => 0 },
-        }
-        if $opts{fragment};
+    if ( $opts{fragment} ) {
+        my %fragment = ( fragment => 1, declarations => 0, color_template => 0 );
+
+        # the service's default fragment profile matches LJ::CSS::Cleaner
+        $fragment{default_profile} = 'fragment-plain'
+            unless $cleaner->isa('LJ::CSS::Cleaner');
+        push @comparisons, { operation => "${operation}_fragment", opts => \%fragment };
+    }
     my %shared = %opts;
     delete $shared{fragment};
 
@@ -359,7 +363,7 @@ sub _shadow {
 
     my $rollout = DW::ServiceRollout->new( $operation, 'css' ) or return;
 
-    my $profile = ( $rollout->config->{profiles} || {} )->{$operation};
+    my $profile = ( $rollout->config->{profiles} || {} )->{$operation} // $opts{default_profile};
     my $sampled = $opts{sampled} // DW::ServiceRollout::sample_shadow( $rollout->config );
 
     # A color template is not a stylesheet until it is filled in. Perl's side is
