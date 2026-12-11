@@ -33,6 +33,22 @@
     $PROTOCOL = "https"; # Should always be https except on dev servers
     $DOMAIN = $DW::PRIVATE::DOMAIN;
 
+    # Optional, experimental: try the private Rust CSS cleaner service on external
+    # stylesheets (the CSS proxy) by percentage. Nothing changes unless enabled.
+    # See src/README.md before raising rust_primary_pct.
+    #%SERVICE_ROLLOUT = (
+    #    extcss => {
+    #        enabled          => 1,
+    #        rust_url         => "http://127.0.0.1:8190",
+    #        rust_primary_pct => 0,    # 0-100: stylesheet URLs answered by Rust
+    #        shadow_pct       => 1,    # 0-100: cache misses that also run the other cleaner
+    #        # Holds users' stylesheets and URLs: use a directory only the web user can read.
+    #        discrepancy_log  => "/var/log/dreamwidth-private/extcss.jsonl",
+    #        # Only if the service reports a different policy revision from this code's default:
+    #        #rust_revision   => "...",
+    #    },
+    #);
+
     # human readable name of this site as well as shortened versions
     # CHANGE THIS
     $SITENAME = "A New Dreamwidth Installation";

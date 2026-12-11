@@ -18,6 +18,7 @@ _build
 *.sw?
 src/proxy/proxy
 src/dwtool/dwtool
+/src/target/
 .vscode
 .vstags
 .perl-cpm
