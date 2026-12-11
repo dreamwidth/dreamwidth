@@ -3,8 +3,9 @@
 // The editor toolbar: a hand-rolled strip of buttons (no menu library).
 // Button state refreshes on every editor update via update().
 //
-// The comment profiles are the entry toolbar with buttons taken away: no cut,
-// poll or embed in a comment, and for anonymous commenters nothing whose
+// The comment profiles are the entry toolbar with buttons taken away: no
+// poll or embed in a comment, the cut button making a collapsible section
+// (<details>) instead of a cut tag, and for anonymous commenters nothing whose
 // result their comment would lose (styles and tables).
 //
 // Authors:
@@ -53,6 +54,7 @@ import {
     setTextStyles,
     insertTable,
     insertCut,
+    insertDetails,
 } from "./commands.js";
 import { normalizeColor, normalizeFontSize } from "./style.js";
 
@@ -707,13 +709,12 @@ export function buildToolbar(schema, strings, pageOptions) {
         html: ICONS.quote,
         command: wrapIn(schema.nodes.blockquote),
     });
-    if (!comment)
-        addButton(group, {
-            name: "cut",
-            title: strings.cut,
-            html: ICONS.cut,
-            command: insertCut(schema),
-        });
+    addButton(group, {
+        name: comment ? "details" : "cut",
+        title: comment ? strings.details : strings.cut,
+        html: ICONS.cut,
+        command: comment ? insertDetails(schema, strings.cutDefault) : insertCut(schema),
+    });
     addButton(group, {
         name: "hr",
         title: strings.hr,

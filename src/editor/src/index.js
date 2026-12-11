@@ -84,6 +84,7 @@ const DEFAULT_STRINGS = {
     orderedList: "Numbered list",
     blockquote: "Quote",
     cut: "Cut tag",
+    details: "Collapsible section",
     hr: "Horizontal line",
     outdent: "Unindent",
     indent: "Indent",
