@@ -147,6 +147,9 @@ sub clean {
     my $journal      = $opts->{journal}      || "";
     my $ditemid      = $opts->{ditemid}      || "";
 
+    # whose style attributes these are, for the CSS cleaner rollout
+    my $style_operation = $opts->{style_operation} || 'css_html_style_attr';
+
     my %action = ();
     my %remove = ();
     if ( ref $opts->{'allow'} eq "ARRAY" ) {
@@ -905,8 +908,10 @@ TOKEN:
                         if ( $opts->{'clean_js_css'} && LJ::is_enabled('css_cleaner') ) {
 
                             # and then run it through a harder CSS cleaner that does a full parse
-                            my $css = LJ::CSS::Cleaner->new;
-                            $hash->{style} = $css->clean_property( $hash->{style} );
+                            $hash->{style} = DW::CSSCleaner::clean_inline(
+                                $style_operation, $hash->{style},
+                                LJ::CSS::Cleaner->new, declarations => 1
+                            );
                         }
                     }
 
@@ -1843,6 +1848,7 @@ sub clean_event {
             mode                    => 'allow',
             remove                  => $event_remove,
             cleancss                => 1,
+            style_operation         => 'css_event_style_attr',
             maximgwidth             => $opts->{maximgwidth},
             maximgheight            => $opts->{maximgheight},
             imageplaceundef         => $opts->{imageplaceundef},
@@ -1951,6 +1957,7 @@ sub clean_comment {
             allow              => \@comment_all,
             cleancss           => 1,
             strongcleancss     => 1,
+            style_operation    => 'css_comment_style_attr',
             extractlinks       => $opts->{anon_comment},
             extractimages      => $opts->{anon_comment},
             noearlyclose       => 1,

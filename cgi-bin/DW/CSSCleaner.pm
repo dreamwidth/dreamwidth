@@ -2,10 +2,11 @@
 #
 # DW::CSSCleaner
 #
-# The two ways to clean a stylesheet, the Perl cleaner and the private Rust
-# service in src/css-cleaner, and how their results are compared and recorded
-# while the service is rolled out with DW::ServiceRollout. /extcss can be
-# answered by either one; every other stylesheet is only compared.
+# The two ways to clean CSS, the Perl cleaner and the private Rust service in
+# src/css-cleaner, and how their results are compared and recorded while the
+# service is rolled out with DW::ServiceRollout. /extcss can be answered by
+# either one; stylesheets and style attributes cleaned elsewhere are only
+# compared.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -34,6 +35,7 @@ use Log::Log4perl;
 use LWP::UserAgent;
 use MIME::Base64 qw( encode_base64 );
 use Time::HiRes qw( clock_gettime CLOCK_MONOTONIC );
+use URI::Escape qw( uri_escape_utf8 );
 
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
@@ -121,14 +123,21 @@ sub _perl_tags {
 
 # The service on the same input, then $finish on what it returns (by default the
 # same URL rewriting). Never dies: a failure is an outcome with ok false.
+#
+#   declarations - css is a declaration list, not a stylesheet
+#   profile      - the service profile to ask for, instead of its default
 sub rust_outcome {
-    my ( $config, $css, $finish ) = @_;
+    my ( $config, $css, $finish, %opts ) = @_;
     $finish //= \&_rewrite_urls;
+    my $clean = $opts{declarations} ? \&clean_declarations : \&clean_stylesheet;
 
-    my $expected = expected_revision($config);
-    my $outcome  = eval {
-        my $reply = clean_stylesheet( $config->{rust_url}, $css );
-        my %got   = ( status => $reply->{status}, expected_revision => $expected );
+    # only the default stylesheet profile has a revision to expect
+    my $expected =
+        $opts{declarations} || defined $opts{profile} ? undef : expected_revision($config);
+    my %got     = ( expected_revision => $expected );
+    my $outcome = eval {
+        my $reply = $clean->( $config->{rust_url}, $css, profile => $opts{profile} );
+        @got{qw( status revision profile )} = @$reply{qw( status revision profile )};
 
         return { %got, ok => 0, error => $reply->{error}, tags => ['rust_result:error'] }
             if defined $reply->{error};
@@ -138,23 +147,19 @@ sub rust_outcome {
             ok           => 1,
             body         => $finish->( $reply->{body} ),
             content_type => $CONTENT_TYPE{rust},
-            revision     => $reply->{revision},
-            profile      => $reply->{profile},
             tags         => [
-                'rust_result:' .   ( length $reply->{body}           ? 'nonempty' : 'empty' ),
-                'rust_revision:' . ( $reply->{revision} eq $expected ? 'expected' : 'unexpected' ),
+                'rust_result:' . ( length $reply->{body} ? 'nonempty' : 'empty' ),
+                defined $expected
+                ? 'rust_revision:' . ( $reply->{revision} eq $expected ? 'expected' : 'unexpected' )
+                : (),
             ],
         };
     };
     return $outcome if $outcome;
 
-    $log->warn("CSS cleaner failed: $@");
-    return {
-        ok                => 0,
-        error             => "$@",
-        expected_revision => $expected,
-        tags              => ['rust_result:error']
-    };
+    my $error = "$@";
+    $log->warn("CSS cleaner failed: $error");
+    return { %got, ok => 0, error => $error, tags => ['rust_result:error'] };
 }
 
 sub _rewrite_urls {
@@ -163,31 +168,35 @@ sub _rewrite_urls {
     return $css;
 }
 
-# Cleans one complete stylesheet with the caller's Perl cleaner and returns that,
-# which is all that happens without an enabled "css" rollout. When the rollout
-# samples the call, the service is also given the same input and the two results
-# are compared. The service never answers here, whatever rust_primary_pct says.
+# Cleans one complete stylesheet or declaration list with the caller's Perl
+# cleaner and returns that, which is all that happens without an enabled "css"
+# rollout. When the rollout samples the call, the service is also given the same
+# input and the two results are compared. The service never answers here,
+# whatever rust_primary_pct says.
 #
 # The comparison is made before returning, except under hold_comparisons, which
 # puts it off. Otherwise a pending process timer is the caller's time limit, so
 # there is no comparison at all.
 #
-#   operation    - names this source in metrics and the discrepancy log
-#   css          - the stylesheet, as the caller holds it
+#   operation    - names this source in metrics, the discrepancy log and the
+#                  "css" rollout's profiles
+#   css          - the CSS, as the caller holds it
 #   cleaner      - the Perl cleaner the caller uses
+#   declarations - css is a declaration list, as in a style attribute
 #   rewrite_urls - the caller runs css_cleaner_transform on cleaned CSS
 #   precleaned   - css can contain output of an earlier Perl cleaning pass
 sub clean_inline {
     my ( $operation, $css, $cleaner, %opts ) = @_;
 
+    my $method = $opts{declarations} ? 'clean_property' : 'clean';
     my $tags;
     my $perl = sub {
-        my $clean = $cleaner->clean($css);
+        my $clean = $cleaner->$method($css);
         $tags = _perl_tags( $css, $clean ) if defined $css;
         return $opts{rewrite_urls} ? _rewrite_urls($clean) : $clean;
     };
 
-    # an absent or empty value holds no stylesheet to compare
+    # an absent or empty value holds nothing to compare
     return $perl->() unless defined $css && length $css;
 
     # No eval here: it could swallow the die of a time limit which is running.
@@ -290,6 +299,8 @@ sub _shadow {
 
     my $rollout = DW::ServiceRollout->new( $operation, 'css' ) or return;
 
+    my $profile = ( $rollout->config->{profiles} || {} )->{$operation};
+
     # the service takes bytes; some callers hold characters
     my $input = _bytes($css);
     my $rust  = sub {
@@ -300,7 +311,11 @@ sub _shadow {
             $body = Encode::decode( 'UTF-8', $body ) if utf8::is_utf8($css);
             return _bytes( $opts{rewrite_urls} ? _rewrite_urls($body) : $body );
         };
-        my $outcome = rust_outcome( $rollout->config, $input, $finish );
+        my $outcome = rust_outcome(
+            $rollout->config, $input, $finish,
+            declarations => $opts{declarations},
+            profile      => $profile
+        );
 
         # nothing is served over HTTP here
         delete $outcome->{content_type};
@@ -320,6 +335,8 @@ sub _shadow {
                 rust            => $rust,
                 discrepancy_log => $rollout->config->{discrepancy_log},
             );
+            $record->{kind}              = $opts{declarations} ? 'declarations' : 'stylesheet';
+            $record->{requested_profile} = $profile if defined $profile;
             $record->{input_may_include_perl_cleaned_css} = 1 if $opts{precleaned};
             return $record;
         },
@@ -336,14 +353,27 @@ sub _bytes {
     return $string;
 }
 
-# Sends a stylesheet, as bytes, to the service at $url. Returns a hashref with
-# the cleaned UTF-8 bytes (possibly empty) in body, the service's policy revision
-# and the name of the profile it says it used, or with error set if there is no
-# usable response.
+# These send a stylesheet or a declaration list, as bytes, to the service at
+# $url. They return a hashref with the cleaned UTF-8 bytes (possibly empty) in
+# body, the service's policy revision and the name of the profile it says it
+# used, or with error set if there is no usable response. With profile => $name
+# the service is asked for that profile, and a response which does not say it
+# used it is not usable.
 sub clean_stylesheet {
-    my ( $url, $css ) = @_;
+    my ( $url, $css, %opts ) = @_;
+    return _clean( $url, 'stylesheet', $css, $opts{profile} );
+}
+
+sub clean_declarations {
+    my ( $url, $css, %opts ) = @_;
+    return _clean( $url, 'declarations', $css, $opts{profile} );
+}
+
+sub _clean {
+    my ( $url, $kind, $css, $wanted ) = @_;
 
     ( my $base = $url // '' ) =~ s!/+$!!;
+    my $query = defined $wanted ? '?profile=' . uri_escape_utf8($wanted) : '';
 
     # Not LJ::get_useragent: its default agent refuses private addresses, which
     # is where this service lives.
@@ -356,7 +386,7 @@ sub clean_stylesheet {
 
     my $res = eval {
         my $req = HTTP::Request->new(
-            POST => "$base/v1/css/stylesheet",
+            POST => "$base/v1/css/$kind$query",
             [ 'Content-Type' => 'text/css' ], $css
         );
         _request_with_deadline($req);
@@ -381,6 +411,9 @@ sub clean_stylesheet {
     elsif ( !$res->header('X-DW-CSS-Policy-Revision') ) {
         $problem = 'no policy revision';
     }
+    elsif ( defined $wanted && ( $res->header('X-DW-CSS-Profile') // '' ) ne $wanted ) {
+        $problem = 'unexpected profile';
+    }
     elsif ( defined $res->content_length && $res->content_length != length $res->content ) {
         $problem = 'incomplete body';
     }
@@ -389,20 +422,23 @@ sub clean_stylesheet {
     my $status = $res
         && ( $res->header('Client-Warning') // '' ) ne 'Internal response' ? $res->code : undef;
 
+    # what the response says about itself, kept even when it is not usable
+    my %said;
+    if ($res) {
+        my $revision = $res->header('X-DW-CSS-Policy-Revision');
+        my $profile  = $res->header('X-DW-CSS-Profile');
+        $said{revision} = $revision if defined $revision;
+        $said{profile}  = $profile  if defined $profile;
+    }
+
     if ($problem) {
         $problem =~ s/\s+/ /g;
         $problem =~ s/ $//;
         $log->warn("CSS cleaner request failed: $problem");
-        return { error => $problem, status => $status };
+        return { %said, error => $problem, status => $status };
     }
 
-    my $profile = $res->header('X-DW-CSS-Profile');
-    return {
-        body     => $res->content,
-        revision => scalar $res->header('X-DW-CSS-Policy-Revision'),
-        status   => $status,
-        defined $profile ? ( profile => $profile ) : (),
-    };
+    return { %said, body => $res->content, status => $status };
 }
 
 # LWP's timeout only limits inactivity, so a slow trickle needs a timer. Any

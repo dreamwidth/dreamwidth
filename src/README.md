@@ -17,9 +17,8 @@ cargo test
 A proof of concept: a parser-based alternative to the Perl cleaner, rolled out by
 percentage so the two can be compared on real stylesheets. The CSS proxy
 (`/extcss`) can be answered by either one. [Stylesheets cleaned in
-pages](#stylesheets-cleaned-in-pages), including S2 styles, are only compared.
-The service also accepts declaration lists such as `style` attribute values.
-Perl still handles those calls locally. See
+pages](#stylesheets-cleaned-in-pages), including S2 styles, and [`style`
+attributes](#style-attributes) are only compared. See
 [Before Rust answers real users](#before-rust-answers-real-users) for the
 remaining production work.
 
@@ -223,6 +222,7 @@ In `config-local.pl`, then restart the web server (also after any change):
         shadow_pct       => 1,
         discrepancy_log  => "/var/log/dreamwidth-private/css.jsonl",
         # rust_revision  => "...",
+        # profiles       => { css_event_style_attr => "entry-beta" },
     },
 );
 ```
@@ -248,6 +248,16 @@ It is the same number for every source.
 
 Without `enabled`, only the Perl cleaner runs and no rollout metrics are sent. The mechanism is `DW::ServiceRollout`; the stylesheet-specific parts are in
 `DW::CSSCleaner`.
+
+`profiles` is optional. It maps an `operation` name from the two tables below to
+a profile in the service's [profiles file](#profiles), which the service is then
+asked for by name. A source without an entry gets the service's default for its
+kind: `defaults.stylesheet`, or `defaults.declarations` for `style` attributes
+(without that default, those calls fail). `/extcss` ignores `profiles` and always
+gets the stylesheet default. The service picks up a profile added to its file
+without a restart; pointing a source at it is a config change on the site. A
+response which does not name the requested profile counts as a failure, so the
+comparison is `incomplete`, never `exact`.
 
 ### Stylesheets cleaned in pages
 
@@ -275,12 +285,43 @@ caller runs it on Perl's.
   descriptions, and mood theme descriptions do not.
 - Absent and empty stylesheets are not compared.
 
-Not compared: `style` attributes and other declaration lists (including S2
-`css-attrib` properties), `custom_colors_template` and any other S2 CSS property
-besides `custom_css` (the template is not a stylesheet until `%%...%%` is filled
-in; its result is part of a `css_s2_final_buffer`).
+Not compared: `custom_colors_template` and any other S2 `css` property besides
+`custom_css` (the template is not a stylesheet until `%%...%%` is filled in; its
+result is part of a `css_s2_final_buffer`).
 
-#### Time added
+### `style` attributes
+
+These are every place the Perl cleaner cleans a declaration list. As with
+stylesheets in pages, Perl's output is always what is used. The service is given
+the string the Perl cleaner was given, which is not always what the user wrote:
+
+| `operation` | Perl cleaner | Input |
+| --- | --- | --- |
+| `css_event_style_attr` | `LJ::CSS::Cleaner` | `style` attributes in `LJ::CleanHTML::clean_event`: entries, and FAQs and whatever else uses it |
+| `css_comment_style_attr` | `LJ::CSS::Cleaner` | `style` attributes in `clean_comment` |
+| `css_html_style_attr` | `LJ::CSS::Cleaner` | `style` attributes in any other `LJ::CleanHTML` call that cleans CSS, such as embed content |
+| `css_htmlcleaner_style_attr` | `CSS::Cleaner` | `style` attributes in S2 output printed through `HTMLCleaner` |
+| `css_s2_attrib` | `LJ::CSS::Cleaner` | an S2 `css-attrib` property, as written, when a style context is built |
+
+- For the three `LJ::CleanHTML` sources, the value has already had its HTML
+  entities decoded and tabs, newlines and NULs removed. With `cleancss` (entries,
+  comments, embeds) backslashes are gone too, along with whatever the options in
+  use strip, such as positioning in comments or `url()` in anonymous ones. An
+  attribute the caller drops altogether is not compared, and nothing is when
+  `css_cleaner` is disabled.
+- `HTMLCleaner` input can already have been through a cleaner, for example a
+  value a style took from a `css-attrib` property.
+- A `css-attrib` value with braces is refused before the cleaner, so it is not
+  compared. No shipped style declares a `css-attrib` property.
+- Inputs are compared as the bytes Perl holds, which are not always valid UTF-8:
+  in an entry or comment held as bytes, `LJ::CleanHTML` decodes an entity such as
+  `&#233;` to a single Latin-1 byte. The service replaces it, so it shows as a
+  difference.
+- Comparison is of the two cleaners' output, before the caller escapes it into
+  HTML or applies its own later checks. `css_cleaner_transform` runs on neither.
+- Absent and empty values are not compared.
+
+### Time added to pages
 
 There is no queue or cache: a comparison runs inside the page request or
 background job that did the cleaning. It adds a request to the service (limited to
@@ -300,6 +341,13 @@ Comparing never pauses or extends a time limit:
   compared or counted: only the Perl cleaner runs. That includes a worker's time
   limit for a job (and any `s2_run` under it) and S2 code run outside `s2_run`,
   such as `prop_init()`.
+
+`style` attributes multiply this. Each one cleaned is a separate cleaning with its
+own sampling: an entry with ten styled elements is ten, a page of entries or
+comments is the sum of theirs, and the `style` attributes a style prints through
+`HTMLCleaner` are cleaned again on every page view. Calls which are not sampled
+only add metrics. With an unresponsive service, every sampled one costs the full
+2 seconds, one after another, so start `shadow_pct` low.
 
 One request can compare several times. A journal page with custom CSS compares
 `custom_css` when the style context is built and the final buffer when it is
@@ -355,7 +403,9 @@ around cleaned CSS (`/* Cleaned CSS: */` and the like) are not compared.
 returns its input untouched (or a comment explaining a rejection), while the
 service reserializes. No equivalence rules exist yet; they should follow from
 the differences actually logged, and must not parse the Perl output with the
-Rust cleaner's parser.
+Rust cleaner's parser. A `style` attribute is `exact` only if it is already
+written the way the service writes it: a trailing semicolon or an unquoted
+`url()` is a difference.
 
 ### Metrics
 
@@ -375,34 +425,44 @@ DogStatsD distributions, in seconds.
 Classification: `perl_result` (pass, reject, error), `perl_reject_reason`
 (import_rule, charset_rule, scripting, backslash_hex, html_open_tag,
 html_close_tag, irregular_entity, low_bytes, other), `rust_result` (nonempty,
-empty, error) and `rust_revision` (expected, unexpected). `operation` is `extcss`
-or one of the four names above. Metrics carry no URLs or CSS.
+empty, error) and `rust_revision` (expected, unexpected). The last is only given
+for the default stylesheet profile: not for `style` attributes or a source with a
+`profiles` entry. `operation` is `extcss` or one of the names in the two tables
+above. Metrics carry no URLs, CSS or profile names.
 
 ### Discrepancy log
 
 Every comparison that is not `exact` appends one JSON object per line to
 `<discrepancy_log>.<pid>`, one file per process, created mode 0600. It holds
-users' stylesheets and URLs, including CSS rendered into pages that are not
-public, so put it in a directory only the user running the site can read; the
-directory is not created for you, and nothing rotates or expires the files. A
-failed write is logged and counted and does not affect the response. Because most
-non-empty stylesheets differ, expect nearly every compared call to run `diff` and
+users' stylesheets, `style` attributes and URLs, including CSS from entries,
+comments and pages that are not public, so put it in a directory only the user
+running the site can read; the directory is not created for you, and nothing
+rotates or expires the files. A failed write is logged and counted and does not
+affect the response. Because most non-empty stylesheets differ, expect nearly every compared call to run `diff` and
 add a record holding the input, both outputs and their diff.
 
 Each record has the bytes given to the cleaners, each cleaner's status, output,
-profile, revision and time, and a unified diff. An `extcss` record also has the
+profile, revision and time, and a unified diff. Records other than `extcss` ones
+say their `kind` (`stylesheet` or `declarations`) and, for a source with a
+`profiles` entry, the `requested_profile`. An `extcss` record also has the
 source URL, the origin's status, `Content-Type`, `Pragma` and `Client-Aborted`
 (set when the proxy's fetch limit cut the body short), the fetched bytes, and each
 output's content type and encoding. Records from pages say nothing about where the
 stylesheet came from. Fields ending `_base64` are exact bytes; the other text is
-for reading. To run the service again on one record, without fetching:
+for reading. To replay a record, post its decoded `prepared_base64` to
+`/v1/css/declarations` for a declaration record, or `/v1/css/stylesheet`
+for a stylesheet or `extcss` record. For either route, add
+`?profile=NAME` if the record has a `requested_profile`. For example, to
+replay the first record if it is a stylesheet without a requested profile:
 
 ```sh
 sed -n 1p css.jsonl.1234 | jq -r .prepared_base64 | base64 -d |
-    curl --data-binary @- http://127.0.0.1:8190/v1/css/stylesheet
+    curl -i --data-binary @- http://127.0.0.1:8190/v1/css/stylesheet
 ```
 
-That shows the service's output before the URL rewriting hook.
+The response body shows the service's output before the URL rewriting hook.
+Compare `X-DW-CSS-Profile-Revision` with the record's `rust.revision` to see
+whether the same revision handled both requests.
 
 When the filtering code or the Lightning CSS pin changes, update
 `ENGINE_REVISION` in `css-cleaner/src/profile.rs`. After that, or a change to the

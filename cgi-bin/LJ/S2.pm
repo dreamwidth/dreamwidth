@@ -991,8 +991,8 @@ sub escape_prop_value {
                 $_[0] = "/* bad CSS: can't use braces in a style attribute */";
                 return;
             }
-            my $clean = $css_c->clean_property( $_[0] );
-            $_[0] = $clean;
+            $_[0] =
+                DW::CSSCleaner::clean_inline( 'css_s2_attrib', $_[0], $css_c, declarations => 1 );
         }
         elsif ( defined $_[0] ) {    # plain
             $_[0] =~ s/</&lt;/g;

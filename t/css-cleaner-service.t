@@ -1,8 +1,9 @@
 # t/css-cleaner-service.t
 #
 # The CSS cleaner service: which service responses are accepted, what each
-# cleaner is given by /extcss and by the other places that clean a stylesheet,
-# what is cached, compared and logged, and what is returned when something fails.
+# cleaner is given by /extcss and by the other places that clean a stylesheet or
+# a style attribute, what is cached, compared and logged, and what is returned
+# when something fails.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -41,7 +42,13 @@ use S2;
 use S2::Compiler;
 use Time::HiRes ();
 
-my $revision = $DW::CSSCleaner::DEFAULT_REVISION;
+my $revision         = $DW::CSSCleaner::DEFAULT_REVISION;
+my %profile_revision = (
+    extcss       => $revision,
+    declarations => 'css-test+lightningcss-test+declarations+' . ( 'a' x 64 ),
+    'entry-beta' => 'css-test+lightningcss-test+entry-beta+' . ( 'b' x 64 ),
+    sheets       => 'css-test+lightningcss-test+sheets+' . ( 'c' x 64 ),
+);
 
 # The client and service must agree for the client's default cache to work.
 # The service's tests check this constant against the profiles file it ships.
@@ -91,6 +98,10 @@ unless ($pid) {
             close $fh;
         }
 
+        # the service says which profile it used; the "stale" one ignores the query
+        my ($asked) = $path =~ /\?profile=([^&]*)/;
+        $asked =~ s/%([0-9A-F]{2})/chr hex $1/ge if defined $asked;
+
         my $reply = sub {
             my (%args) = @_;
             my $out    = $args{body} // 'p {}';
@@ -100,8 +111,12 @@ unless ($pid) {
                 'Content-Length: ' . ( $args{length} // length $out ),
                 'Connection: close',
             );
-            push @head, 'X-DW-CSS-Policy-Revision: ' . ( $args{revision} // $revision ),
-                'X-DW-CSS-Profile: extcss'
+            my $default = $path =~ m!/v1/css/declarations(?:\?|$)! ? 'declarations' : 'extcss';
+            my $profile = $args{profile} // $asked // $default;
+            push @head,
+                'X-DW-CSS-Policy-Revision: '
+                . ( $args{revision} // $profile_revision{$profile} // $revision ),
+                'X-DW-CSS-Profile: ' . $profile
                 unless $args{no_revision};
             push @head, "Location: $args{location}" if $args{location};
             print {$conn} join( "\r\n", @head, '', '' ), $out;
@@ -118,6 +133,7 @@ unless ($pid) {
             $reply->( body => $body, no_revision => 1 );
         }
         elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
+        elsif ( $mode eq 'stale' )    { $reply->( body        => $body, profile => 'extcss' ) }
         elsif ( $mode eq 'empty' )    { $reply->( body        => '' ) }
         elsif ( $mode eq 'older' )    { $reply->( revision    => 'something-else' ) }
         elsif ( $mode eq 'error' )    { $reply->( status      => '500 Internal Server Error' ) }
@@ -162,6 +178,14 @@ sub hits {
     my ($mode) = @_;
     open my $fh, '<', $log->filename or die;
     return scalar grep { m!^\Q$mode\E(?:/|$)! } <$fh>;
+}
+
+# the path and query of the last request
+sub requested {
+    open my $fh, '<', $log->filename or die;
+    my @paths = <$fh>;
+    chomp( my $last = $paths[-1] );
+    return $last;
 }
 
 # accepted responses
@@ -438,6 +462,11 @@ with_fake_memcache {
         my ($record) = records();
         is( $record->{operation},     'extcss', 'under the same operation name' );
         is( $record->{rust}{profile}, 'extcss', 'with the profile the service used' );
+
+        $LJ::SERVICE_ROLLOUT{css}{profiles} = { extcss => 'other' };
+        extcss('css-profiles');
+        is( requested(), 'empty/v1/css/stylesheet', 'the proxy asks for no profile' );
+        records();
     }
 };
 
@@ -478,7 +507,7 @@ my %source = (
 
 # the "css" entry, with the Rust primary percentage up to show it is not used
 sub css_rollout {
-    my ($mode) = @_;
+    my ( $mode, %more ) = @_;
     return (
         css => {
             enabled          => 1,
@@ -486,6 +515,7 @@ sub css_rollout {
             rust_primary_pct => 100,
             shadow_pct       => 100,
             discrepancy_log  => "$log_dir/log",
+            %more,
         }
     );
 }
@@ -595,6 +625,193 @@ S2
     records();
 }
 
+# Style attributes, each through its real caller.
+my $html_cleaner = sub {
+    my ($html) = @_;
+    my $out    = '';
+    my $parser = HTMLCleaner->new( output => sub { $out .= $_[0] } );
+    $parser->parse($html);
+    $parser->eof;
+    return $out;
+};
+my $cleaned_by = sub {
+    my ( $cleaner, $css, @opts ) = @_;
+    my $html = qq{<p style="$css" title="t">x</p>};
+    $cleaner->( \$html, @opts );
+    return $html;
+};
+my %attribute = (
+    css_event_style_attr   => sub { $cleaned_by->( \&LJ::CleanHTML::clean_event,   $_[0] ) },
+    css_comment_style_attr => sub { $cleaned_by->( \&LJ::CleanHTML::clean_comment, $_[0] ) },
+    css_html_style_attr    => sub { $cleaned_by->( \&LJ::CleanHTML::clean_embed,   $_[0], {} ) },
+    css_htmlcleaner_style_attr => sub { $html_cleaner->(qq{<p style="$_[0]" title="t">x</p>}) },
+    css_s2_attrib              => sub {
+        my ($css) = @_;
+        LJ::S2::escape_prop_value( $css, 'css-attrib' );
+        return $css;
+    },
+);
+
+my $style = 'color: green; background: url(http://example.com/a.png)';
+
+for my $operation ( sort keys %attribute ) {
+    my $clean = $attribute{$operation};
+    local %LJ::SERVICE_ROLLOUT;
+    my $perl_only = $clean->($style);
+
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        my $before = hits('echo');
+        is( $clean->($style), $perl_only,                 "$operation: same result" );
+        is( hits('echo'),     $before + 1,                "$operation: compared once" );
+        is( requested(),      'echo/v1/css/declarations', "$operation: as a declaration list" );
+        is( received(),       $style,                     "$operation: given the same input" );
+        is( scalar( () = records() ), 0, "$operation: exact" );
+    }
+
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+        is( $clean->($style), $perl_only, "$operation: unaffected by a different result" );
+        my ($record) = records();
+        is_deeply(
+            [ @$record{qw( operation kind primary )}, $record->{comparison}{result} ],
+            [ $operation, 'declarations', 'perl', 'different' ],
+            "$operation: difference logged"
+        );
+        is_deeply(
+            [ @{ $record->{rust} }{qw( profile revision )} ],
+            [ 'declarations', $profile_revision{declarations} ],
+            "$operation: with the profile and revision seen"
+        );
+        is_deeply(
+            [ $record->{rust}{expected_revision}, $record->{rust}{tags} ],
+            [ undef, ['rust_result:empty'] ],
+            "$operation: which is not judged against the stylesheet one"
+        );
+    }
+
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('error');
+        is( $clean->($style), $perl_only, "$operation: unaffected by a failing service" );
+        is( ( records() )[0]{comparison}{result}, 'incomplete', "$operation: logged" );
+    }
+}
+
+# what is sent is what the Perl cleaner gets, after the caller's own changes
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+
+    $attribute{css_event_style_attr}->('co\\lor: red;&#9;margin: 0');
+    is( received(), 'color: red;margin: 0', 'entries drop backslashes and tabs first' );
+
+    $attribute{css_comment_style_attr}->('color: red; margin: 0');
+    is( received(), 'color: red; ', 'comments also drop positioning first' );
+
+    my $before = hits('echo');
+    $attribute{css_comment_style_attr}->('position: absolute');
+    {
+        local $LJ::DISABLED{css_cleaner} = 1;
+        $attribute{css_event_style_attr}->($style);
+    }
+    is( hits('echo'), $before,
+        'nothing to compare when the caller drops the style or has the cleaner off' );
+
+    # braces are refused before the cleaner is reached
+    like( $attribute{css_s2_attrib}->('p {}'), qr/can't use braces/, 'refused' );
+    is( hits('echo'), $before, 'and not compared' );
+
+    like(
+        $attribute{css_htmlcleaner_style_attr}->('font-family: comment-bake-cookie'),
+        qr/potential scripting: cookie/,
+        'HTMLCleaner attributes use the base cleaner'
+    );
+    unlike( $attribute{css_s2_attrib}->('font-family: comment-bake-cookie'),
+        qr/suspect/, 'S2 attributes use LJ::CSS::Cleaner' );
+    records();
+
+    my $characters = qq{font-family: '\x{e9}\x{263a}'};
+    for my $operation (qw( css_event_style_attr css_comment_style_attr css_s2_attrib )) {
+        my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $attribute{$operation}->($characters) };
+        is( $attribute{$operation}->($characters), $perl_only, "$operation: characters returned" );
+        is( received(), Encode::encode( 'UTF-8', $characters ), "$operation: UTF-8 sent" );
+        is( scalar( () = records() ), 0, "$operation: and compared as UTF-8" );
+    }
+
+    my $bytes = qq{font-family: '\xc3\xa9'};
+    $attribute{css_htmlcleaner_style_attr}->($bytes);
+    is( received(), $bytes, 'attribute bytes are not re-encoded' );
+    records();
+}
+
+# a source can be given a profile of its own
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout(
+        'echo',
+        profiles => {
+            css_event_style_attr   => 'entry-beta',
+            css_comment_style_attr => 'odd name&x=1',
+            css_html_style         => 'sheets',
+        }
+    );
+
+    $attribute{css_event_style_attr}->($style);
+    is( requested(), 'echo/v1/css/declarations?profile=entry-beta', 'declarations profile' );
+    $attribute{css_comment_style_attr}->($style);
+    is( requested(), 'echo/v1/css/declarations?profile=odd%20name%26x%3D1', 'escaped' );
+    $source{css_html_style}->($http_css);
+    is( requested(), 'echo/v1/css/stylesheet?profile=sheets', 'stylesheet profile' );
+    $attribute{css_s2_attrib}->($style);
+    is( requested(), 'echo/v1/css/declarations', 'other sources get the default' );
+    is( scalar( () = records() ), 0, 'all exact' );
+
+    $LJ::SERVICE_ROLLOUT{css}{rust_url} = "$base/empty";
+    $source{css_html_style}->($http_css);
+    $source{css_s2_final_buffer}->($http_css);
+    $attribute{css_event_style_attr}->($style);
+    my ( $mapped, $unmapped, $entry ) = records();
+    is_deeply(
+        [
+            @$mapped{qw( kind requested_profile )},
+            @{ $mapped->{rust} }{qw( profile revision tags )}
+        ],
+        [ 'stylesheet', 'sheets', 'sheets', $profile_revision{sheets}, ['rust_result:empty'] ],
+        'a mapped stylesheet revision is not judged'
+    );
+    is_deeply(
+        $unmapped->{rust}{tags},
+        [ 'rust_result:empty', 'rust_revision:expected' ],
+        'the default stylesheet revision still is'
+    );
+    is_deeply(
+        [ @{ $entry->{rust} }{qw( profile revision )} ],
+        [ 'entry-beta', $profile_revision{'entry-beta'} ],
+        'a named declaration records its own revision'
+    );
+
+    my $failure = DW::CSSCleaner::rust_outcome(
+        $LJ::SERVICE_ROLLOUT{css}, $http_css,
+        sub { die "rewrite failed\n" }, profile => 'sheets'
+    );
+    is_deeply(
+        [ @$failure{qw( ok status profile revision )} ],
+        [ 0, 200, 'sheets', $profile_revision{sheets} ],
+        'a failed rewrite preserves the service response metadata'
+    );
+
+    $LJ::SERVICE_ROLLOUT{css}{rust_url} = "$base/stale";
+    my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $attribute{css_event_style_attr}->($style) };
+    is( $attribute{css_event_style_attr}->($style), $perl_only, 'wrong profile: Perl result' );
+    my ($record) = records();
+    is_deeply(
+        [
+            $record->{comparison}{result}, $record->{requested_profile},
+            @{ $record->{rust} }{qw( error profile revision )}
+        ],
+        [ 'incomplete', 'entry-beta', 'unexpected profile', 'extcss', $revision ],
+        'and never counted as exact'
+    );
+}
+
 # nothing around the Perl cleaner can change what it does
 {
     my $clean = $source{css_s2_final_buffer};
@@ -668,6 +885,7 @@ function builtin start_css();
 function builtin end_css();
 function page() {
     print safe "<style>p { color: red }</style>";
+    print safe "<p style='color: green'>x</p>";
     start_css();
     print "p { color: blue }";
     end_css();
@@ -675,6 +893,7 @@ function page() {
 }
 function fails() {
     print safe "<style>p { color: red }</style>";
+    print safe "<p style='color: green'>x</p>";
     var int zero = 0;
     var int never = 1 / $zero;
 }
@@ -709,15 +928,21 @@ S2
 
     # watch the real calls: when the service is called, and how often Perl cleans
     my ( @service_calls, $perl_runs );
-    my $request = \&DW::CSSCleaner::clean_stylesheet;
-    my $perl    = \&CSS::Cleaner::clean;
+    my $request      = \&DW::CSSCleaner::clean_stylesheet;
+    my $list_request = \&DW::CSSCleaner::clean_declarations;
+    my $perl         = \&CSS::Cleaner::clean;
     no warnings 'redefine';
-    local *DW::CSSCleaner::clean_stylesheet = sub {
-        my ($timer) = Time::HiRes::getitimer( Time::HiRes::ITIMER_REAL() );
-        push @service_calls, { timer => $timer, rendered => scalar( $ret =~ /\[rendered\]/ ) };
-        return $request->(@_);
+    my $watch = sub {
+        my ($send) = @_;
+        return sub {
+            my ($timer) = Time::HiRes::getitimer( Time::HiRes::ITIMER_REAL() );
+            push @service_calls, { timer => $timer, rendered => scalar( $ret =~ /\[rendered\]/ ) };
+            return $send->(@_);
+        };
     };
-    local *CSS::Cleaner::clean = sub {
+    local *DW::CSSCleaner::clean_stylesheet   = $watch->($request);
+    local *DW::CSSCleaner::clean_declarations = $watch->($list_request);
+    local *CSS::Cleaner::clean                = sub {
         $perl_runs++;
         Time::HiRes::sleep(0.1);
         return $perl->(@_);
@@ -728,7 +953,7 @@ S2
     is( $perl_runs, 2,          'Perl cleaned each stylesheet once' );
     is_deeply(
         \@service_calls,
-        [ ( { timer => 0, rendered => 1 } ) x 2 ],
+        [ ( { timer => 0, rendered => 1 } ) x 3 ],
         'the service was called after the rendering and its alarm were over'
     );
 
@@ -736,15 +961,17 @@ S2
     is_deeply(
         [ map { [ $_->{operation}, decode_base64( $_->{prepared_base64} ) ] } @records ],
         [
-            [ css_htmlcleaner_style => 'p { color: red }' ],
-            [ css_s2_final_buffer   => 'p { color: blue }' ],
+            [ css_htmlcleaner_style      => 'p { color: red }' ],
+            [ css_htmlcleaner_style_attr => 'color: green' ],
+            [ css_s2_final_buffer        => 'p { color: blue }' ],
         ],
         'each with the input Perl had'
     );
     for my $record (@records) {
         my $output = decode_base64( $record->{perl}{body_base64} );
         ok( length $output && index( $ret, $output ) >= 0, 'and the output Perl put in the page' );
-        ok( $record->{perl}{duration_seconds} >= 0.1, 'and the time Perl took then' );
+        ok( $record->{perl}{duration_seconds} >= 0.1, 'and the time Perl took then' )
+            if $record->{kind} eq 'stylesheet';
     }
 
     @service_calls = ();
