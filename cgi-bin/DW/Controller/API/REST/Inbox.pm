@@ -2,7 +2,7 @@
 #
 # DW::Controller::API::REST::Inbox
 #
-# REST endpoints for the notification inbox of the account that owns the API key.
+# REST endpoints for a user's notification inbox, open only to the account itself.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -28,22 +28,27 @@ DW::Controller::API::REST->path( 'inbox/inbox.yaml', 1, { get => \&list_items } 
 DW::Controller::API::REST->path( 'inbox/item.yaml',  1, { get => \&get_item } );
 DW::Controller::API::REST->path( 'inbox/read.yaml',  1, { put => \&set_read } );
 
-# Returns the key owner's inbox, or undef if the account has none.
+# The inbox of the account named in the path, which must be the one that owns
+# the API key. Returns ( $inbox ), or ( undef, $error_status ).
 sub _inbox {
     my ($args) = @_;
-    my $u = $args->{user};
+
+    my $u = LJ::load_user( $args->{path}{username} );
+    return ( undef, '404' ) unless $u;
+    return ( undef, '403' ) unless $u == $args->{user};
 
     # Rendering (polls, for one) reads the remote user, which must be the owner
     # of the key rather than whoever any cookies belong to.
     LJ::set_remote($u);
 
-    return undef unless $u->can_use_esn;
-    return DW::Inbox::API->new($u);
+    return ( undef, '403' ) unless $u->can_use_esn;
+    return ( DW::Inbox::API->new($u) );
 }
 
 sub list_items {
-    my ( $self, $args ) = @_;
-    my $inbox = _inbox($args) or return $self->rest_error('403');
+    my ( $self,  $args )  = @_;
+    my ( $inbox, $error ) = _inbox($args);
+    return $self->rest_error($error) unless $inbox;
 
     my $folder = $args->{query}{folder} // 'all';
     return $self->rest_error( '400', 'Unknown folder.' )
@@ -61,8 +66,10 @@ sub list_items {
 }
 
 sub get_item {
-    my ( $self, $args ) = @_;
-    my $inbox = _inbox($args) or return $self->rest_error('403');
+    my ( $self,  $args )  = @_;
+    my ( $inbox, $error ) = _inbox($args);
+    return $self->rest_error($error) unless $inbox;
+
     my $item = $inbox->item( $args->{path}{item_id} ) or return $self->rest_error('410');
 
     my $context = $inbox->context($item);
@@ -77,8 +84,10 @@ sub get_item {
 }
 
 sub set_read {
-    my ( $self, $args ) = @_;
-    my $inbox = _inbox($args) or return $self->rest_error('403');
+    my ( $self,  $args )  = @_;
+    my ( $inbox, $error ) = _inbox($args);
+    return $self->rest_error($error) unless $inbox;
+
     my $item = $inbox->item( $args->{path}{item_id} ) or return $self->rest_error('410');
 
     if ( $args->{body}{is_read} ) {

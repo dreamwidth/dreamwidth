@@ -30,6 +30,8 @@ my ( $u,     $key )       = api_user();
 my ( $other, $other_key ) = api_user();
 my $author = temp_user();
 
+my $inbox_path = '/users/' . $u->user . '/inbox';
+
 # Reload what an API request may have changed or must not serve from cache.
 sub reset_caches {
     LJ::start_request();
@@ -62,17 +64,32 @@ my $comment_id = enqueue( LJ::Event::JournalNewComment->new($comment) );
 my $circle_id  = enqueue( LJ::Event::AddedToCircle->new( $u, $author, 2 ) );
 
 subtest 'credentials and ownership' => sub {
-    my ($res) = request( GET => '/inbox' );
+    my ($res) = request( GET => $inbox_path );
     is( $res->code, 401, 'no key' );
-    ($res) = request( PUT => "/inbox/items/$comment_id/read", json => { is_read => \1 } );
+    ($res) = request( PUT => "$inbox_path/items/$comment_id/read", json => { is_read => \1 } );
     is( $res->code, 401, 'no key for a write' );
 
-    my ( undef, $list ) = request( GET => '/inbox', key => $other_key );
+    ($res) = request( GET => $inbox_path, key => $other_key );
+    is( $res->code, 403, "another account's key can't list" );
+    ($res) = request( GET => "$inbox_path/items/$comment_id", key => $other_key );
+    is( $res->code, 403, "another account's key can't open an item" );
+    ($res) = request(
+        PUT  => "$inbox_path/items/$comment_id/read",
+        key  => $other_key,
+        json => { is_read => \1 }
+    );
+    is( $res->code, 403, "another account's key can't mark an item" );
+    my ( undef, $body ) = request( GET => "$inbox_path/items/$comment_id", key => $key );
+    ok( !$body->{item}{is_read}, 'and the item is still unread' );
+
+    # naming your own account doesn't reach someone else's item ids
+    my $own_path = '/users/' . $other->user . '/inbox';
+    my ( undef, $list ) = request( GET => $own_path, key => $other_key );
     is_deeply( $list->{items}, [], "another account sees none of these items" );
-    ($res) = request( GET => "/inbox/items/$comment_id", key => $other_key );
+    ($res) = request( GET => "$own_path/items/$comment_id", key => $other_key );
     is( $res->code, 410, "can't open another account's item" );
     ($res) = request(
-        PUT  => "/inbox/items/$comment_id/read",
+        PUT  => "$own_path/items/$comment_id/read",
         key  => $other_key,
         json => { is_read => \1 }
     );
@@ -80,34 +97,34 @@ subtest 'credentials and ownership' => sub {
 };
 
 subtest 'reading and read state' => sub {
-    my ( $res, $body ) = request( GET => "/inbox/items/$comment_id", key => $key );
+    my ( $res, $body ) = request( GET => "$inbox_path/items/$comment_id", key => $key );
     is( $res->code, 200, 'item opens' );
 
     # the test client doesn't decode, so non-ASCII arrives as UTF-8 bytes
     is( $body->{body},          "First\n\nSecr\xc3\xa9t", 'plain text with paragraph breaks' );
     is( $body->{context}{text}, 'Parent text',            'parent comment is the context' );
 
-    ( undef, $body ) = request( GET => '/inbox', key => $key );
+    ( undef, $body ) = request( GET => $inbox_path, key => $key );
     ok( !grep( { $_->{is_read} } @{ $body->{items} } ), 'GETs leave everything unread' );
 
     ( $res, $body ) = request(
-        PUT  => "/inbox/items/$comment_id/read",
+        PUT  => "$inbox_path/items/$comment_id/read",
         key  => $key,
         json => { is_read => \1 }
     );
     is( $res->code, 200, 'marked read' );
     ok( $body->{is_read}, 'read confirmed' );
-    ( undef, $body ) = request( GET => '/inbox', key => $key, query => { folder => 'unread' } );
+    ( undef, $body ) = request( GET => $inbox_path, key => $key, query => { folder => 'unread' } );
     is_deeply( [ map { $_->{id} } @{ $body->{items} } ], ["$circle_id"], 'unread folder filters' );
 
     ( undef, $body ) = request(
-        PUT  => "/inbox/items/$comment_id/read",
+        PUT  => "$inbox_path/items/$comment_id/read",
         key  => $key,
         json => { is_read => \0 }
     );
     ok( !$body->{is_read}, 'marked unread again' );
 
-    ($res) = request( GET => '/inbox', key => $key, query => { folder => 'nope' } );
+    ($res) = request( GET => $inbox_path, key => $key, query => { folder => 'nope' } );
     is( $res->code, 400, 'unknown folder' );
 };
 
@@ -117,14 +134,14 @@ subtest 'adult content is not quoted as context' => sub {
     my $reply = $adult->t_enter_comment( u => $author, body => 'Reply' );
     my $id    = enqueue( LJ::Event::JournalNewComment->new($reply) );
 
-    my ( undef, $body ) = request( GET => "/inbox/items/$id", key => $key );
+    my ( undef, $body ) = request( GET => "$inbox_path/items/$id", key => $key );
     is( $body->{body}, 'Reply', 'the comment itself is given' );
     ok( !exists $body->{context}, 'the entry is not quoted' );
 
     reset_caches();
     my $nested    = $adult->t_enter_comment( u => $author, body => 'Nested', parent => $reply );
     my $nested_id = enqueue( LJ::Event::JournalNewComment->new($nested) );
-    ( undef, $body ) = request( GET => "/inbox/items/$nested_id", key => $key );
+    ( undef, $body ) = request( GET => "$inbox_path/items/$nested_id", key => $key );
     ok( !exists $body->{context}, 'nor is the parent comment' );
     reset_caches();
     $u->notification_inbox->delete_from_queue( LJ::NotificationItem->new( $u, $nested_id ) );
@@ -136,14 +153,14 @@ subtest 'adult content is not quoted as context' => sub {
 subtest 'visibility is rechecked' => sub {
     reset_caches();
     LJ::Comment->new( $author, jtalkid => $parent->jtalkid )->delete;
-    my ( undef, $body ) = request( GET => "/inbox/items/$comment_id", key => $key );
+    my ( undef, $body ) = request( GET => "$inbox_path/items/$comment_id", key => $key );
     is( $body->{context}{text},   'Entry text',  'a deleted parent gives way to the entry' );
     is( $body->{context}{author}, $author->user, 'and none of the parent is reported' );
 
     reset_caches();
     LJ::update_user( $author, { statusvis => 'S' } );
 
-    ( undef, $body ) = request( GET => "/inbox/items/$comment_id", key => $key );
+    ( undef, $body ) = request( GET => "$inbox_path/items/$comment_id", key => $key );
     is( $body->{body}, undef, 'no body once hidden' );
     ok( !exists $body->{context}, 'no context' );
     ok( !grep( { exists $body->{item}{$_} } qw( summary url actor journal ) ),
@@ -153,21 +170,21 @@ subtest 'visibility is rechecked' => sub {
 
     reset_caches();
     LJ::Comment->new( $author, jtalkid => $comment->jtalkid )->delete;
-    my ($res) = request( GET => "/inbox/items/$comment_id", key => $key );
+    my ($res) = request( GET => "$inbox_path/items/$comment_id", key => $key );
     is( $res->code, 410, 'deleted comment is gone' );
-    ( undef, $body ) = request( GET => '/inbox', key => $key );
+    ( undef, $body ) = request( GET => $inbox_path, key => $key );
     is_deeply( [ map { $_->{id} } @{ $body->{items} } ], ["$circle_id"], 'and not listed' );
 };
 
 subtest 'paging' => sub {
     enqueue( LJ::Event::AddedToCircle->new( $u, $author, 2 ) ) for 1 .. 29;
 
-    my ( undef, $first ) = request( GET => '/inbox', key => $key );
+    my ( undef, $first ) = request( GET => $inbox_path, key => $key );
     ok( $first->{next_cursor}, 'there is a second page' );
 
     enqueue( LJ::Event::AddedToCircle->new( $u, $other, 2 ) );
     my ( undef, $second ) =
-        request( GET => '/inbox', key => $key, query => { cursor => $first->{next_cursor} } );
+        request( GET => $inbox_path, key => $key, query => { cursor => $first->{next_cursor} } );
     ok( !$second->{next_cursor}, 'second page is the last' );
 
     my %seen;

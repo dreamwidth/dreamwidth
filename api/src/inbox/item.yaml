@@ -1,7 +1,15 @@
 ---
 paths:
-  /inbox/items/{item_id}:
+  /users/{username}/inbox/items/{item_id}:
     parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        # not the shared username schema, whose minimum length would shut
+        # out accounts with one or two character names
+        schema:
+          type: string
       - in: path
         name: item_id
         description: An inbox item id.
@@ -37,11 +45,15 @@ paths:
         401:
           $ref: ../components/errors/401.yaml
         403:
-          description: This account has no notification inbox.
+          description: >-
+            The API key belongs to another account, or this account has no
+            notification inbox.
           content:
             application/json:
               schema:
                 $ref: ../components/error.yaml
+        404:
+          $ref: ../components/errors/404-user.yaml
         410:
           description: The item is no longer in the inbox.
           content:

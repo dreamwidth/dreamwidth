@@ -1,6 +1,12 @@
 paths:
-  /inbox/items/{item_id}/read:
+  /users/{username}/inbox/items/{item_id}/read:
     parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        schema:
+          type: string
       - in: path
         name: item_id
         description: An inbox item id.
@@ -72,7 +78,13 @@ paths:
             application/json:
               schema: *a1
         "403":
-          description: This account has no notification inbox.
+          description: The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema: *a1
+        "404":
+          description: Username specified does not exist.
           content:
             application/json:
               schema: *a1

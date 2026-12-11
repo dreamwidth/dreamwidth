@@ -1,8 +1,17 @@
 ---
 paths:
-  /inbox:
+  /users/{username}/inbox:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        # not the shared username schema, whose minimum length would shut
+        # out accounts with one or two character names
+        schema:
+          type: string
     get:
-      description: Lists the notification inbox of the account that owns the API key, newest first.
+      description: Lists your notification inbox, newest first.
       parameters:
         - in: query
           name: folder
@@ -39,10 +48,14 @@ paths:
         401:
           $ref: ../components/errors/401.yaml
         403:
-          description: This account has no notification inbox.
+          description: >-
+            The API key belongs to another account, or this account has no
+            notification inbox.
           content:
             application/json:
               schema:
                 $ref: ../components/error.yaml
+        404:
+          $ref: ../components/errors/404-user.yaml
         500:
           $ref: ../components/errors/500.yaml

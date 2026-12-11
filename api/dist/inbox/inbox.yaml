@@ -1,8 +1,14 @@
 paths:
-  /inbox:
+  /users/{username}/inbox:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        schema:
+          type: string
     get:
-      description: Lists the notification inbox of the account that owns the API key,
-        newest first.
+      description: Lists your notification inbox, newest first.
       parameters:
         - in: query
           name: folder
@@ -99,7 +105,13 @@ paths:
             application/json:
               schema: *a1
         "403":
-          description: This account has no notification inbox.
+          description: The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema: *a1
+        "404":
+          description: Username specified does not exist.
           content:
             application/json:
               schema: *a1
