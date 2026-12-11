@@ -54,6 +54,7 @@ import {
     wrapperAttrs,
     wrapperStyle,
     wrapperDirection,
+    ALIGNMENTS,
     BLOCK_STYLE_PROPS,
     TEXT_STYLE_PROPS,
 } from "./style.js";
@@ -213,6 +214,11 @@ function blockExtra(dom) {
     const decls = (parseStyle(dom.getAttribute("style")) || []).filter(
         ([prop]) => BLOCK_STYLE_PROPS.includes(prop)
     );
+    // The legacy align attribute is the same alignment; an inline text-align wins.
+    const align = (dom.getAttribute("align") || "").trim().toLowerCase();
+    if (ALIGNMENTS.includes(align) && !decls.some(([prop]) => prop == "text-align")) {
+        decls.push(["text-align", align]);
+    }
     return decls.length ? { style: formatStyle(decls) } : null;
 }
 

@@ -604,6 +604,15 @@ function pasteParse(source) {
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
 }
 
+test("pasted align attribute keeps its alignment as text-align", () => {
+    const out = (src) => exportHTML(schema, pasteParse(src));
+    assert.match(out('<p align="Center">a</p>'), /<p style="text-align: center;">a<\/p>/);
+    assert.match(out('<h2 align="right">a</h2>'), /<h2 style="text-align: right;">a<\/h2>/);
+    // An inline text-align wins; an unknown value is dropped.
+    assert.match(out('<p align="right" style="text-align:left">a</p>'), /text-align: left;/);
+    assert.doesNotMatch(out('<p align="bogus">a</p>'), /text-align/);
+});
+
 test("a table inside something that keeps whitespace stays an HTML block", () => {
     const doc = importHTML(
         schema,
