@@ -450,7 +450,12 @@ sub tellafriend_handler {
         if ( !$uisjowner && $entry->security ne 'public' ) {
             return error_ml("$scope.email.warning.public");
         }
-        if ( $uisjowner && $entry->security eq 'private' ) {
+        if (
+            $uisjowner
+            && ( $entry->security eq 'private'
+                || ( $entry->security eq 'usemask' && !$entry->allowmask ) )
+            )
+        {
             return error_ml("$scope.email.warning.private");
         }
         if ( $uisjowner && $entry->security eq 'usemask' ) {
