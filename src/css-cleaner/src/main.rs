@@ -13,6 +13,7 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+mod batch;
 mod fetch;
 mod store;
 
@@ -78,6 +79,7 @@ fn router(store: Arc<Store>, origin: impl Origin) -> Router {
         .route("/v1/css/stylesheet", post(stylesheet))
         .route("/v1/css/declarations", post(declarations))
         .route("/v1/css/fragment", post(fragment))
+        .route("/v1/css/batch", post(batch::route))
         .with_state(store)
         .merge(fetching)
         // The caller decides how much CSS to accept, or to have fetched.
@@ -95,17 +97,29 @@ fn select_profile<T>(
 ) -> Result<Arc<T>, StatusCode> {
     let mut named = query.iter().filter(|(key, _)| key == "profile");
     match (named.next(), named.next()) {
-        (None, _) => default.cloned().ok_or(StatusCode::BAD_REQUEST),
-        (Some((_, name)), None) if is_profile_name(name) => {
-            find(profiles, name).cloned().ok_or_else(|| {
-                if profiles.contains(name) {
-                    StatusCode::BAD_REQUEST
-                } else {
-                    StatusCode::NOT_FOUND
-                }
-            })
-        }
+        (None, _) => select_named(profiles, None, default, find),
+        (Some((_, name)), None) => select_named(profiles, Some(name), default, find),
         _ => Err(StatusCode::BAD_REQUEST),
+    }
+}
+
+/// [`select_profile`] once the request is down to the one name, or none.
+fn select_named<T>(
+    profiles: &ProfileSet,
+    name: Option<&str>,
+    default: Option<&Arc<T>>,
+    find: for<'a> fn(&'a ProfileSet, &str) -> Option<&'a Arc<T>>,
+) -> Result<Arc<T>, StatusCode> {
+    match name {
+        None => default.cloned().ok_or(StatusCode::BAD_REQUEST),
+        Some(name) if is_profile_name(name) => find(profiles, name).cloned().ok_or_else(|| {
+            if profiles.contains(name) {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::NOT_FOUND
+            }
+        }),
+        Some(_) => Err(StatusCode::BAD_REQUEST),
     }
 }
 

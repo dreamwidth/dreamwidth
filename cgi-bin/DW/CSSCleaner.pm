@@ -23,6 +23,7 @@ use strict;
 use v5.10;
 
 use DW::ServiceRollout;
+use DW::Stats;
 use LJ::CSS::Cleaner;
 use LJ::Hooks;
 
@@ -30,9 +31,10 @@ use Encode ();
 use File::Basename qw( dirname );
 use File::Temp ();
 use HTTP::Request;
+use JSON ();
 use Log::Log4perl;
 use LWP::UserAgent;
-use MIME::Base64 qw( encode_base64 );
+use MIME::Base64 qw( encode_base64 decode_base64 );
 use Time::HiRes qw( clock_gettime CLOCK_MONOTONIC );
 use URI::Escape qw( uri_escape_utf8 );
 
@@ -135,6 +137,8 @@ sub _perl_tags {
 #   fragment     - css gets the service's fragment check, which parses nothing
 #   fragment_input - whether Perl was given bytes or characters
 #   profile      - the service profile to ask for, instead of its default
+#   reply        - the service's reply, already had from a batch, instead of
+#                  calling it now
 sub rust_outcome {
     my ( $config, $css, $finish, %opts ) = @_;
     $finish //= \&_rewrite_urls;
@@ -150,7 +154,7 @@ sub rust_outcome {
         : expected_revision($config);
     my %got     = ( expected_revision => $expected );
     my $outcome = eval {
-        my $reply = $clean->(
+        my $reply = $opts{reply} // $clean->(
             $config->{rust_url}, $css,
             profile => $opts{profile},
             input   => $opts{fragment_input}
@@ -200,7 +204,7 @@ sub _rewrite_urls {
 # whatever rust_primary_pct says.
 #
 # The comparison is made before returning, except under hold_comparisons, which
-# puts it off. Otherwise a pending process timer is the caller's time limit, so
+# puts it off and makes it with the rest of its scope, in one request. Otherwise a pending process timer is the caller's time limit, so
 # there is no comparison at all.
 #
 #   operation    - names this source in metrics, the discrepancy log and the
@@ -300,53 +304,127 @@ sub clean_inline {
     return $output;
 }
 
-# Runs $code, which has a time limit of its own, without letting clean_inline
-# compare anything while it runs. Returns a sub which makes those comparisons,
-# for the caller to run once the limit is gone. Neither the service nor diff uses
-# any of the time $code is allowed, at the price of the caller finishing later.
+# Runs $code, collecting what clean_inline compares instead of comparing it,
+# and returns a sub which sends everything collected in one request to the
+# service and records the comparisons. The caller runs that sub once $code has
+# finished and its own time limit is gone; if $code dies, nothing is compared.
+# Neither the service nor diff uses any of the time $code is allowed, at the
+# price of the caller finishing later.
 #
-# A timer already pending here limits more than $code, so then the returned sub
-# compares nothing.
+# Inside another scope the returned sub adds the accepted cleanings to the
+# outer scope's request. The outer scope has already checked the caller's timer.
+# Otherwise a timer already pending here limits more than $code, so the returned
+# sub compares nothing.
+#
+# The returned sub never dies, and leaves $@, $! and $? as they were.
 sub hold_comparisons {
     my ($code) = @_;
 
-    my $limited = _timer_pending();
-    my $config  = $LJ::SERVICE_ROLLOUT{css};
+    my $parent = $held;
+    my $config = $parent ? $parent->{config} : $LJ::SERVICE_ROLLOUT{css};
+    unless ( ref $config eq 'HASH' && $config->{enabled} ) {
+        $code->();
+        return sub { return };
+    }
+
+    my $limited = !$parent && _timer_pending();
     my @calls;
     {
         local $held = {
             calls  => \@calls,
-            config => !$limited && ref $config eq 'HASH' && $config->{enabled} ? $config : undef,
+            config => $limited ? undef : $config,
         };
         $code->();
+    }
+
+    if ($parent) {
+        return sub {
+            push @{ $parent->{calls} }, splice @calls;
+            return;
+        };
     }
 
     return sub {
         return if $limited || _timer_pending();
 
         local ( $@, $!, $? );
-        for my $call (@calls) {
-
-            # the Perl cleaner already ran; hand back what it made then
-            my $control = sub {
-                return { ok => 1, body => $call->{output}, tags => $call->{tags} };
-            };
-            for my $comparison ( @{ $call->{comparisons} } ) {
-                my $name     = $comparison->{operation};
-                my $shadowed = eval {
-                    _shadow(
-                        $name, $call->{css}, $control,
-                        %{ $call->{opts} },
-                        %{ $comparison->{opts} || {} },
-                        sampled => $comparison->{sampled}
-                    );
-                    1;
-                };
-                $log->warn("$name: comparison not run: $@") unless $shadowed;
-            }
-        }
+        eval { _compare_held( \@calls ); 1 } or $log->warn("CSS comparisons not run: $@");
         return;
     };
+}
+
+# Compares what a scope collected. Every sampled comparison goes to the service
+# in a single batch, never one request each, and the results are then recorded one
+# by one exactly as an immediate comparison would be.
+sub _compare_held {
+    my ($calls) = @_;
+
+    my $config = $LJ::SERVICE_ROLLOUT{css};
+    my @items;
+    my @jobs;
+    for my $call (@$calls) {
+        for my $comparison ( @{ $call->{comparisons} } ) {
+            my %opts = ( %{ $call->{opts} }, %{ $comparison->{opts} || {} } );
+            my $job  = { call => $call, comparison => $comparison, opts => \%opts };
+            push @jobs, $job;
+            next unless $comparison->{sampled};
+
+            # an item which can't be made is incomplete, never a request of its own
+            my $made = eval {
+                my $item = {
+                    id   => '' . ( @items + 1 ),
+                    kind => $opts{fragment} ? 'fragment'
+                    : $opts{declarations} ? 'declarations'
+                    : 'stylesheet',
+                    profile => _comparison_profile( $config, $comparison->{operation}, %opts ),
+                    body    => _service_input( $call->{css}, %opts ),
+                };
+                $item->{input} = utf8::is_utf8( $call->{css} ) ? 'characters' : 'bytes'
+                    if $opts{fragment};
+                push @items, $item;
+                $job->{item} = $item;
+                1;
+            };
+            $job->{error} = "batch item not made: $@" unless $made;
+        }
+    }
+
+    my ( $replies, $transport_seconds ) =
+        @items && ref $config eq 'HASH' && $config->{enabled}
+        ? _batch( $config->{rust_url}, \@items )
+        : ( {}, 0 );
+
+    for my $job (@jobs) {
+        my ( $call, $comparison ) = @$job{qw( call comparison )};
+        my $name = $comparison->{operation};
+
+        # the Perl cleaner already ran; hand back what it made then
+        my $control = sub {
+            return { ok => 1, body => $call->{output}, tags => $call->{tags} };
+        };
+        my %batched;
+        if ( $comparison->{sampled} ) {
+            my $reply = $job->{item} && $replies->{ $job->{item}{id} };
+            $reply ||= { error => $job->{error} // 'no batch reply' };
+            %batched = (
+                rust_reply     => $reply,
+                prepared_input => $job->{item} ? $job->{item}{body} : undef,
+                shadow_seconds => $reply->{duration_seconds}
+                    // ( $job->{item} ? $transport_seconds : 0 ),
+            );
+        }
+
+        my $shadowed = eval {
+            _shadow(
+                $name, $call->{css}, $control, %{ $job->{opts} },
+                sampled => $comparison->{sampled},
+                %batched
+            );
+            1;
+        };
+        $log->warn("$name: comparison not run: $@") unless $shadowed;
+    }
+    return;
 }
 
 # Whether an alarm() or other real-time timer is counting down in this process.
@@ -363,7 +441,7 @@ sub _shadow {
 
     my $rollout = DW::ServiceRollout->new( $operation, 'css' ) or return;
 
-    my $profile = ( $rollout->config->{profiles} || {} )->{$operation} // $opts{default_profile};
+    my $profile = _comparison_profile( $rollout->config, $operation, %opts );
     my $sampled = $opts{sampled} // DW::ServiceRollout::sample_shadow( $rollout->config );
 
     # A color template is not a stylesheet until it is filled in. Perl's side is
@@ -371,7 +449,7 @@ sub _shadow {
     # filled in first.
     my $input;
     if ($sampled) {
-        $input = _bytes( $opts{color_template} ? _fill_color_template($css) : $css );
+        $input = $opts{prepared_input} // _service_input( $css, %opts );
         my $perl = $control;
         $control = sub {
             my $outcome = $perl->();
@@ -403,7 +481,8 @@ sub _shadow {
             declarations   => $opts{declarations},
             fragment       => $opts{fragment},
             fragment_input => $characters ? 'characters' : 'bytes',
-            profile        => $profile
+            profile        => $profile,
+            reply          => $opts{rust_reply}
         );
 
         # nothing is served over HTTP here
@@ -414,6 +493,7 @@ sub _shadow {
     $rollout->run(
         calls           => { perl => $control, rust => $rust },
         primary_seconds => $opts{primary_seconds},
+        shadow_seconds  => $opts{shadow_seconds},
         sampled         => $sampled,
         compare         => \&compare_inline,
         record          => sub {
@@ -443,6 +523,18 @@ sub _shadow {
     );
     $rollout->finish('success');
     return;
+}
+
+# The profile a comparison asks the service for, if it names one.
+sub _comparison_profile {
+    my ( $config, $operation, %opts ) = @_;
+    return ( $config->{profiles} || {} )->{$operation} // $opts{default_profile};
+}
+
+# What the service is given for $css: bytes, with a color template filled in.
+sub _service_input {
+    my ( $css, %opts ) = @_;
+    return _bytes( $opts{color_template} ? _fill_color_template($css) : $css );
 }
 
 # A copy of a color template with every placeholder replaced, wherever it is.
@@ -511,14 +603,7 @@ sub _clean {
     push @params, 'input=' . uri_escape_utf8($input)    if $fragment;
     my $query = @params ? '?' . join( '&', @params ) : '';
 
-    # Not LJ::get_useragent: its default agent refuses private addresses, which
-    # is where this service lives.
-    $ua //= LWP::UserAgent->new(
-        keep_alive        => 1,
-        max_redirect      => 0,
-        protocols_allowed => [ 'http', 'https' ],
-    );
-    $ua->timeout($DEADLINE);
+    _user_agent();
 
     my $res = eval {
         my $req = HTTP::Request->new(
@@ -585,6 +670,214 @@ sub _clean {
     }
 
     return { %said, %verdict, body => $res->content, status => $status };
+}
+
+# The agent for the service, with the deadline for one exchange.
+sub _user_agent {
+
+    # Not LJ::get_useragent: its default agent refuses private addresses, which
+    # is where this service lives.
+    $ua //= LWP::UserAgent->new(
+        keep_alive        => 1,
+        max_redirect      => 0,
+        protocols_allowed => [ 'http', 'https' ],
+    );
+    $ua->timeout($DEADLINE);
+    return $ua;
+}
+
+# Sends every item, each a hashref of id, kind, profile (if any), body and, for a
+# fragment, input, to the service's batch route in one request, with the one
+# deadline for all of them. Returns a hashref of replies by id, each shaped like
+# what clean_stylesheet, clean_declarations and clean_fragment return and also
+# holding the service's own duration_seconds when it said, and the seconds the
+# exchange took. Never dies, and never sends a second request: a failure of the
+# exchange, or of an item, is an error in the replies concerned.
+#
+# A reply is paired with its item by id alone. An id the response does not hold
+# exactly once, or holds with anything this does not accept, is an error for that
+# item only; an id which was not sent is ignored. Only a response which is not a
+# batch at all fails every item.
+sub _batch {
+    my ( $url, $items ) = @_;
+
+    my $started  = clock_gettime(CLOCK_MONOTONIC);
+    my @exchange = eval { _exchange_batch( $url, $items ) };
+    my ( $replies, $status, $problem ) = @exchange ? @exchange : ( undef, 'error', "$@" );
+    my $seconds = clock_gettime(CLOCK_MONOTONIC) - $started;
+
+    my $unusable = 0;
+    if ( defined $problem ) {
+        $problem =~ s/\s+/ /g;
+        $problem =~ s/ $//;
+        $log->warn("CSS cleaner batch failed: $problem");
+        $replies = { map { ( $_->{id} => { error => $problem, status => undef } ) } @$items };
+    }
+    else {
+        $unusable = grep { defined $_->{error} } values %$replies;
+        $status   = 'partial' if $unusable;
+    }
+
+    my @tags = ("status:$status");
+    DW::Stats::increment( 'dw.css_cleaner.batch.call', 1, \@tags );
+    DW::Stats::distribution( 'dw.css_cleaner.batch.duration_seconds',
+        sprintf( '%.6f', $seconds ), \@tags );
+    DW::Stats::distribution( 'dw.css_cleaner.batch.items', scalar @$items, \@tags );
+
+    return ( $replies, $seconds );
+}
+
+# One exchange for _batch. Returns the replies by id and 'ok', or no replies, a
+# bounded word for what went wrong and the problem in words. An exception is
+# _batch's to report.
+sub _exchange_batch {
+    my ( $url, $items ) = @_;
+
+    ( my $base = $url // '' ) =~ s!/+$!!;
+    my $json = JSON->new->utf8->canonical;
+    my $body = $json->encode(
+        {
+            items => [
+                map {
+                    +{
+                        id          => $_->{id},
+                        kind        => $_->{kind},
+                        body_base64 => encode_base64( $_->{body}, '' ),
+                        defined $_->{profile} ? ( profile => $_->{profile} ) : (),
+                        defined $_->{input}   ? ( input   => $_->{input} )   : (),
+                    }
+                } @$items
+            ]
+        }
+    );
+
+    _user_agent();
+    my $res = eval {
+        _request_with_deadline(
+            HTTP::Request->new(
+                POST => "$base/v1/css/batch",
+                [ 'Content-Type' => 'application/json' ], $body
+            )
+        );
+    };
+    my $error = $@;
+
+    # when it can't connect, LWP makes up a response of its own
+    my $answered = $res && ( $res->header('Client-Warning') // '' ) ne 'Internal response';
+    return (
+        undef,
+        ( $error =~ /deadline exceeded/ ? 'timeout' : 'transport_error' ),
+        $error || 'no response'
+    ) unless $answered;
+    return ( undef, 'transport_error', $res->header('X-Died') || 'response aborted' )
+        if $res->header('Client-Aborted') || $res->header('X-Died');
+    return ( undef, 'http_error',       'batch ' . $res->status_line ) if $res->code != 200;
+    return ( undef, 'invalid_response', 'unexpected content type' )
+        if $res->content_type ne 'application/json';
+    return ( undef, 'invalid_response', 'incomplete body' )
+        if defined $res->content_length && $res->content_length != length $res->content;
+
+    my $document = eval { $json->decode( $res->content ) };
+    return ( undef, 'invalid_response', 'batch response is not JSON' ) unless defined $document;
+    return ( undef, 'invalid_response', 'batch response has no items' )
+        unless ref $document eq 'HASH' && ref $document->{items} eq 'ARRAY';
+
+    my %sent = map { $_->{id} => $_ } @$items;
+    my ( %entry, %repeated );
+    for my $item ( @{ $document->{items} } ) {
+        next unless ref $item eq 'HASH';
+        my $id = $item->{id};
+        next if !defined $id || ref $id;
+
+        # A hash lookup stringifies numbers. Check how JSON represents the
+        # decoded scalar before Perl uses it as a key.
+        next unless $json->encode( [$id] ) =~ /\A\["/ && exists $sent{$id};
+        if   ( exists $entry{$id} ) { $repeated{$id} = 1 }
+        else                        { $entry{$id}    = $item }
+    }
+
+    my %replies;
+    for my $id ( keys %sent ) {
+        $replies{$id} =
+              $repeated{$id} ? +{ error => 'repeated batch item' }
+            : !$entry{$id}   ? +{ error => 'missing batch item' }
+            :                  +{ _batch_reply( $entry{$id}, $sent{$id} ) };
+    }
+    return ( \%replies, 'ok' );
+}
+
+# What one batch item says, as a reply _clean would have made from the same
+# answer on its own, or an error for an item which does not hold to the protocol.
+# What the item says about its revision and profile is kept even when the item is
+# not usable.
+sub _batch_reply {
+    my ( $item, $sent ) = @_;
+
+    my $string = sub { return defined $_[0] && !ref $_[0] && length $_[0] };
+    my $number = sub {
+        return defined $_[0] && !ref $_[0] && $_[0] =~ /\A\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\z/;
+    };
+
+    my $seconds = $item->{duration_seconds};
+    my $status  = $item->{status};
+    return ( error => 'invalid batch item: duration' ) unless $number->($seconds);
+    return ( error => 'invalid batch item: status' )
+        unless defined $status && !ref $status && $status =~ /\A[1-9][0-9]{2}\z/;
+
+    if ( $status != 200 ) {
+        my $code = $item->{error};
+        return ( error => "invalid batch item: status $status" )
+            unless grep { $_ == $status } 400, 404, 422, 500;
+        return ( error => 'invalid batch item: error code' )
+            unless defined $code && !ref $code && $code =~ /\A[a-z0-9_]{1,64}\z/;
+        return (
+            error            => "batch item $status: $code",
+            status           => $status + 0,
+            duration_seconds => $seconds + 0
+        );
+    }
+
+    my %said = ( status => 200, duration_seconds => $seconds + 0 );
+    $said{revision} = $item->{revision} if $string->( $item->{revision} );
+    $said{profile}  = $item->{profile}  if $string->( $item->{profile} );
+    my $bad = sub { return ( %said, error => $_[0] ) };
+
+    my $encoded = $item->{body_base64};
+    return $bad->('invalid batch item: body') unless defined $encoded && !ref $encoded;
+    my $body = decode_base64($encoded);
+    return $bad->('invalid batch item: body encoding')
+        unless encode_base64( $body, '' ) eq $encoded;
+
+    return $bad->('no policy revision') unless exists $said{revision};
+    return $bad->('unexpected profile')
+        unless exists $said{profile}
+        && ( !defined $sent->{profile} || $said{profile} eq $sent->{profile} );
+
+    my @fields = qw( input fragment_result reject_reason );
+    my %verdict;
+    if ( $sent->{kind} eq 'fragment' ) {
+        my ( $input, $result, $reason ) = @$item{@fields};
+        return $bad->('unexpected fragment input mode')
+            unless defined $input && !ref $input && $input eq $sent->{input};
+        return $bad->('no fragment result') unless defined $result && !ref $result;
+        return $bad->('no fragment result') if defined $reason     && ref $reason;
+        if ( $result eq 'pass' && !defined $reason ) {
+            %verdict = ( result => 'pass' );
+        }
+        elsif ( $result eq 'reject' && defined $reason && grep { $_->[1] eq $reason }
+            @REJECT_REASONS )
+        {
+            %verdict = ( result => 'reject', reason => $reason );
+        }
+        else {
+            return $bad->('no fragment result');
+        }
+    }
+    elsif ( grep { exists $item->{$_} } @fields ) {
+        return $bad->('invalid batch item: fragment fields on a typed item');
+    }
+
+    return ( %said, %verdict, body => $body );
 }
 
 # LWP's timeout only limits inactivity, so a slow trickle needs a timer. Any

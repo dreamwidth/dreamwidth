@@ -96,6 +96,8 @@ be able to read the file and any replacement (mode 0644, for example).
 - `POST /v1/css/stylesheet/fetch` takes the URL of a stylesheet, [fetches
   it](#fetching-a-stylesheet) and cleans it. It selects a profile as
   `/v1/css/stylesheet` does.
+- `POST /v1/css/batch` takes [many small cleanings at once](#batch-route) so a
+  page needs one request, not one for each.
 
 The stylesheet and declaration routes accept UTF-8, remove a leading BOM and
 replace malformed bytes. The caller decides how much CSS to send. On every route,
@@ -117,6 +119,40 @@ A revision is the engine revision, the profile name and a SHA-256 of the
 profile's normalized rules. Reordering a file or editing another profile does not
 change it. The engine revision covers the filtering code and the pinned parser,
 or for a fragment profile only the fragment check.
+
+### Batch route
+
+`POST /v1/css/batch` is private to the Perl client and exists so a page costs one
+request however many values it compares. Its body is JSON, `{"items": [...]}`,
+and so is the `200` answer. Each request item is:
+
+| Field | |
+| --- | --- |
+| `id` | a string, unique in the request. The answer is paired with the request by this alone |
+| `kind` | `stylesheet`, `declarations` or `fragment`: the route it stands for |
+| `profile` | optional string, as `?profile=` on that route; without it the route's own default |
+| `body_base64` | the input bytes, in canonical padded standard base64 |
+| `input` | fragments only, `bytes` (the default) or `characters`, as `?input=` |
+
+Each answer item has the `id` and a `duration_seconds` for that item alone. A
+success is `status` `200`, `body_base64`, `profile` and `revision`, the same ones
+that route's headers give, and for a fragment `input`, `fragment_result` (`pass`
+or `reject`) and, only for `reject`, a `reject_reason`. A failure is `status` `400`,
+`404`, `422` or `500` and a short `error` code, as that route would have answered
+the same input. The answer to an empty request is `200` with no items; a request
+which is not this shape, or an item with a missing, repeated or non-string `id`, is
+`400`. Any other fault is that item's failure and does not fail the rest. The
+order of the answer's items is a convenience only. The existing routes are
+unchanged.
+
+The Perl client accepts an item only if its `id` was sent and answered once, its
+status is as above, its base64 decodes and re-encodes to the same text, and the
+revision, profile (the one asked for, if any) and fragment fields are valid for
+its kind and the input mode it asked for. Anything else is a failure of that item
+alone, which the comparison counts as `incomplete`; ids it did not send are
+ignored. A request which fails as a whole, or whose answer is not a batch, fails
+every item. **There is no retry as separate requests**, so deploy a service which
+has this route before the `css` rollout sends anything to it.
 
 ### Fetching a stylesheet
 
@@ -332,6 +368,11 @@ testing:
 
 Shadow calls (`rust_primary_pct` 0) serve only Perl output.
 
+Roll the service out before the site: a service without
+[`/v1/css/batch`](#batch-route) answers it with an error, which makes every
+comparison made in a scope `incomplete`. Perl output is unchanged, but nothing is learned
+until the service is newer.
+
 ### Rolling it out
 
 In `config-local.pl`, then restart the web server (also after any change):
@@ -541,46 +582,66 @@ the [fragment check](#fragment-check), which does the same, under its own name:
 ### Time added to pages
 
 There is no queue or cache: a comparison runs inside the page request or
-background job that did the cleaning. It adds a request to the service (limited to
-2 seconds, so an unresponsive service costs that much every time) and, if the
-results differ and a log is set, a run of `diff` and a write. The Perl cleaner
-runs once either way.
+background job that did the cleaning. It adds one request to the service for each
+[scope](#scopes) that has anything sampled (not one for each cleaning), limited to
+2 seconds for the whole request, so an unresponsive service costs that much each
+time. If results differ and a log is set it also adds a run of `diff` and a write
+for each. The Perl cleaner runs once either way.
 
-Comparing never pauses or extends a time limit:
+#### Scopes
 
-- `LJ::S2::s2_run`, which renders S2 pages and stylesheets under S2's alarm, holds
-  the comparisons for what is cleaned while the style runs. It makes them after
-  rendering and cleaning finish and the alarm is gone, still within the
-  request. That includes the final stylesheet buffer and HTML parser flush.
-  Only sampled inputs and outputs are kept until then, one copy for both
-  comparisons of a cleaning. Failed renders send no comparisons or metrics for the
-  held calls.
-- Anywhere else, a cleaning which happens while a process timer is pending is not
-  compared or counted: only the Perl cleaner runs. That includes a worker's time
-  limit for a job (and any `s2_run` under it) and S2 code run outside `s2_run`,
-  such as `prop_init()`.
+Cleanings inside a scope are collected and compared when it ends, by one
+`POST /v1/css/batch` for all of them. Each sampled comparison is an item: the
+stylesheet or declaration comparison and the fragment comparison of one cleaning
+are separate items. A scope with nothing sampled, one which was left by an
+exception and one which was started with a process timer pending send nothing.
+A scope inside another one adds its cleanings to the outer batch only after it
+finishes successfully. It uses the outer scope's timer decision. The scopes are:
 
-Every cleaning has [two comparisons](#fragment-comparisons), so with both sampled
-it waits on two calls in turn, each limited to 2 seconds. Building a style context
-cleans each `css` and `css-attrib` value separately, so a style with several such
-properties, or a list in one, adds up to two requests for each value.
+- `LJ::S2::s2_run`, which renders S2 pages and stylesheets under S2's alarm. It
+  makes the request after rendering and cleaning finish and the alarm is gone,
+  still within the page request. That includes the final stylesheet buffer and
+  HTML parser flush, and every `LJ::CleanHTML::clean` and `HTMLCleaner` call the
+  style makes. Only sampled inputs and outputs are kept until then, one copy for
+  both comparisons of a cleaning. A failed render sends no comparisons or metrics.
+- `LJ::S2::escape_all_props`, which cleans a style context's `css` and
+  `css-attrib` properties when it is built: one request for all of them. It has
+  no time limit of its own, so it is a scope of its own, apart from `s2_run`.
+- `LJ::CleanHTML::clean`, when it was not called inside either: one request for
+  every `<style>` element and `style` attribute it cleaned.
 
-`style` attributes multiply this. Each one cleaned is a separate cleaning with its
-own sampling: an entry with ten styled elements is ten, a page of entries or
-comments is the sum of theirs, and the `style` attributes a style prints through
-`HTMLCleaner` are cleaned again on every page view. Comparisons which are not
-sampled only add metrics. With an unresponsive service, every sampled one costs
-the full 2 seconds, one after another, so start `shadow_pct` low.
+Anywhere else a cleaning is compared by itself, as it happens, by one request to
+the route for its kind, exactly as before; `HTMLCleaner` used without S2 and
+direct callers of `escape_prop_value` are such places. If a process timer is
+pending, which includes a worker's time limit for a job and S2 code run outside
+`s2_run` such as `prop_init()`, that cleaning is not compared or counted: only the
+Perl cleaner runs.
+
+Each batch has one 2-second request deadline. The number and size of sampled
+items still affect transfer and processing time. A connection failure, timeout,
+status other than `200`, or invalid batch envelope marks every item
+`incomplete`. An item-level failure marks only that item `incomplete`.
+The Perl output and the page are never affected, and nothing
+the comparison does reaches the caller: not an exception, nor a change to `$@`,
+`$!` or `$?`.
+
+`style` attributes multiply the size of a request, not their number. Each one
+cleaned is a separate cleaning with its own sampling: an entry with ten styled
+elements is ten, a page of entries or comments is the sum of theirs, and the
+`style` attributes a style prints through `HTMLCleaner` are cleaned again on every
+page view. Comparisons which are not sampled only add metrics. Each scope sends
+its sampled comparisons together, so start `shadow_pct` low.
 
 One request can compare several times. A journal page with custom CSS compares
-`custom_css` when the style context is built and the final buffer when it is
-printed, each twice; its stylesheet (`/res/.../stylesheet`), when not answered
-`304`, does both again; a reading page with custom colors prints another buffer;
-and each `<style>` element a cleaner keeps is one more cleaning. An element
-`LJ::CleanHTML` keeps which S2 then prints through `HTMLCleaner` is compared by
-both. Code outside web requests that cleans HTML or builds a style context is
-included, unless it has a timer pending. Nothing remembers an earlier result, so
-the same CSS is compared again each time it is cleaned.
+`custom_css` when the style context is built (one request) and the final buffer
+when it is printed (another), each twice; its stylesheet
+(`/res/.../stylesheet`), when not answered `304`, does both again; a reading page
+with custom colors prints another buffer; and each `<style>` element a cleaner
+keeps is one more cleaning. An element `LJ::CleanHTML` keeps which S2 then prints
+through `HTMLCleaner` is compared by both. Code outside web requests that cleans
+HTML or builds a style context is included, unless it has a timer pending.
+Nothing remembers an earlier result, so the same CSS is compared again each time
+it is cleaned.
 
 ### What happens on a proxy request
 
@@ -645,6 +706,23 @@ DogStatsD distributions, in seconds.
 | `compare` | comparisons | `result` (exact, different, incomplete) and both cleaners' classification |
 | `record` | discrepancy log writes | `result` (written, error) |
 | `request_duration_seconds` | the whole request in the proxy; elsewhere, one cleaning with any comparison | `mode` (paired, unpaired), `outcome` (cache_hit, success, error, origin_error) |
+
+A scope's request is counted on its own, not tagged by `operation`:
+
+| `dw.css_cleaner.batch.` | Counts or measures | Tags |
+| --- | --- | --- |
+| `call` | requests to the batch route | `status` |
+| `duration_seconds` | the whole exchange, as the client saw it, as a distribution | `status` |
+| `items` | the number of items sent, as a distribution | `status` |
+
+`status` is `ok` (a valid batch with every item usable), `partial` (a valid batch
+with at least one unusable item), `timeout`, `transport_error` (no usable
+connection or an aborted response), `http_error` (a status other than `200`) or
+`invalid_response` (not JSON, not the shape of a batch, or the wrong type or
+length). The comparisons the items stand for are still counted under
+`dw.service_rollout.` as before, each service call (`role:shadow`) with the
+`duration_seconds` the service reported for that item, or the time of the request
+if it failed.
 
 Classification: `perl_result` (pass, reject, error), `perl_reject_reason`
 (import_rule, charset_rule, scripting, backslash_hex, html_open_tag,

@@ -23,7 +23,7 @@ use Test::More;
 use File::Temp ();
 use IO::Socket::INET;
 use JSON ();
-use MIME::Base64 qw( decode_base64 );
+use MIME::Base64 qw( decode_base64 encode_base64 );
 use POSIX ();
 
 BEGIN { require "$ENV{LJHOME}/t/lib/ljtestlib.pl"; }
@@ -71,6 +71,8 @@ my $import_css = qq{\@import url(other.css);\np { content: "\xff" }\n};
 my $log               = File::Temp->new;
 my $received          = File::Temp->new;    # the last body posted, other than to the fragment route
 my $fragment_received = File::Temp->new;    # the last body posted to the fragment route
+my $batch_log         = File::Temp->new;    # one line for each request to the batch route
+my $batch_received    = File::Temp->new;    # the last body posted to the batch route
 my $server = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
     or die "listen: $!";
 my $base = 'http://127.0.0.1:' . $server->sockport;
@@ -79,24 +81,18 @@ my $pid  = fork // die "fork: $!";
 unless ($pid) {
     local $SIG{PIPE} = 'IGNORE';
     my $fetched_empty_stylesheet;
-    while ( my $conn = $server->accept ) {
-        my ($path) = ( <$conn> // '' ) =~ m!^\S+ /(\S*)!;
-        next unless defined $path;
 
-        my $length = 0;
-        while ( defined( my $line = <$conn> ) ) {
-            $length = $1 if $line =~ /^Content-Length:\s*(\d+)/i;
-            last if $line =~ /^\r?$/;
-        }
-        my $body = '';
-        read $conn, $body, $length if $length;
+    # What the cleaner answers to $path, given to $emit. A batch item is served as
+    # the route it names would serve it, so every mode here applies to both.
+    my $serve = sub {
+        my ( $conn, $path, $body, $emit ) = @_;
 
         open my $fh, '>>', $log->filename or die;
         print {$fh} "$path\n";
         close $fh;
 
         my $is_fragment = $path =~ m!/v1/css/fragment(?:\?|$)!;
-        if ($length) {
+        if ( length $body ) {
             my $file = $is_fragment ? $fragment_received : $received;
             open $fh, '>', $file->filename or die;
             binmode $fh;
@@ -124,21 +120,34 @@ unless ($pid) {
                 : $path =~ m!/v1/css/declarations(?:\?|$)! ? 'declarations'
                 :                                            'extcss';
             my $profile = $args{profile} // $asked // $default;
-            push @head,
-                'X-DW-CSS-Policy-Revision: '
-                . ( $args{revision} // $profile_revision{$profile} // $revision ),
-                'X-DW-CSS-Profile: ' . $profile
+            my $said = $args{no_revision} ? undef : $args{revision} // $profile_revision{$profile}
+                // $revision;
+            push @head, "X-DW-CSS-Policy-Revision: $said", "X-DW-CSS-Profile: $profile"
                 unless $args{no_revision};
             push @head, "Location: $args{location}" if $args{location};
 
+            my ( $result, $input );
             if ($is_fragment) {
-                my $result = exists $args{result} ? $args{result} : 'pass';
-                my $input  = exists $args{input}  ? $args{input}  : $fragment_input // 'bytes';
+                $result = exists $args{result} ? $args{result} : 'pass';
+                $input  = exists $args{input}  ? $args{input}  : $fragment_input // 'bytes';
                 push @head, "X-DW-CSS-Fragment-Result: $result"     if defined $result;
                 push @head, "X-DW-CSS-Reject-Reason: $args{reason}" if defined $args{reason};
                 push @head, "X-DW-CSS-Fragment-Input: $input"       if defined $input;
             }
-            print {$conn} join( "\r\n", @head, '', '' ), $out;
+            $emit->(
+                {
+                    head        => \@head,
+                    body        => $out,
+                    status      => $args{status} // '200 OK',
+                    type_wrong  => defined $args{type} && $args{type} ne $type,
+                    revision    => $said,
+                    profile     => $profile,
+                    is_fragment => $is_fragment,
+                    result      => $result,
+                    reason      => $args{reason},
+                    input       => $input,
+                }
+            );
         };
 
         my ($mode) = split m!/!, $path;
@@ -207,6 +216,127 @@ unless ($pid) {
                 last unless syswrite $conn, 'x';
             }
         }
+    };
+
+    my $print = sub {
+        my ( $conn, $response ) = @_;
+        print {$conn} join( "\r\n", @{ $response->{head} }, '', '' ), $response->{body};
+    };
+
+    # The batch route: what the first path segment names is how each item is
+    # answered, except for the modes about the batch itself. These first words
+    # answer as the stylesheet route would, which is not a batch at all.
+    my %not_a_batch = map { $_ => 1 } qw( html latin1 short redirect trickle );
+    my $serve_batch = sub {
+        my ( $conn, $path, $body ) = @_;
+        my ($mode) = split m!/!, $path;
+
+        open my $fh, '>>', $batch_log->filename or die;
+        print {$fh} "$mode\n";
+        close $fh;
+        open $fh, '>', $batch_received->filename or die;
+        binmode $fh;
+        print {$fh} $body;
+        close $fh;
+
+        if ( $not_a_batch{$mode} ) {
+            return $serve->( $conn, "$mode/v1/css/stylesheet", '',
+                sub { $print->( $conn, $_[0] ) } );
+        }
+        my $raw = sub {
+            my ( $status, $text ) = @_;
+            print {$conn} join( "\r\n",
+                "HTTP/1.1 $status",
+                'Content-Type: application/json',
+                'Content-Length: ' . length $text,
+                'Connection: close',
+                '', '' ),
+                $text;
+        };
+        return $raw->( '500 Internal Server Error', '{"items":[]}' ) if $mode eq 'batch-error';
+        return $raw->( '200 OK',                    'not json' )     if $mode eq 'batch-garbage';
+        return $raw->( '200 OK',                    '{"items":"none"}' )
+            if $mode eq 'batch-bad-envelope';
+
+        my $document = eval { JSON->new->utf8->decode($body) };
+        return $raw->( '400 Bad Request', '{}' ) unless ref $document eq 'HASH';
+
+        my @items;
+        for my $request ( @{ $document->{items} } ) {
+            my @params;
+            push @params,
+                'profile='
+                . ( $request->{profile} =~ s/([^A-Za-z0-9_.~-])/sprintf '%%%02X', ord $1/ger )
+                if defined $request->{profile};
+            push @params, 'input=' . ( $request->{input} // 'bytes' )
+                if $request->{kind} eq 'fragment';
+            my $item_mode = $mode =~ /^batch-/ ? 'echo' : $mode;
+            my $route     = "$item_mode/v1/css/$request->{kind}"
+                . ( @params ? '?' . join( '&', @params ) : '' );
+
+            my $response;
+            $serve->(
+                $conn, $route,
+                MIME::Base64::decode_base64( $request->{body_base64} ),
+                sub { $response = $_[0] }
+            );
+            my ($code) = $response->{status} =~ /^(\d+)/;
+            my %item = ( id => $request->{id}, duration_seconds => 0.0125 );
+
+            if ( $code != 200 ) {
+                push @items, { %item, status => $code + 0, error => 'service_error' };
+                next;
+            }
+            push @items,
+                {
+                %item,
+                status => 200,
+                $response->{type_wrong}
+                ? ()
+                : ( body_base64 => MIME::Base64::encode_base64( $response->{body}, '' ) ),
+                defined $response->{revision} ? ( revision => $response->{revision} ) : (),
+                profile => $response->{profile},
+                $response->{is_fragment}
+                ? (
+                    defined $response->{input}  ? ( input           => $response->{input} )  : (),
+                    defined $response->{result} ? ( fragment_result => $response->{result} ) : (),
+                    defined $response->{reason} ? ( reject_reason   => $response->{reason} ) : (),
+                    )
+                : (),
+                };
+        }
+
+        @items = reverse @items if $mode eq 'batch-shuffled';
+        push @items, { %{ $items[0] }, id => '999' } if $mode eq 'batch-extra';
+        push @items, { %{ $items[0] }, id => 1 }     if $mode eq 'batch-extra-numeric';
+        $items[0]{id} = 1 if $mode eq 'batch-numeric-id';
+        push @items, { %{ $items[0] } }   if $mode eq 'batch-repeated';
+        pop @items                        if $mode eq 'batch-missing';
+        $items[0]{body_base64} =~ s/=+$// if $mode eq 'batch-unpadded';
+        $items[0]{body_base64}     = 'cB==' if $mode eq 'batch-noncanonical';
+        $items[0]{revision}        = ''     if $mode eq 'batch-no-revision';
+        $items[0]{fragment_result} = 'pass' if $mode eq 'batch-typed-fragment-field';
+        $raw->( '200 OK', JSON->new->utf8->canonical->encode( { items => \@items } ) );
+    };
+
+    while ( my $conn = $server->accept ) {
+        my ($path) = ( <$conn> // '' ) =~ m!^\S+ /(\S*)!;
+        next unless defined $path;
+
+        my $length = 0;
+        while ( defined( my $line = <$conn> ) ) {
+            $length = $1 if $line =~ /^Content-Length:\s*(\d+)/i;
+            last if $line =~ /^\r?$/;
+        }
+        my $body = '';
+        read $conn, $body, $length if $length;
+
+        if ( $path =~ m!/v1/css/batch$! ) {
+            $serve_batch->( $conn, $path, $body );
+        }
+        else {
+            $serve->( $conn, $path, $body, sub { $print->( $conn, $_[0] ) } );
+        }
         close $conn;
     }
     POSIX::_exit(0);
@@ -263,6 +393,14 @@ sub new_routes {
     my @now    = routes();
     return [ map { $now[$_] - $before[$_] } 0, 1 ];
 }
+
+# physical requests to the batch route, as opposed to the cleanings they carried
+sub batch_requests {
+    open my $fh, '<', $batch_log->filename or die;
+    return scalar( () = <$fh> );
+}
+
+sub batch_sent { return JSON->new->utf8->decode( last_body($batch_received) ) }
 
 # accepted responses
 {
@@ -1528,10 +1666,11 @@ S2
 
     # watch the real calls: when the service is called, and how often Perl cleans
     my ( @service_calls, $perl_runs );
-    my $request      = \&DW::CSSCleaner::clean_stylesheet;
-    my $list_request = \&DW::CSSCleaner::clean_declarations;
-    my $raw_request  = \&DW::CSSCleaner::clean_fragment;
-    my $perl         = \&CSS::Cleaner::clean;
+    my $request       = \&DW::CSSCleaner::clean_stylesheet;
+    my $list_request  = \&DW::CSSCleaner::clean_declarations;
+    my $raw_request   = \&DW::CSSCleaner::clean_fragment;
+    my $batch_request = \&DW::CSSCleaner::_batch;
+    my $perl          = \&CSS::Cleaner::clean;
     no warnings 'redefine';
     my $watch = sub {
         my ($send) = @_;
@@ -1544,6 +1683,7 @@ S2
     local *DW::CSSCleaner::clean_stylesheet   = $watch->($request);
     local *DW::CSSCleaner::clean_declarations = $watch->($list_request);
     local *DW::CSSCleaner::clean_fragment     = $watch->($raw_request);
+    local *DW::CSSCleaner::_batch             = $watch->($batch_request);
     local *CSS::Cleaner::clean                = sub {
         $perl_runs++;
         Time::HiRes::sleep(0.1);
@@ -1555,8 +1695,8 @@ S2
     is( $perl_runs, 2,          'Perl cleaned each stylesheet once' );
     is_deeply(
         \@service_calls,
-        [ ( { timer => 0, rendered => 1 } ) x 6 ],
-        'the service was called after the rendering and its alarm were over'
+        [ { timer => 0, rendered => 1 } ],
+        'the service was called once, after the rendering and its alarm were over'
     );
 
     my @records = records();
@@ -1601,6 +1741,236 @@ S2
     ok( $render->( 'page()', 'text/css' ), 'stylesheet rendered under a caller alarm' );
     Time::HiRes::alarm(0);
     is( scalar @service_calls, 0, 'does not compare after the render clears the caller alarm' );
+}
+
+# Everything cleaned inside one scope is compared in one request to the service.
+{
+    my $page = sub {
+        my ($count) = @_;
+        my $html = join '', map { sprintf '<style>p { color: #%06x }</style>', $_ } 1 .. $count;
+        LJ::CleanHTML::clean( \$html, { mode => 'allow' } );
+        return $html;
+    };
+    my $plain     = sub { local %LJ::SERVICE_ROLLOUT; return $page->(@_) };
+    my $perl_only = $plain->(100);
+    my $sent_ids  = sub {
+        return [ map { $_->{id} } @{ batch_sent()->{items} } ];
+    };
+
+    # 100 styles, each compared as a stylesheet and as a fragment: one request
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        my @stats;
+        no warnings 'redefine';
+        local *DW::Stats::increment    = sub { push @stats, [ c => @_ ] };
+        local *DW::Stats::distribution = sub { push @stats, [ d => @_ ] };
+
+        my ( $before, @routes ) = ( batch_requests(), routes() );
+        is( $page->(100),               $perl_only, 'the page is what Perl alone makes' );
+        is( batch_requests() - $before, 1,          'one request to the service for 100 styles' );
+        is_deeply( new_routes(@routes), [ 100, 100 ], 'which carried every comparison' );
+        is_deeply( $sent_ids->(), [ 1 .. 200 ], 'each with its own id' );
+        like( last_body($batch_received), qr/"id":"1"/, 'sent as a JSON string' );
+        unlike( last_body($batch_received), qr/"id":\d/, 'and never as a number' );
+        is_deeply(
+            [ ( map { $_->{kind} } @{ batch_sent()->{items} } )[ 0, 1 ] ],
+            [ 'stylesheet', 'fragment' ],
+            'the stylesheet and its fragment check are independent items'
+        );
+        my $first = batch_sent()->{items}[0];
+        is_deeply(
+            [ sort keys %$first ],
+            [qw( body_base64 id kind )],
+            'a stylesheet has no profile or input mode of its own'
+        );
+        is( decode_base64( $first->{body_base64} ), 'p { color: #000001 }', 'with its input' );
+        is( batch_sent()->{items}[1]{input}, 'bytes', 'a fragment says how it was read' );
+        is( scalar( () = records() ),        0,       'every comparison was exact' );
+
+        my @batch = grep { $_->[1] =~ /^dw\.css_cleaner\.batch\./ } @stats;
+        is_deeply(
+            [ map { [ @$_[ 0, 1 ], $_->[3] ] } grep { $_->[1] !~ /duration/ } @batch ],
+            [
+                [ c => 'dw.css_cleaner.batch.call',  ['status:ok'] ],
+                [ d => 'dw.css_cleaner.batch.items', ['status:ok'] ],
+            ],
+            'one physical call is counted, with a bounded status'
+        );
+        is( ( grep { $_->[1] eq 'dw.css_cleaner.batch.items' } @batch )[0][2],
+            200, 'and its items' );
+        is( scalar( grep { $_->[1] eq 'dw.css_cleaner.batch.duration_seconds' } @batch ),
+            1, 'and its time on the wire once' );
+
+        # each comparison's own call is timed by the service's own measure
+        my @shadow = grep {
+            $_->[1] eq 'dw.service_rollout.call_duration_seconds'
+                && grep { $_ eq 'role:shadow' }
+                @{ $_->[3] }
+        } @stats;
+        is( scalar @shadow, 200, 'every item has a call duration' );
+        is_deeply( [ keys %{ { map { $_->[2] => 1 } @shadow } } ],
+            ['0.012500'], 'which is the one the service reported' );
+    }
+
+    # characters are told apart from bytes
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        $source{css_html_style}->(qq{p::after { content: "\x{263a}" }});
+        is_deeply(
+            [ map { $_->{input} // '' } @{ batch_sent()->{items} } ],
+            [ '', 'characters' ],
+            'a fragment of characters is marked as such'
+        );
+        records();
+    }
+
+    # a profile the rollout names goes with the item
+    {
+        local %LJ::SERVICE_ROLLOUT =
+            css_rollout( 'echo', profiles => { css_html_style_fragment => 'strict-1' } );
+        $source{css_html_style}->('p { color: green }');
+        is_deeply(
+            [ map { $_->{profile} // '' } @{ batch_sent()->{items} } ],
+            [ '', 'strict-1' ],
+            'in the item it is for'
+        );
+        records();
+    }
+
+    # an enclosing scope sends once, whatever is cleaned inside it
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        my $before = batch_requests();
+        my $outer  = DW::CSSCleaner::hold_comparisons(
+            sub {
+                $page->(2);
+                my $inner = DW::CSSCleaner::hold_comparisons( sub { $page->(3) } );
+                $inner->();
+                is( batch_requests(), $before, 'nothing is sent while the outer scope is open' );
+
+                # A failed nested render discards its comparison callback.
+                DW::CSSCleaner::hold_comparisons( sub { $page->(4) } );
+
+                # the outer scope was not limited, so a timer started in it changes nothing
+                local $SIG{ALRM} = sub { die "alarm fired\n" };
+                Time::HiRes::alarm(20);
+                DW::CSSCleaner::hold_comparisons( sub { $page->(1) } )->();
+                Time::HiRes::alarm(0);
+            }
+        );
+        is( batch_requests(), $before, 'nor when it has been left' );
+        $outer->();
+        is( batch_requests() - $before,        1,  'one request for all of it' );
+        is( scalar @{ batch_sent()->{items} }, 12, 'with only the accepted cleanings' );
+        is( scalar( () = records() ),          0,  'and every comparison is paired' );
+
+        # one ending a scope which has a timer of its own, which limits it
+        local $SIG{ALRM} = sub { die "alarm fired\n" };
+        Time::HiRes::alarm(20);
+        $before = batch_requests();
+        is( $page->(5), $plain->(5), 'under a timer: same page' );
+        Time::HiRes::alarm(0);
+        is( batch_requests(), $before, 'nothing is sent' );
+    }
+
+    # nothing sampled, or a failed render, sends nothing
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout( 'echo', shadow_pct => 0 );
+        my $before = batch_requests();
+        is( $page->(10),      $plain->(10), 'not sampled: same page' );
+        is( batch_requests(), $before,      'not sampled: no request' );
+
+        $LJ::SERVICE_ROLLOUT{css}{shadow_pct} = 100;
+        my $compare = eval {
+            DW::CSSCleaner::hold_comparisons( sub { $page->(2); die "failed\n" } );
+        };
+        is( $@,               "failed\n", 'a failing scope fails its caller' );
+        is( batch_requests(), $before,    'and sends nothing' );
+
+        my $html = '<style>p { color: red }</style>';
+        {
+            no warnings 'redefine';
+            local *DW::CSSCleaner::_rewrite_urls = sub { die "rewrite failed\n" };
+            eval { LJ::CleanHTML::clean( \$html, { mode => 'allow' } ) };
+            is( $@, "rewrite failed\n", 'a clean which dies still dies' );
+        }
+        is( batch_requests(), $before, 'and sends nothing' );
+        records();
+    }
+
+    # the caller's state, and flush failures, stay out of its way
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        my $compare = DW::CSSCleaner::hold_comparisons( sub { $page->(1) } );
+        no warnings 'redefine';
+        local *DW::CSSCleaner::_batch = sub { die "flush exploded\n" };
+        ( $@, $! ) = ( 'kept', 7 );
+        $compare->();
+        is_deeply(
+            [ "$@",   $! + 0 ],
+            [ 'kept', 7 ],
+            'a failing flush leaves $@ and $! as they were'
+        );
+    }
+
+    # the primary output is the same when the service is not usable, and there is
+    # no second try, one request at a time
+    for my $mode (qw( batch-error batch-garbage batch-bad-envelope html short redirect )) {
+        local %LJ::SERVICE_ROLLOUT = css_rollout($mode);
+        my ( $before, @routes ) = ( batch_requests(), routes() );
+        is( $page->(3),                 $plain->(3), "$mode: Perl's page" );
+        is( batch_requests() - $before, 1,           "$mode: one request" );
+        is_deeply(
+            [ map { $_->{comparison}{result} } records() ],
+            [ ('incomplete') x 6 ],
+            "$mode: every comparison is incomplete"
+        );
+    }
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+        $LJ::SERVICE_ROLLOUT{css}{rust_url} = 'http://127.0.0.1:1';
+        my @routes = routes();
+        is( $page->(3), $plain->(3), 'unreachable service: Perl\'s page' );
+        is_deeply( new_routes(@routes), [ 0, 0 ], 'and no request is made to anything else' );
+        is_deeply(
+            [ map { $_->{comparison}{result} } records() ],
+            [ ('incomplete') x 6 ],
+            'every comparison is incomplete'
+        );
+    }
+
+    # a reply belongs to the item with its id, wherever it is, and only to that one
+    {
+        local %LJ::SERVICE_ROLLOUT = css_rollout('batch-shuffled');
+        my @routes = routes();
+        is( $page->(20),              $plain->(20), 'answers in another order: Perl\'s page' );
+        is( scalar( () = records() ), 0,            'are still paired with the right items' );
+
+        %LJ::SERVICE_ROLLOUT = css_rollout('batch-extra');
+        $page->(5);
+        is( scalar( () = records() ), 0, 'an id which was not sent is ignored' );
+
+        %LJ::SERVICE_ROLLOUT = css_rollout('batch-extra-numeric');
+        $page->(5);
+        is( scalar( () = records() ), 0, 'a numeric id does not invalidate a string id' );
+
+        my %cases = (
+            'batch-repeated'             => 'an id answered twice',
+            'batch-missing'              => 'an id never answered',
+            'batch-numeric-id'           => 'an id answered as a number',
+            'batch-unpadded'             => 'base64 without its padding',
+            'batch-noncanonical'         => 'base64 which is not the canonical encoding',
+            'batch-no-revision'          => 'a reply with no revision',
+            'batch-typed-fragment-field' => 'fragment fields on a stylesheet',
+        );
+
+        for my $mode ( sort keys %cases ) {
+            %LJ::SERVICE_ROLLOUT = css_rollout($mode);
+            is( $page->(5), $plain->(5), "$mode: Perl's page" );
+            is_deeply( [ map { $_->{comparison}{result} } records() ],
+                ['incomplete'], "$cases{$mode}: only that item is incomplete" );
+        }
+    }
 }
 
 done_testing;

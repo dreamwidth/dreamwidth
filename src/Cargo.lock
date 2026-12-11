@@ -400,6 +400,7 @@ name = "dw-css-cleaner"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "cssparser",
  "dw-fetch",
  "lightningcss",

@@ -923,16 +923,25 @@ sub escape_all_props {
     my ( $ctx, $lids ) = @_;
     my %seen_css;
 
-    foreach my $lid (@$lids) {
-        foreach my $pname ( S2::get_property_names($lid) ) {
-            next unless $ctx->[S2::PROPS]{$pname};
+    # All of a context's CSS is compared with the service in one request, once
+    # every property is cleaned. It has no time limit of its own here.
+    my $compare = DW::CSSCleaner::hold_comparisons(
+        sub {
+            foreach my $lid (@$lids) {
+                foreach my $pname ( S2::get_property_names($lid) ) {
+                    next unless $ctx->[S2::PROPS]{$pname};
 
-            my $prop       = S2::get_property( $lid, $pname );
-            my $mode       = $prop->{string_mode} || "plain";
-            my $precleaned = ( $mode eq 'css' || $mode eq 'css-attrib' ) && $seen_css{$pname}++;
-            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname, $precleaned );
+                    my $prop = S2::get_property( $lid, $pname );
+                    my $mode = $prop->{string_mode} || "plain";
+                    my $precleaned =
+                        ( $mode eq 'css' || $mode eq 'css-attrib' ) && $seen_css{$pname}++;
+                    escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname, $precleaned );
+                }
+            }
         }
-    }
+    );
+    $compare->();
+    return;
 }
 
 my $css_cleaner;

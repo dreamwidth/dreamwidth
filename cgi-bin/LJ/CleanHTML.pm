@@ -95,6 +95,23 @@ qr/^(?:area|base|basefont|br|col|embed|frame|hr|img|input|isindex|link|meta|para
 # returns: Nothing.
 # </LJFUNC>
 sub clean {
+    my @args = @_;
+
+    # CSS in the HTML is compared with the service once, when this is done
+    my ( $want, @result ) = (wantarray);
+    my $compare = DW::CSSCleaner::hold_comparisons(
+        sub {
+            if    ($want)           { @result    = _clean_html(@args) }
+            elsif ( defined $want ) { $result[0] = _clean_html(@args) }
+            else                    { _clean_html(@args) }
+        }
+    );
+    $compare->();
+
+    return $want ? @result : $result[0];
+}
+
+sub _clean_html {
     my $data = shift;
     return undef unless defined $$data;
 

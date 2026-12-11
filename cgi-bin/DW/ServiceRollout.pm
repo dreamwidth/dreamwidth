@@ -111,6 +111,8 @@ sub record_lookup {
 #   primary_seconds - when the primary ran before this and its sub only returns
 #             that outcome: how long it took, which counts as its call duration
 #             and as part of the request's time
+#   shadow_seconds - when the shadow ran before this and its sub only returns
+#             that outcome: how long it took, which counts as its call duration
 #   sampled - the shadow sampling decision, when made before calling run
 sub run {
     my ( $self, %args ) = @_;
@@ -126,7 +128,8 @@ sub run {
     my $shadow = $OTHER{$primary};
     my %outcome;
     $outcome{$primary} = $result;
-    $outcome{$shadow}  = eval { $self->_call( $shadow, 'shadow', $args{calls}{$shadow} ) }
+    $outcome{$shadow} =
+        eval { $self->_call( $shadow, 'shadow', $args{calls}{$shadow}, $args{shadow_seconds} ) }
         // { ok => 0, error => "$@", tags => ["${shadow}_result:error"] };
 
     unless ( eval { $self->_compare( \%outcome, %args ); 1 } ) {

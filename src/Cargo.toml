@@ -12,6 +12,7 @@ license = "Artistic-1.0-Perl OR GPL-1.0-or-later"
 publish = false
 
 [workspace.dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 # Output is part of the cleaning policy, so the parser is pinned exactly. Change
 # this, or the patch to its vendored copy, together with ENGINE_REVISION and the
