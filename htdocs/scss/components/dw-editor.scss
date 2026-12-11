@@ -830,14 +830,15 @@ img.ProseMirror-separator {
     user-select: none;
 }
 
-/* A poll: a read-only preview, and its source only while the cursor is in it. */
+/* A read-only preview, and the source only while the cursor is in it. */
 
 .dw-editor-html-edit,
+.dw-editor-html-convert,
 .dw-editor-poll-preview {
     display: none;
 }
 
-.dw-editor-html-poll:not(.dw-editor-html-active) {
+.dw-editor-html-preview:not(.dw-editor-html-active) {
     .dw-editor-html-edit,
     .dw-editor-poll-preview {
         display: block;
@@ -848,7 +849,36 @@ img.ProseMirror-separator {
     }
 }
 
-.dw-editor-html-badge .dw-editor-html-edit {
+.dw-editor-html-convertible:not(.dw-editor-html-active) .dw-editor-html-convert {
+    display: block;
+    margin-left: auto;
+}
+
+.dw-editor-poll-preview {
+    cursor: pointer;
+}
+
+.dw-editor-preview-link {
+    text-decoration: underline;
+}
+
+.dw-editor-preview-tag {
+    font-family: monospace;
+    opacity: 0.7;
+}
+
+.dw-editor-preview-cut {
+    border-left: 2px dashed var(--dw-editor-html-line, #b96);
+    padding-left: 0.5em;
+}
+
+.dw-editor-poll-preview td,
+.dw-editor-poll-preview th {
+    padding: 0.1em 0.5em;
+}
+
+.dw-editor-html-badge .dw-editor-html-edit,
+.dw-editor-html-badge .dw-editor-html-convert {
     margin: 0;
     border: none;
     border-radius: 0;

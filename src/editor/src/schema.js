@@ -25,8 +25,8 @@
 //                    schema doesn't model itself (class, style, id, align...)
 //   html_textblock — <div>, <center>, ... holding inline content
 //   html_container — <div>, <center>, ... holding blocks
-//   html_mixed     — a <div> whose loose lines sit among blocks; the lines are
-//                    "bare" paragraphs, unwrapped again on export
+//   html_mixed     — a <div> or <center> whose loose lines sit among blocks;
+//                    the lines are "bare" paragraphs, unwrapped again on export
 //   html_mark      — <span>, <font>, <small>, <a name>, ... around inline text
 //   html_inline    — an empty inline element (<a name="x"></a>) kept verbatim
 //
@@ -485,14 +485,17 @@ const nodes = {
     // stays when its contents are replaced, but text copied out of it doesn't
     // take it along.
     html_mixed: {
-        attrs: EXTRA,
+        attrs: { tag: { default: "div" }, extra: { default: null } },
         content: "block+",
         group: "block",
         definingAsContext: true,
         isolating: true,
         parseDOM: [{
             tag: "div[data-dw-mixed]",
-            getAttrs: (dom) => ({ extra: wrapperAttrs(readExtra(dom)) }),
+            getAttrs: (dom) => ({
+                tag: dom.getAttribute("data-dw-tag") == "center" ? "center" : "div",
+                extra: wrapperAttrs(readExtra(dom)),
+            }),
         }],
         // The live view and the clipboard; serialize.js draws it for export.
         // The live element gets formatting and direction only: an imported
@@ -501,7 +504,13 @@ const nodes = {
         toDOM(node) {
             const extra = wrapperAttrs(node.attrs.extra);
             const attrs = { "data-dw-mixed": "1" };
-            const style = formatStyle(wrapperStyle(extra));
+            const decls = wrapperStyle(extra);
+            if (node.attrs.tag == "center") {
+                attrs["data-dw-tag"] = "center";
+                if (!decls.some(([prop]) => prop == "text-align"))
+                    decls.push(["text-align", "center"]);
+            }
+            const style = formatStyle(decls);
             if (style) attrs.style = style;
             const dir = wrapperDirection(extra);
             if (dir) attrs.dir = dir;

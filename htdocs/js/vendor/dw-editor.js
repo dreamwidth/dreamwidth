@@ -14082,6 +14082,7 @@ var DWEditor = (() => {
   };
   var BLOCK_STYLE_PROPS = ["text-align", "margin-left"];
   var FORMAT_PROPS = [...Object.keys(TEXT_STYLE_PROPS), ...BLOCK_STYLE_PROPS];
+  var WRAPPER_PROPS = [...FORMAT_PROPS, "font-family", "font-weight", "font-style"];
   function appliedStyle(text) {
     const inert = document.createElement("template").content.ownerDocument;
     const probe = inert.createElement("div");
@@ -14108,7 +14109,7 @@ var DWEditor = (() => {
   }
   function wrapperStyle(extra) {
     const decls = appliedStyle(extra && extra.style).filter(
-      ([prop]) => FORMAT_PROPS.includes(prop)
+      ([prop]) => WRAPPER_PROPS.includes(prop)
     );
     if (!extra || getStyleProp(decls, "text-align")) return decls;
     const align = String(extra.align || "").toLowerCase();
@@ -14515,14 +14516,17 @@ var DWEditor = (() => {
     // stays when its contents are replaced, but text copied out of it doesn't
     // take it along.
     html_mixed: {
-      attrs: EXTRA,
+      attrs: { tag: { default: "div" }, extra: { default: null } },
       content: "block+",
       group: "block",
       definingAsContext: true,
       isolating: true,
       parseDOM: [{
         tag: "div[data-dw-mixed]",
-        getAttrs: (dom) => ({ extra: wrapperAttrs(readExtra(dom)) })
+        getAttrs: (dom) => ({
+          tag: dom.getAttribute("data-dw-tag") == "center" ? "center" : "div",
+          extra: wrapperAttrs(readExtra(dom))
+        })
       }],
       // The live view and the clipboard; serialize.js draws it for export.
       // The live element gets formatting and direction only: an imported
@@ -14531,7 +14535,13 @@ var DWEditor = (() => {
       toDOM(node) {
         const extra = wrapperAttrs(node.attrs.extra);
         const attrs = { "data-dw-mixed": "1" };
-        const style = formatStyle(wrapperStyle(extra));
+        const decls = wrapperStyle(extra);
+        if (node.attrs.tag == "center") {
+          attrs["data-dw-tag"] = "center";
+          if (!decls.some(([prop]) => prop == "text-align"))
+            decls.push(["text-align", "center"]);
+        }
+        const style = formatStyle(decls);
         if (style) attrs.style = style;
         const dir = wrapperDirection(extra);
         if (dir) attrs.dir = dir;
@@ -15326,6 +15336,8 @@ var DWEditor = (() => {
     const rows = Array.from(body.children);
     if (!rows.length) return null;
     const grid = [];
+    const seen = /* @__PURE__ */ new Map();
+    const opensMixed = (cell) => openWrappers && !tableLoadsImages(table, seen) && holdsCellContent(cell);
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
       if (!validAttrs(row) || !onlyChildren(row, ["td", "th"]) || !row.children.length)
@@ -15333,7 +15345,8 @@ var DWEditor = (() => {
       grid[r] = grid[r] || [];
       let col = 0;
       for (const cell of Array.from(row.children)) {
-        if (!validAttrs(cell) || classifyBlock(cell) == "raw") return null;
+        if (!validAttrs(cell)) return null;
+        if (classifyBlock(cell) == "raw" && !opensMixed(cell)) return null;
         const colspan = spanOf(cell, "colspan");
         const rowspan = spanOf(cell, "rowspan");
         if (!colspan || !rowspan || r + rowspan > rows.length) return null;
@@ -15362,12 +15375,14 @@ var DWEditor = (() => {
     rows.forEach((row) => {
       stashAttrs(row, []);
       Array.from(row.children).forEach((cell) => {
-        const loose = classifyBlock(cell) == "container";
+        const kind = classifyBlock(cell);
+        const loose = kind != "textblock";
         stashAttrs(cell, ["colspan", "rowspan"]);
         if (cell.hasAttribute("colspan")) cell.setAttribute("colspan", spanOf(cell, "colspan"));
         if (cell.hasAttribute("rowspan")) cell.setAttribute("rowspan", spanOf(cell, "rowspan"));
         if (loose) cell.setAttribute("data-dw-loose", "1");
-        walk(cell);
+        if (kind == "raw") wrapLines(cell);
+        else walk(cell);
       });
     });
   }
@@ -15427,6 +15442,9 @@ var DWEditor = (() => {
     if (tag == "a") {
       const fits = (a) => (a.name == "href" || a.name == "title" && a.value !== "") && safeForView(a.value);
       if (!node.hasAttribute("href") || !Array.from(node.attributes).every(fits)) return false;
+    } else if (tag == "font") {
+      const fits = (a) => /^(?:color|face|size)$/.test(a.name) && safeForView(a.value);
+      if (!Array.from(node.attributes).every(fits)) return false;
     } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length)) {
       if (!isTextStyleSpan(node)) return false;
       if (!appliesOnly(node.getAttribute("style"), Object.keys(TEXT_STYLE_PROPS))) return false;
@@ -15453,8 +15471,37 @@ var DWEditor = (() => {
     while (near && isSpace(near)) near = near[step];
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
   }
+  function breaksNoLine(el) {
+    return el.hasAttribute("hidden") || (el.getAttribute("class") || "").split(/[ \t\n\f\r]+/).some((c) => HIDING_CLASS.test(c)) || appliedStyle(styleText(el)).some(([prop]) => prop == "display");
+  }
+  function isWrapperBlock(node) {
+    if (isLineBlock(node)) return true;
+    if (node.nodeType == 1 && breaksNoLine(node)) return false;
+    const tag = node.localName;
+    if (tag == "hr") return true;
+    if (!/^(?:ul|ol|li|blockquote|div|center)$/.test(tag)) return false;
+    const children = Array.from(node.childNodes).filter((child) => !isSpace(child));
+    if (/^[ou]l$/.test(tag))
+      return children.every((child) => child.localName == "li" && isWrapperBlock(child));
+    if (tag == "li") {
+      const list = children.findIndex((child) => /^[ou]l$/.test(child.localName));
+      if (list > 0)
+        return children.slice(0, list).every((c) => isPlainLine(c) || isWrapperBlock(c)) && children.slice(list).every((c) => /^[ou]l$/.test(c.localName) && isWrapperBlock(c));
+      return children.every((child) => isPlainLine(child) || isWrapperBlock(child));
+    }
+    return children.every(isPlainLine) || children.every(isWrapperBlock);
+  }
+  function holdsCellContent(cell) {
+    return Array.from(cell.childNodes).every(
+      (child) => isWrapperBlock(child) || isPlainLine(child)
+    );
+  }
+  function tableLoadsImages(table, seen) {
+    if (!seen.has(table)) seen.set(table, loadsImages(table));
+    return seen.get(table);
+  }
   function isWrapperCut(cut) {
-    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child));
+    return Array.from(cut.attributes).every((a) => a.name == "text") && hasContent(cut) && Array.from(cut.childNodes).every((child) => isWrapperBlock(child) || isPlainLine(child));
   }
   function followsCut(cut) {
     let prev = cut.previousSibling;
@@ -15462,8 +15509,10 @@ var DWEditor = (() => {
     return !!prev && prev.localName == "cut";
   }
   function holdsWrapperContent(el) {
-    return Array.from(el.children).some((child) => child.localName == "cut") && Array.from(el.childNodes).every(
-      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child) : isLineBlock(child) || isPlainLine(child)
+    return Array.from(el.children).some(
+      (child) => child.localName != "dw-bare" && isBlockish(child)
+    ) && Array.from(el.childNodes).every(
+      (child) => child.localName == "cut" ? !followsCut(child) && isWrapperCut(child) : isWrapperBlock(child) || isPlainLine(child)
     );
   }
   function isLoose(node) {
@@ -15482,15 +15531,16 @@ var DWEditor = (() => {
   var HIDING_CLASS = /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
   function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
-    if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "style") return !appliesOnly(a.value, WRAPPER_PROPS);
     if (a.name == "dir") return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
       return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
     return false;
   }
   function isMixedWrapper(el) {
-    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
-    if (Array.from(el.attributes).some(refusedInWrapper)) return false;
+    if (!openWrappers || !/^(?:div|center)$/.test(el.localName) || el.parentNode.nodeType != 11)
+      return false;
+    if (Array.from(el.attributes).some(refusedInWrapper) || loadsImages(el)) return false;
     if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child))) return false;
@@ -15503,7 +15553,7 @@ var DWEditor = (() => {
     Array.from(parent.childNodes).forEach((node) => {
       if (node.localName == "cut") {
         line = null;
-      } else if (WRAPPER_BLOCK.test(node.localName)) {
+      } else if (node.nodeType == 1 && isBlockish(node)) {
         line = null;
         visit(node);
       } else if (line || !isSpace(node)) {
@@ -15523,6 +15573,7 @@ var DWEditor = (() => {
     wrapLines(el);
     const wrapper = el.ownerDocument.createElement("div");
     wrapper.setAttribute("data-dw-mixed", "1");
+    wrapper.setAttribute("data-dw-tag", el.localName);
     const extra = allAttrs(el);
     if (Object.keys(extra).length) wrapper.setAttribute("data-dw-x", JSON.stringify(extra));
     while (el.firstChild) wrapper.appendChild(el.firstChild);
@@ -15610,6 +15661,271 @@ var DWEditor = (() => {
     while (box.firstChild) box.before(box.firstChild);
     box.remove();
   }
+  var FONT_SIZES = [
+    "x-small",
+    "small",
+    "medium",
+    "large",
+    "x-large",
+    "xx-large",
+    "xxx-large"
+  ];
+  var INHERITED_PROPS = ["color", "font-family", "font-size", "font-weight", "font-style"];
+  function wrapperFormat(el) {
+    const tag = el.localName;
+    const attrs = Array.from(el.attributes);
+    if (!attrs.length) {
+      if (tag == "b" || tag == "strong") return [["font-weight", "bold"]];
+      if (tag == "i" || tag == "em") return [["font-style", "italic"]];
+    }
+    if (tag == "span") {
+      if (attrs.length != 1 || attrs[0].name != "style") return null;
+      const decls2 = parseStyle(attrs[0].value);
+      const fits = ([prop, value]) => INHERITED_PROPS.includes(prop) && !/!\s*important/i.test(value) && safeForView(value) && !STYLE_LOADS.test(value);
+      return decls2 && decls2.length && decls2.every(fits) ? decls2 : null;
+    }
+    if (tag != "font" || !attrs.length) return null;
+    const decls = [];
+    for (const { name, value } of attrs) {
+      if (name == "color" && /^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|[a-z]+)$/i.test(value))
+        decls.push(["color", value]);
+      else if (name == "face" && /^[\w ,'-]+$/.test(value)) decls.push(["font-family", value]);
+      else if (name == "size" && /^[1-7]$/.test(value))
+        decls.push(["font-size", FONT_SIZES[value - 1]]);
+      else return null;
+    }
+    const asCSS = ([prop, value]) => appliedStyle(prop + ": " + value).length > 0;
+    return decls.every(asCSS) ? decls : null;
+  }
+  function isCutTag(node) {
+    return node.localName == "cut" || node.localName == "lj-cut";
+  }
+  function takesFormat(block, decls) {
+    if (!/^(?:p|div|center|blockquote|ul|ol)$/.test(block.localName)) return false;
+    const own = parseStyle(block.getAttribute("style"));
+    if (!own) return false;
+    const asks = ([prop, value]) => decls.some(([p]) => p == prop) && /^(?:inherit|unset|revert)/i.test(value);
+    if (own.some(asks)) return false;
+    const sizes = decls.some(([prop]) => prop == "font-size");
+    return !sizes || !own.some(([prop]) => prop == "font" || prop == "font-size");
+  }
+  function canHandDown(parent, decls) {
+    return Array.from(parent.children).every((child) => {
+      if (isCutTag(child)) return canHandDown(child, decls);
+      if (isBlockish(child)) return takesFormat(child, decls);
+      return !hasBlockDescendant(child);
+    });
+  }
+  function handDown(parent, wrapper, decls) {
+    let run2 = [];
+    const endRun = () => {
+      if (run2.some((n) => n.nodeType == 1 ? n.localName != "br" : !isSpace(n))) {
+        const copy2 = wrapper.cloneNode(false);
+        run2[0].before(copy2);
+        run2.forEach((n) => copy2.appendChild(n));
+      }
+      run2 = [];
+    };
+    Array.from(parent.childNodes).forEach((node) => {
+      if (isCutTag(node)) {
+        endRun();
+        handDown(node, wrapper, decls);
+      } else if (node.nodeType == 1 && isBlockish(node)) {
+        endRun();
+        const own = parseStyle(node.getAttribute("style"));
+        const added = decls.filter(([prop]) => getStyleProp(own, prop) === null);
+        if (added.length) node.setAttribute("style", formatStyle(added.concat(own)));
+      } else if (run2.length || !isSpace(node)) {
+        run2.push(node);
+      }
+    });
+    endRun();
+  }
+  function blocksUnder(parent) {
+    return Array.from(parent.children).reduce(
+      (n, child) => n + (isCutTag(child) ? blocksUnder(child) : isBlockish(child) ? 1 : 0),
+      0
+    );
+  }
+  function fitsDiv(el) {
+    const isBlock = (n) => n.nodeType == 1 && isBlockish(n) && !isCutTag(n);
+    return ["previousSibling", "nextSibling"].every((side) => {
+      let outside = el[side];
+      while (outside && isSpace(outside)) outside = outside[side];
+      if (!outside || outside.localName == "br" || isBlock(outside)) return true;
+      const before = side == "previousSibling";
+      let inside = before ? el.firstChild : el.lastChild;
+      while (inside && isSpace(inside)) inside = inside[before ? "nextSibling" : "previousSibling"];
+      return !!inside && isBlock(inside);
+    });
+  }
+  function pushWrappers(el) {
+    Array.from(el.children).forEach(pushWrappers);
+    const decls = wrapperFormat(el);
+    if (!decls || !hasBlockDescendant(el) || !canHandDown(el, decls) || keepsWhitespace(el))
+      return;
+    if (blocksUnder(el) > 1) {
+      if (!fitsDiv(el)) return;
+      const box = el.ownerDocument.createElement("div");
+      box.setAttribute("style", formatStyle(decls));
+      while (el.firstChild) box.appendChild(el.firstChild);
+      el.replaceWith(box);
+      if (classifyBlock(box) == "raw" && !isMixedWrapper(box)) {
+        while (box.firstChild) el.appendChild(box.firstChild);
+        box.replaceWith(el);
+      }
+      return;
+    }
+    handDown(el, el, decls);
+    while (el.firstChild) el.before(el.firstChild);
+    el.remove();
+  }
+  function paragraphRuns(parent) {
+    let run2 = [];
+    const endRun = () => {
+      while (run2.length && isSpace(run2[run2.length - 1])) run2.pop();
+      const last = run2[run2.length - 1];
+      if (last && last.localName == "br") {
+        run2.pop();
+        last.remove();
+      }
+      if (run2.some((n) => n.nodeType == 1 || n.nodeType == 3 && !isSpace(n))) {
+        const p = parent.ownerDocument.createElement("p");
+        run2[0].before(p);
+        run2.forEach((n) => p.appendChild(n));
+      }
+      run2 = [];
+    };
+    Array.from(parent.childNodes).forEach((node) => {
+      if (node.nodeType == 1 && isBlockish(node)) endRun();
+      else if (run2.length || !isSpace(node)) run2.push(node);
+    });
+    endRun();
+  }
+  function asBlocks(source) {
+    paragraphRuns(source);
+    const blocks = source.ownerDocument.createDocumentFragment();
+    while (source.firstChild) blocks.appendChild(source.firstChild);
+    return blocks;
+  }
+  function linkInside(parent, link) {
+    let run2 = null;
+    Array.from(parent.childNodes).forEach((node) => {
+      const holds = node.nodeType == 1 && (isBlockish(node) || hasBlockDescendant(node) || PARTS.test(node.localName) || /^t[dh]$/.test(node.localName));
+      if (holds) {
+        run2 = null;
+        linkInside(node, link);
+      } else if (run2 || !isSpace(node)) {
+        if (!run2) {
+          run2 = link.cloneNode(false);
+          run2.removeAttribute("name");
+          node.before(run2);
+        }
+        run2.appendChild(node);
+      }
+    });
+  }
+  function simplifyElement(el) {
+    const tag = el.localName;
+    if (tag == "table") {
+      if (tableRows(el)) return;
+      const out = el.ownerDocument.createDocumentFragment();
+      Array.from(el.children).filter((child) => child.localName == "caption").forEach((caption) => out.appendChild(asBlocks(caption)));
+      Array.from(el.rows).forEach(
+        (row) => Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
+      );
+      return el.replaceWith(out);
+    }
+    if (tag == "dl") {
+      Array.from(el.querySelectorAll("dt, dd")).forEach((item) => {
+        if (item.closest("dl") == el) item.replaceWith(asBlocks(item));
+      });
+      paragraphRuns(el);
+      return el.replaceWith(...el.childNodes);
+    }
+    if (tag == "td" || tag == "th" || GENERIC_BLOCK.has(tag)) {
+      if (classifyBlock(el) == "raw") paragraphRuns(el);
+      return;
+    }
+    if (isBlockish(el) || tag.indexOf("dw-") == 0 || !hasBlockDescendant(el)) return;
+    const raw = Array.from(el.querySelectorAll("*")).some(
+      (inner) => inner.localName == "dw-kept-table" || RAW_BLOCK_TAGS.has(inner.localName) && !/^(?:table|dl)$/.test(inner.localName)
+    );
+    if (raw) return;
+    if (tag == "a") {
+      const name = el.getAttribute("name");
+      if (name !== null) {
+        const anchor = el.ownerDocument.createElement("a");
+        anchor.setAttribute("name", name);
+        el.before(anchor);
+      }
+      if (el.hasAttribute("href")) linkInside(el, el);
+    }
+    el.replaceWith(...el.childNodes);
+  }
+  var PARTS = /^(?:caption|colgroup|col|thead|tbody|tfoot|tr|dt|dd)$/;
+  var KEPT = Array.from(RAW_BLOCK_TAGS).filter((tag) => tag != "table" && tag != "dl").concat("pre").join(",");
+  function simplify(root) {
+    Array.from(root.querySelectorAll("*")).reverse().forEach((el) => {
+      if (el.parentNode && !PARTS.test(el.localName) && !el.closest(KEPT))
+        simplifyElement(el);
+    });
+  }
+  var PREVIEW_TAGS = new Set(
+    "p div center blockquote br hr h1 h2 h3 h4 h5 h6 pre code ul ol li dl dt dd table caption thead tbody tfoot tr td th b strong i em u s strike sub sup small big".split(" ")
+  );
+  var PREVIEW_OPAQUE = /^(?:script|style|template|noscript|iframe|object|embed|form|input|select|textarea|button|audio|video|canvas|svg|math|map|poll|lj-poll|site-embed|lj-embed|lj-raw|raw-code|dw-poll-ref)$/;
+  function previewHTML(source) {
+    const tpl = document.createElement("template");
+    const html = String(source || "");
+    chooseMark(html);
+    tpl.innerHTML = markCutTags(balanceUserTags(balancePollTags(html)));
+    pairCutMarkers(tpl.content);
+    let text = false;
+    const make = (tag, className, content) => {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (content != null) el.textContent = content;
+      return el;
+    };
+    const copy2 = (from2, into) => {
+      from2.childNodes.forEach((node) => {
+        if (node.nodeType == 3) {
+          if (!isSpace(node)) text = true;
+          return into.appendChild(document.createTextNode(node.data));
+        }
+        if (node.nodeType != 1) return;
+        const tag = node.localName;
+        if (PREVIEW_OPAQUE.test(tag)) {
+          const name = tag == "dw-poll-ref" ? "poll" : tag;
+          return into.appendChild(make("span", "dw-editor-preview-tag", "<" + name + ">"));
+        }
+        let to = into;
+        if (tag == "img") {
+          const alt = node.getAttribute("alt");
+          into.appendChild(make("span", "dw-editor-preview-tag", alt || "<img>"));
+          text = true;
+        } else if (tag == "dw-user" || tag == "user" || tag == "lj") {
+          const name = ["name", "user", "comm"].map((a) => node.getAttribute(a)).find(Boolean);
+          into.appendChild(make("strong", null, name || ""));
+          if (name) text = true;
+        } else if (tag == "a" && node.hasAttribute("href")) {
+          to = into.appendChild(make("span", "dw-editor-preview-link"));
+        } else if (tag == "cut" || tag == "lj-cut") {
+          to = into.appendChild(make("div", "dw-editor-preview-cut"));
+        } else if (PREVIEW_TAGS.has(tag)) {
+          to = into.appendChild(make(tag));
+          ["colspan", "rowspan"].forEach((a) => {
+            if (node.hasAttribute(a)) to.setAttribute(a, node.getAttribute(a));
+          });
+        }
+        copy2(node, to);
+      });
+    };
+    const out = document.createDocumentFragment();
+    copy2(tpl.content, out);
+    return text ? out : null;
+  }
   function visit(el) {
     const tag = el.localName;
     if (tag == "dw-user" && el.hasAttribute(madeHere)) return;
@@ -15646,6 +15962,13 @@ var DWEditor = (() => {
       if (!el.hasAttribute("src")) return replaceRaw(el);
       stashAttrs(el, ["src", "alt", "title", "width", "height"]);
       return;
+    }
+    if (tag == "a" && el.hasAttribute("name") && !el.textContent.trim() && // (A line break or image can carry the mark itself.)
+    !el.querySelector("img, br, dw-user, user")) {
+      const inLine = [el.previousSibling, el.nextSibling].some(
+        (n) => n && (n.nodeType == 3 ? !isSpace(n) : n.nodeType == 1 && !isBlockish(n))
+      );
+      return inLine ? el.replaceWith(rawInline(restoreUserTags(el.outerHTML))) : replaceRaw(el);
     }
     if (tag == "a" && el.hasAttribute("href")) {
       if (hasBlockDescendant(el)) return replaceRaw(el);
@@ -15780,7 +16103,10 @@ var DWEditor = (() => {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
-    Array.from(tpl.content.children).filter((el) => !loadsImages(el)).forEach(flattenFontSizes);
+    const inert = () => Array.from(tpl.content.children).filter((el) => opts.convert || !loadsImages(el));
+    inert().forEach(flattenFontSizes);
+    inert().forEach(pushWrappers);
+    if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
     return DOMParser.fromSchema(schema2).parse(tpl.content);
@@ -15822,12 +16148,17 @@ var DWEditor = (() => {
   }
   function staysLoose(el, root, holds) {
     const parent = el.parentNode;
+    const cell = /^t[dh]$/.test(parent.localName);
     const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
-    if (!wrapper.dwMixed || wrapper.parentNode != root) return false;
+    if (!cell && (!wrapper.dwMixed || wrapper.parentNode != root)) return false;
     if (el.attributes.length || !el.childNodes.length) return false;
     const alone = wrapper == parent && wrapper.childNodes.length == 1;
     if (!alone) {
-      if (!holds.has(wrapper)) holds.set(wrapper, holdsWrapperContent(wrapper));
+      if (!holds.has(wrapper))
+        holds.set(
+          wrapper,
+          cell ? holdsCellContent(wrapper) && !tableLoadsImages(wrapper.closest("table"), holds) : holdsWrapperContent(wrapper)
+        );
       if (!holds.get(wrapper)) return false;
     }
     return [true, false].every((before) => {
@@ -15866,7 +16197,7 @@ var DWEditor = (() => {
       return el;
     };
     nodes2.html_mixed = (node) => {
-      const dom = inertDocument().createElement("div");
+      const dom = inertDocument().createElement(node.attrs.tag == "center" ? "center" : "div");
       const extra = wrapperAttrs(node.attrs.extra);
       Object.keys(extra).forEach((name) => dom.setAttribute(name, extra[name]));
       dom.dwMixed = true;
@@ -16132,9 +16463,18 @@ var DWEditor = (() => {
     return { name: clean(poll.getAttribute("name") || ""), questions };
   }
   var ITEM_MARKERS = { radio: "\u25CB", check: "\u2610" };
+  function convertHtmlBlock(view, pos) {
+    const node = view.state.doc.nodeAt(pos);
+    const content = importHTML(view.state.schema, node.textContent, { convert: true }).content;
+    if (content.childCount == 1 && content.firstChild.type == node.type) return false;
+    const tr = view.state.tr.replaceWith(pos, pos + node.nodeSize, content);
+    view.dispatch(closeHistory(tr).scrollIntoView());
+    return true;
+  }
   var HtmlBlockView = class {
-    constructor(node, view, getPos, strings) {
+    constructor(node, view, getPos, strings, previews, decorations) {
       this.strings = strings;
+      this.previews = previews;
       this.dom = document.createElement("div");
       this.dom.className = "dw-editor-html-block";
       this.badge = document.createElement("div");
@@ -16146,36 +16486,61 @@ var DWEditor = (() => {
       this.editButton.type = "button";
       this.editButton.className = "dw-editor-html-edit";
       this.editButton.textContent = strings.pollEditHTML;
-      this.editButton.addEventListener("click", (e) => {
+      const editSource = (e) => {
         e.preventDefault();
         const pos = getPos();
         if (pos == null) return;
         const end = pos + view.state.doc.nodeAt(pos).nodeSize - 1;
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+        const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, end));
+        view.dispatch(tr.setMeta(activeKey, true));
+        view.focus();
+      };
+      this.editButton.addEventListener("click", editSource);
+      this.convertButton = document.createElement("button");
+      this.convertButton.type = "button";
+      this.convertButton.className = "dw-editor-html-convert";
+      this.convertButton.textContent = strings.htmlBlockConvert;
+      this.convertButton.addEventListener("click", (e) => {
+        e.preventDefault();
+        const pos = getPos();
+        if (pos == null || !window.confirm(strings.htmlBlockConvertConfirm)) return;
+        if (!convertHtmlBlock(view, pos)) window.alert(strings.htmlBlockConvertNone);
         view.focus();
       });
+      this.badge.appendChild(this.convertButton);
       this.badge.appendChild(this.editButton);
       this.dom.appendChild(this.badge);
       this.preview = document.createElement("div");
       this.preview.className = "dw-editor-poll-preview";
       this.preview.contentEditable = "false";
+      this.preview.addEventListener("click", (e) => {
+        if (!e.target.closest("a")) editSource(e);
+      });
       this.dom.appendChild(this.preview);
       this.contentDOM = document.createElement("pre");
       this.contentDOM.className = "dw-editor-html-source";
       this.contentDOM.setAttribute("data-placeholder", strings.htmlBlockPlaceholder);
       this.dom.appendChild(this.contentDOM);
-      this.render(node);
+      this.render(node, decorations);
     }
-    render(node) {
+    render(node, decorations) {
       const source = node.textContent;
-      if (source === this.source) return;
+      const active = (decorations || []).some((d) => d.spec.htmlActive);
+      if (source === this.source || active && this.source !== void 0) {
+        this.dom.classList.toggle("dw-editor-html-empty", source == "");
+        return;
+      }
       this.dom.classList.toggle("dw-editor-html-empty", source == "");
       this.source = source;
       const poll = pollSummary(source);
+      const picture = !poll && this.previews ? previewHTML(source) : null;
       this.dom.classList.toggle("dw-editor-html-poll", !!poll);
+      this.dom.classList.toggle("dw-editor-html-preview", !!(poll || picture));
+      this.dom.classList.toggle("dw-editor-html-convertible", !!picture);
       this.label.textContent = poll ? this.strings.pollLabel : this.strings.htmlBlockLabel;
       this.preview.textContent = "";
       if (poll) this.renderPoll(poll);
+      else if (picture) this.preview.appendChild(picture);
     }
     renderPoll(poll) {
       const add = (parent, tag, className, text) => {
@@ -16204,9 +16569,9 @@ var DWEditor = (() => {
         });
       });
     }
-    update(node) {
+    update(node, decorations) {
       if (node.type.name != "html_block") return false;
-      this.render(node);
+      this.render(node, decorations);
       return true;
     }
     stopEvent(event) {
@@ -16216,18 +16581,36 @@ var DWEditor = (() => {
       return !this.contentDOM.contains(mutation.target);
     }
   };
+  var activeKey = new PluginKey("dwActiveHtmlBlock");
   function activeHtmlBlock() {
     return new Plugin({
+      key: activeKey,
+      state: {
+        init: () => false,
+        apply: (tr, used) => used || !!(tr.getMeta(activeKey) || tr.getMeta("pointer"))
+      },
       props: {
+        // Ahead of the keymaps, which would act on a block still hidden.
+        handleDOMEvents: {
+          keydown(view) {
+            if (!activeKey.getState(view.state))
+              view.dispatch(view.state.tr.setMeta(activeKey, true));
+            return false;
+          }
+        },
         decorations(state) {
+          if (!activeKey.getState(state)) return null;
           const { $head } = state.selection;
           for (let d = $head.depth; d > 0; d--) {
             if ($head.node(d).type.name != "html_block") continue;
             const pos = $head.before(d);
             return DecorationSet.create(state.doc, [
-              Decoration.node(pos, pos + $head.node(d).nodeSize, {
-                class: "dw-editor-html-active"
-              })
+              Decoration.node(
+                pos,
+                pos + $head.node(d).nodeSize,
+                { class: "dw-editor-html-active" },
+                { htmlActive: true }
+              )
             ]);
           }
           return null;
@@ -16306,7 +16689,14 @@ var DWEditor = (() => {
     const nodeViews = {
       cut: (node, view, getPos) => new CutView(node, view, getPos, strings),
       user: (node) => new UserView(node, icons),
-      html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
+      html_block: (node, view, getPos, decorations) => new HtmlBlockView(
+        node,
+        view,
+        getPos,
+        strings,
+        options.profile == "entry",
+        decorations
+      ),
       html_inline: (node) => new HtmlInlineView(node),
       details: (node) => detailsView("dw-editor-details", node),
       details_summary: (node) => detailsView("dw-editor-details-summary", node)
@@ -17257,7 +17647,8 @@ var DWEditor = (() => {
   }
   function ownAlignment(node) {
     const extra = node.attrs.extra;
-    if (node.type.name == "html_mixed") return wrapperAlignment(wrapperAttrs(extra));
+    if (node.type.name == "html_mixed")
+      return wrapperAlignment(wrapperAttrs(extra)) || (node.attrs.tag == "center" ? "center" : null);
     const candidates = [getStyleProp(styleOfExtra(extra), "text-align")];
     if (extra && node.type.name != "table") candidates.push(extra.align);
     if (node.attrs.tag == "center") candidates.push("center");
@@ -18550,29 +18941,6 @@ var DWEditor = (() => {
   function unwrap(el) {
     el.replaceWith(...el.childNodes);
   }
-  function asBlocks(source) {
-    const doc3 = source.ownerDocument;
-    const blocks = doc3.createDocumentFragment();
-    let run2 = [];
-    const endRun = () => {
-      if (run2.some((n) => n.nodeType == 1 || n.nodeType == 3 && /\S/.test(n.data))) {
-        const p = doc3.createElement("p");
-        run2.forEach((n) => p.appendChild(n));
-        blocks.appendChild(p);
-      }
-      run2 = [];
-    };
-    Array.from(source.childNodes).forEach((child) => {
-      if (child.nodeType == 1 && isBlockish(child)) {
-        endRun();
-        blocks.appendChild(child);
-      } else {
-        run2.push(child);
-      }
-    });
-    endRun();
-    return blocks;
-  }
   function flattenTables(root) {
     const found2 = !!root.querySelector(Array.from(TABLE_TAGS).join(","));
     Array.from(root.querySelectorAll("table")).reverse().forEach((table) => {
@@ -19514,7 +19882,7 @@ var DWEditor = (() => {
       return true;
     };
   }
-  var FONT_SIZES = [
+  var FONT_SIZES2 = [
     "10px",
     "12px",
     "14px",
@@ -19645,7 +20013,7 @@ var DWEditor = (() => {
       option("", strings.fontSize);
       const other = option("current", "");
       other.hidden = true;
-      FONT_SIZES.forEach((size) => option(size, size));
+      FONT_SIZES2.forEach((size) => option(size, size));
       option("custom", strings.fontSizeCustom);
       option("default", strings.fontSizeDefault);
       const apply2 = (value) => {
@@ -19680,7 +20048,7 @@ var DWEditor = (() => {
         other.hidden = true;
         if (!current) {
           sizeSelect.value = "";
-        } else if (FONT_SIZES.indexOf(current) >= 0) {
+        } else if (FONT_SIZES2.indexOf(current) >= 0) {
           sizeSelect.value = current;
         } else {
           other.textContent = current;
@@ -20400,6 +20768,9 @@ var DWEditor = (() => {
     pollPosted: "Poll #[[id]]",
     pollView: "View poll",
     pollEditHTML: "Edit HTML",
+    htmlBlockConvert: "Convert to rich text",
+    htmlBlockConvertConfirm: "Convert this HTML to rich text? Some layout and formatting may be lost. You can undo it.",
+    htmlBlockConvertNone: "This HTML can't be shown as rich text, so it has been left as it is.",
     cancel: "Cancel",
     ok: "OK",
     linkTitle: "Add link",

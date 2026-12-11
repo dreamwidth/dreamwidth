@@ -88,8 +88,8 @@ test("tables the editor can't hold exactly stay as HTML blocks", () => {
         "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>",
         '<table><tr><td rowspan="2">a</td><td>b</td></tr><tr><td colspan="2">c</td></tr></table>',
         '<table><tr><td rowspan="3">a</td></tr><tr></tr></table>',
-        // a cell mixing running text and blocks
-        "<table><tr><td>text<p>para</p></td></tr></table>",
+        // a cell mixing running text and markup with no model
+        '<table><tr><td><span class="x">text</span><p>para</p></td></tr></table>',
     ].forEach((table) => {
         const doc = importHTML(schema, table);
         assert.equal(doc.firstChild.type.name, "html_block", table);

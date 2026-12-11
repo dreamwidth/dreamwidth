@@ -20,8 +20,11 @@
 //   4. <span>s setting an absolute font size around blocks, or inside one
 //      another, are replaced by one around each run of text; see
 //      flattenFontSizes.
-//   5. A top-level <div> mixing lines of text with a cut tag full of more
-//      lines (old-editor markup) keeps the text editable; see isMixedWrapper.
+//   5. A <font>, <b>, ... around blocks hands its formatting to them; see
+//      pushWrappers.
+//   6. A top-level <div> or <center>, or a table cell, mixing lines of text
+//      with blocks (old-editor markup) keeps the text editable; see
+//      isMixedWrapper.
 //
 // Export: ProseMirror document -> HTML string. Raw chunks are emitted verbatim
 // via placeholder substitution (DOMSerializer alone can't emit raw markup),
@@ -49,6 +52,8 @@ import { DOMParser as PMDOMParser, DOMSerializer } from "prosemirror-model";
 import { render, safeForView, GENERIC_BLOCK_TAGS, GENERIC_INLINE_TAGS } from "./schema.js";
 import {
     parseStyle,
+    formatStyle,
+    appliedStyle,
     textStyleFromCSS,
     appliesOnly,
     wrapperAttrs,
@@ -57,7 +62,7 @@ import {
     ALIGNMENTS,
     ATTR_NAME,
     BLOCK_STYLE_PROPS,
-    FORMAT_PROPS,
+    WRAPPER_PROPS,
     TEXT_STYLE_PROPS,
 } from "./style.js";
 
@@ -713,8 +718,9 @@ function isTextStyleSpan(el) {
 // A table becomes editable table nodes only when they can hold it exactly:
 // rows of cells in one implicit or attribute-less <tbody>, a rectangular grid
 // once colspan/rowspan are counted, and cells whose content is either all
-// running text or all blocks. Anything else (captions, column groups, thead/
-// tfoot, a cell mixing text and blocks) is kept as an HTML block.
+// running text or all blocks, or lines of text among simple blocks (see
+// holdsCellContent). Anything else (captions, column groups, thead/tfoot) is
+// kept as an HTML block.
 
 const SPAN_VALUE = /^[1-9]\d{0,2}$/;
 
@@ -769,6 +775,9 @@ function tableRows(table) {
     const rows = Array.from(body.children);
     if (!rows.length) return null;
     const grid = [];
+    const seen = new Map();
+    const opensMixed = (cell) =>
+        openWrappers && !tableLoadsImages(table, seen) && holdsCellContent(cell);
     for (let r = 0; r < rows.length; r++) {
         const row = rows[r];
         if (!validAttrs(row) || !onlyChildren(row, ["td", "th"]) || !row.children.length)
@@ -776,7 +785,8 @@ function tableRows(table) {
         grid[r] = grid[r] || [];
         let col = 0;
         for (const cell of Array.from(row.children)) {
-            if (!validAttrs(cell) || classifyBlock(cell) == "raw") return null;
+            if (!validAttrs(cell)) return null;
+            if (classifyBlock(cell) == "raw" && !opensMixed(cell)) return null;
             const colspan = spanOf(cell, "colspan");
             const rowspan = spanOf(cell, "rowspan");
             if (!colspan || !rowspan || r + rowspan > rows.length) return null;
@@ -807,12 +817,14 @@ function visitTable(table) {
     rows.forEach((row) => {
         stashAttrs(row, []);
         Array.from(row.children).forEach((cell) => {
-            const loose = classifyBlock(cell) == "container";
+            const kind = classifyBlock(cell);
+            const loose = kind != "textblock";
             stashAttrs(cell, ["colspan", "rowspan"]);
             if (cell.hasAttribute("colspan")) cell.setAttribute("colspan", spanOf(cell, "colspan"));
             if (cell.hasAttribute("rowspan")) cell.setAttribute("rowspan", spanOf(cell, "rowspan"));
             if (loose) cell.setAttribute("data-dw-loose", "1");
-            walk(cell);
+            if (kind == "raw") wrapLines(cell);
+            else walk(cell);
         });
     });
 }
@@ -853,16 +865,16 @@ function visitDetails(el) {
 
 // ---- Mixed wrappers ------------------------------------------------------
 //
-// A <div> holding both loose lines and blocks has no ordinary model, so it is
-// normally kept verbatim. One shape old entries have, lines of text above a
-// cut tag full of lines of links, can be opened up: each run of loose text gets
-// a "bare" paragraph to be edited in, which exportHTML takes out again.
+// A <div> holding both loose lines and blocks has no ordinary model. Old
+// entries have many: titles above a list, or above a cut tag full of links.
+// Each run of loose text gets a "bare" paragraph to be edited in, which
+// exportHTML takes out again. Table cells are treated the same way.
 //
-// What's accepted is that shape plus what the toolbar writes when its text is
-// edited (formatting, paragraphs, headings, alignment). Anything else leaves
-// the whole <div> verbatim, images included, so that opening one loads nothing.
-// exportHTML applies the same test, so loose text is only written where it will
-// be recognized again.
+// What's accepted is lines of text, simple blocks and cuts, plus what the
+// toolbar writes when the text is edited. Anything else leaves the whole <div>
+// verbatim, images included, so that opening one loads nothing. exportHTML
+// applies the same test, so loose text is only written where it will be
+// recognized again.
 
 const WRAPPER_MARKS = new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
 // A paragraph or heading, including a bare one on its way out.
@@ -912,6 +924,9 @@ function isPlainLine(node) {
         const fits = (a) =>
             (a.name == "href" || (a.name == "title" && a.value !== "")) && safeForView(a.value);
         if (!node.hasAttribute("href") || !Array.from(node.attributes).every(fits)) return false;
+    } else if (tag == "font") {
+        const fits = (a) => /^(?:color|face|size)$/.test(a.name) && safeForView(a.value);
+        if (!Array.from(node.attributes).every(fits)) return false;
     } else if (!(WRAPPER_MARKS.has(tag) && !node.attributes.length)) {
         if (!isTextStyleSpan(node)) return false;
         if (!appliesOnly(node.getAttribute("style"), Object.keys(TEXT_STYLE_PROPS))) return false;
@@ -950,11 +965,57 @@ function atLineBreak(cut, before) {
     return !near || breaksLine(near, before) || breaksLine(cut, !before);
 }
 
+function breaksNoLine(el) {
+    return (
+        el.hasAttribute("hidden") ||
+        (el.getAttribute("class") || "").split(/[ \t\n\f\r]+/).some((c) => HIDING_CLASS.test(c)) ||
+        appliedStyle(styleText(el)).some(([prop]) => prop == "display")
+    );
+}
+
+// A paragraph, heading, rule, list, quote or plain <div> among loose lines.
+function isWrapperBlock(node) {
+    if (isLineBlock(node)) return true;
+    // Hidden, or shown inline, it wouldn't end the line beside it.
+    if (node.nodeType == 1 && breaksNoLine(node)) return false;
+    const tag = node.localName;
+    if (tag == "hr") return true;
+    if (!/^(?:ul|ol|li|blockquote|div|center)$/.test(tag)) return false;
+    const children = Array.from(node.childNodes).filter((child) => !isSpace(child));
+    if (/^[ou]l$/.test(tag))
+        return children.every((child) => child.localName == "li" && isWrapperBlock(child));
+    // A list item may hold text and then lists; the others one or the other.
+    // (Text after a list would be saved as a paragraph.)
+    if (tag == "li") {
+        const list = children.findIndex((child) => /^[ou]l$/.test(child.localName));
+        if (list > 0)
+            return (
+                children.slice(0, list).every((c) => isPlainLine(c) || isWrapperBlock(c)) &&
+                children.slice(list).every((c) => /^[ou]l$/.test(c.localName) && isWrapperBlock(c))
+            );
+        return children.every((child) => isPlainLine(child) || isWrapperBlock(child));
+    }
+    return children.every(isPlainLine) || children.every(isWrapperBlock);
+}
+
+function holdsCellContent(cell) {
+    return Array.from(cell.childNodes).every(
+        (child) => isWrapperBlock(child) || isPlainLine(child)
+    );
+}
+
+// One look at each table, however many of its cells ask. `seen` is for one
+// pass, over a table that isn't changing.
+function tableLoadsImages(table, seen) {
+    if (!seen.has(table)) seen.set(table, loadsImages(table));
+    return seen.get(table);
+}
+
 function isWrapperCut(cut) {
     return (
         Array.from(cut.attributes).every((a) => a.name == "text") &&
         hasContent(cut) &&
-        Array.from(cut.childNodes).every((child) => isLineBlock(child) || isPlainLine(child))
+        Array.from(cut.childNodes).every((child) => isWrapperBlock(child) || isPlainLine(child))
     );
 }
 
@@ -967,14 +1028,16 @@ function followsCut(cut) {
 }
 
 // Whether everything in a <div> is something a mixed wrapper can hold, with a
-// cut among it. Used on stored markup and again on what's about to be saved.
+// block among it. Used on stored markup and again on what's about to be saved.
 function holdsWrapperContent(el) {
     return (
-        Array.from(el.children).some((child) => child.localName == "cut") &&
+        Array.from(el.children).some(
+            (child) => child.localName != "dw-bare" && isBlockish(child)
+        ) &&
         Array.from(el.childNodes).every((child) =>
             child.localName == "cut"
                 ? !followsCut(child) && isWrapperCut(child)
-                : isLineBlock(child) || isPlainLine(child)
+                : isWrapperBlock(child) || isPlainLine(child)
         )
     );
 }
@@ -1009,7 +1072,7 @@ const HIDING_CLASS =
 
 function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
-    if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "style") return !appliesOnly(a.value, WRAPPER_PROPS);
     if (a.name == "dir") return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
         return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
@@ -1018,8 +1081,9 @@ function refusedInWrapper(a) {
 
 // Only looks; nothing may change before every part has been accepted.
 function isMixedWrapper(el) {
-    if (!openWrappers || el.localName != "div" || el.parentNode.nodeType != 11) return false;
-    if (Array.from(el.attributes).some(refusedInWrapper)) return false;
+    if (!openWrappers || !/^(?:div|center)$/.test(el.localName) || el.parentNode.nodeType != 11)
+        return false;
+    if (Array.from(el.attributes).some(refusedInWrapper) || loadsImages(el)) return false;
     if (splitByCut.has(el) || keepsWhitespace(el) || !holdsWrapperContent(el)) return false;
     const children = Array.from(el.childNodes);
     if (children.some((child) => splitByCut.has(child))) return false;
@@ -1033,7 +1097,7 @@ function wrapLines(parent) {
     Array.from(parent.childNodes).forEach((node) => {
         if (node.localName == "cut") {
             line = null;
-        } else if (WRAPPER_BLOCK.test(node.localName)) {
+        } else if (node.nodeType == 1 && isBlockish(node)) {
             line = null;
             visit(node);
         } else if (line || !isSpace(node)) {
@@ -1056,6 +1120,7 @@ function openMixedWrapper(el) {
     wrapLines(el);
     const wrapper = el.ownerDocument.createElement("div");
     wrapper.setAttribute("data-dw-mixed", "1");
+    wrapper.setAttribute("data-dw-tag", el.localName);
     const extra = allAttrs(el);
     if (Object.keys(extra).length) wrapper.setAttribute("data-dw-x", JSON.stringify(extra));
     while (el.firstChild) wrapper.appendChild(el.firstChild);
@@ -1191,6 +1256,358 @@ function flattenFontSizes(el) {
     box.remove();
 }
 
+// ---- Inline wrappers around blocks ---------------------------------------
+//
+// Old editors put <font>, <b> and styled <span>s around whole paragraphs and
+// lists, which has no model. The blocks only inherit from such a wrapper, so
+// it looks the same, and can be edited, with the formatting moved: onto one
+// block's own style (where its own declarations still win), or for several
+// blocks onto one <div> around them all, so that a long list doesn't repeat it
+// in every item. Lines beside a single block keep a copy of the wrapper.
+
+const FONT_SIZES = [
+    "x-small",
+    "small",
+    "medium",
+    "large",
+    "x-large",
+    "xx-large",
+    "xxx-large",
+];
+const INHERITED_PROPS = ["color", "font-family", "font-size", "font-weight", "font-style"];
+
+// The declarations that stand for a wrapper, or null if it does anything else.
+function wrapperFormat(el) {
+    const tag = el.localName;
+    const attrs = Array.from(el.attributes);
+    if (!attrs.length) {
+        if (tag == "b" || tag == "strong") return [["font-weight", "bold"]];
+        if (tag == "i" || tag == "em") return [["font-style", "italic"]];
+    }
+    if (tag == "span") {
+        if (attrs.length != 1 || attrs[0].name != "style") return null;
+        const decls = parseStyle(attrs[0].value);
+        const fits = ([prop, value]) =>
+            INHERITED_PROPS.includes(prop) &&
+            !/!\s*important/i.test(value) &&
+            safeForView(value) &&
+            !STYLE_LOADS.test(value);
+        return decls && decls.length && decls.every(fits) ? decls : null;
+    }
+    if (tag != "font" || !attrs.length) return null;
+    const decls = [];
+    for (const { name, value } of attrs) {
+        if (name == "color" && /^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|[a-z]+)$/i.test(value))
+            decls.push(["color", value]);
+        else if (name == "face" && /^[\w ,'-]+$/.test(value)) decls.push(["font-family", value]);
+        else if (name == "size" && /^[1-7]$/.test(value))
+            decls.push(["font-size", FONT_SIZES[value - 1]]);
+        else return null;
+    }
+    // <font> reads some values CSS doesn't (color="FFFFFF" is white); written
+    // as a style those would be lost.
+    const asCSS = ([prop, value]) => appliedStyle(prop + ": " + value).length > 0;
+    return decls.every(asCSS) ? decls : null;
+}
+
+function isCutTag(node) {
+    return node.localName == "cut" || node.localName == "lj-cut";
+}
+
+// Whether a block can take the formatting. Headings and <pre> are left: the
+// site styles them itself, so declaring on them isn't the same as inheriting.
+function takesFormat(block, decls) {
+    if (!/^(?:p|div|center|blockquote|ul|ol)$/.test(block.localName)) return false;
+    const own = parseStyle(block.getAttribute("style"));
+    if (!own) return false;
+    // Asking for the wrapper's by name.
+    const asks = ([prop, value]) =>
+        decls.some(([p]) => p == prop) && /^(?:inherit|unset|revert)/i.test(value);
+    if (own.some(asks)) return false;
+    // A relative size of its own was relative to the wrapper's.
+    const sizes = decls.some(([prop]) => prop == "font-size");
+    return !sizes || !own.some(([prop]) => prop == "font" || prop == "font-size");
+}
+
+function canHandDown(parent, decls) {
+    return Array.from(parent.children).every((child) => {
+        if (isCutTag(child)) return canHandDown(child, decls);
+        if (isBlockish(child)) return takesFormat(child, decls);
+        return !hasBlockDescendant(child);
+    });
+}
+
+function handDown(parent, wrapper, decls) {
+    let run = [];
+    const endRun = () => {
+        // Line breaks and space alone have nothing to format.
+        if (run.some((n) => (n.nodeType == 1 ? n.localName != "br" : !isSpace(n)))) {
+            const copy = wrapper.cloneNode(false);
+            run[0].before(copy);
+            run.forEach((n) => copy.appendChild(n));
+        }
+        run = [];
+    };
+    Array.from(parent.childNodes).forEach((node) => {
+        if (isCutTag(node)) {
+            endRun();
+            handDown(node, wrapper, decls);
+        } else if (node.nodeType == 1 && isBlockish(node)) {
+            endRun();
+            const own = parseStyle(node.getAttribute("style"));
+            const added = decls.filter(([prop]) => getStyleProp(own, prop) === null);
+            if (added.length) node.setAttribute("style", formatStyle(added.concat(own)));
+        } else if (run.length || !isSpace(node)) {
+            run.push(node);
+        }
+    });
+    endRun();
+}
+
+// How many blocks handDown would write into.
+function blocksUnder(parent) {
+    return Array.from(parent.children).reduce(
+        (n, child) => n + (isCutTag(child) ? blocksUnder(child) : isBlockish(child) ? 1 : 0),
+        0
+    );
+}
+
+// Whether a <div> in the wrapper's place breaks no line the wrapper didn't: at
+// each end there is a break already, inside it or out.
+function fitsDiv(el) {
+    const isBlock = (n) => n.nodeType == 1 && isBlockish(n) && !isCutTag(n);
+    return ["previousSibling", "nextSibling"].every((side) => {
+        let outside = el[side];
+        while (outside && isSpace(outside)) outside = outside[side];
+        if (!outside || outside.localName == "br" || isBlock(outside)) return true;
+        const before = side == "previousSibling";
+        let inside = before ? el.firstChild : el.lastChild;
+        while (inside && isSpace(inside)) inside = inside[before ? "nextSibling" : "previousSibling"];
+        return !!inside && isBlock(inside);
+    });
+}
+
+// Innermost first, so a wrapper in a wrapper hands down in turn.
+function pushWrappers(el) {
+    Array.from(el.children).forEach(pushWrappers);
+    const decls = wrapperFormat(el);
+    if (!decls || !hasBlockDescendant(el) || !canHandDown(el, decls) || keepsWhitespace(el))
+        return;
+    if (blocksUnder(el) > 1) {
+        if (!fitsDiv(el)) return;
+        const box = el.ownerDocument.createElement("div");
+        box.setAttribute("style", formatStyle(decls));
+        while (el.firstChild) box.appendChild(el.firstChild);
+        el.replaceWith(box);
+        // Lines among the blocks need a mixed wrapper, which only some places
+        // allow. Elsewhere the markup stays as it was.
+        if (classifyBlock(box) == "raw" && !isMixedWrapper(box)) {
+            while (box.firstChild) el.appendChild(box.firstChild);
+            box.replaceWith(el);
+        }
+        return;
+    }
+    handDown(el, el, decls);
+    while (el.firstChild) el.before(el.firstChild);
+    el.remove();
+}
+
+// ---- Converting an HTML block --------------------------------------------
+//
+// "Convert to rich text" on an HTML block: reshape its markup into what the
+// editor models, giving up layout and formatting where it has to, but no text,
+// image or link. What has no model at all (embeds, forms, scripts) stays an
+// HTML block.
+
+// Give each run of text and inline elements among blocks a paragraph.
+function paragraphRuns(parent) {
+    let run = [];
+    const endRun = () => {
+        // The break that only ended the line is the paragraph's end now.
+        while (run.length && isSpace(run[run.length - 1])) run.pop();
+        const last = run[run.length - 1];
+        if (last && last.localName == "br") {
+            run.pop();
+            last.remove();
+        }
+        if (run.some((n) => n.nodeType == 1 || (n.nodeType == 3 && !isSpace(n)))) {
+            const p = parent.ownerDocument.createElement("p");
+            run[0].before(p);
+            run.forEach((n) => p.appendChild(n));
+        }
+        run = [];
+    };
+    Array.from(parent.childNodes).forEach((node) => {
+        if (node.nodeType == 1 && isBlockish(node)) endRun();
+        else if (run.length || !isSpace(node)) run.push(node);
+    });
+    endRun();
+}
+
+// A table cell's (or caption's) content as blocks.
+export function asBlocks(source) {
+    paragraphRuns(source);
+    const blocks = source.ownerDocument.createDocumentFragment();
+    while (source.firstChild) blocks.appendChild(source.firstChild);
+    return blocks;
+}
+
+// A link around blocks goes around the text and images in each of them.
+function linkInside(parent, link) {
+    let run = null;
+    Array.from(parent.childNodes).forEach((node) => {
+        const holds =
+            node.nodeType == 1 &&
+            (isBlockish(node) ||
+                hasBlockDescendant(node) ||
+                PARTS.test(node.localName) ||
+                /^t[dh]$/.test(node.localName));
+        if (holds) {
+            run = null;
+            linkInside(node, link);
+        } else if (run || !isSpace(node)) {
+            if (!run) {
+                run = link.cloneNode(false);
+                run.removeAttribute("name");
+                node.before(run);
+            }
+            run.appendChild(node);
+        }
+    });
+}
+
+function simplifyElement(el) {
+    const tag = el.localName;
+    if (tag == "table") {
+        if (tableRows(el)) return;
+        const out = el.ownerDocument.createDocumentFragment();
+        Array.from(el.children)
+            .filter((child) => child.localName == "caption")
+            .forEach((caption) => out.appendChild(asBlocks(caption)));
+        Array.from(el.rows).forEach((row) =>
+            Array.from(row.cells).forEach((cell) => out.appendChild(asBlocks(cell)))
+        );
+        // Anything a table can't properly hold has been moved out by the
+        // browser's parser already.
+        return el.replaceWith(out);
+    }
+    if (tag == "dl") {
+        Array.from(el.querySelectorAll("dt, dd")).forEach((item) => {
+            if (item.closest("dl") == el) item.replaceWith(asBlocks(item));
+        });
+        paragraphRuns(el);
+        return el.replaceWith(...el.childNodes);
+    }
+    if (tag == "td" || tag == "th" || GENERIC_BLOCK.has(tag)) {
+        if (classifyBlock(el) == "raw") paragraphRuns(el);
+        return;
+    }
+    if (isBlockish(el) || tag.indexOf("dw-") == 0 || !hasBlockDescendant(el)) return;
+    // Raw markup is kept as written, link and all.
+    const raw = Array.from(el.querySelectorAll("*")).some(
+        (inner) =>
+            inner.localName == "dw-kept-table" ||
+            (RAW_BLOCK_TAGS.has(inner.localName) && !/^(?:table|dl)$/.test(inner.localName))
+    );
+    if (raw) return;
+    if (tag == "a") {
+        const name = el.getAttribute("name");
+        if (name !== null) {
+            const anchor = el.ownerDocument.createElement("a");
+            anchor.setAttribute("name", name);
+            el.before(anchor);
+        }
+        if (el.hasAttribute("href")) linkInside(el, el);
+    }
+    el.replaceWith(...el.childNodes);
+}
+
+// Parts of a table or definition list, which go with the whole of it.
+const PARTS = /^(?:caption|colgroup|col|thead|tbody|tfoot|tr|dt|dd)$/;
+
+// Markup that stays as written, content and all.
+const KEPT = Array.from(RAW_BLOCK_TAGS)
+    .filter((tag) => tag != "table" && tag != "dl")
+    .concat("pre")
+    .join(",");
+
+// Deepest first, so each element is judged by what its content has become.
+function simplify(root) {
+    Array.from(root.querySelectorAll("*"))
+        .reverse()
+        .forEach((el) => {
+            if (el.parentNode && !PARTS.test(el.localName) && !el.closest(KEPT))
+                simplifyElement(el);
+        });
+}
+
+// ---- Previewing an HTML block --------------------------------------------
+
+const PREVIEW_TAGS = new Set(
+    (
+        "p div center blockquote br hr h1 h2 h3 h4 h5 h6 pre code ul ol li dl dt dd table " +
+        "caption thead tbody tfoot tr td th b strong i em u s strike sub sup small big"
+    ).split(" ")
+);
+
+// Shown by name only.
+const PREVIEW_OPAQUE = /^(?:script|style|template|noscript|iframe|object|embed|form|input|select|textarea|button|audio|video|canvas|svg|math|map|poll|lj-poll|site-embed|lj-embed|lj-raw|raw-code|dw-poll-ref)$/;
+
+// A read-only picture of an HTML block's text and layout, or null if it has no
+// text to show. Nothing of the source is put on the page: every element is a
+// new one with no URL, style, class or handler, so nothing can load or run.
+export function previewHTML(source) {
+    const tpl = document.createElement("template");
+    const html = String(source || "");
+    chooseMark(html);
+    tpl.innerHTML = markCutTags(balanceUserTags(balancePollTags(html)));
+    pairCutMarkers(tpl.content);
+    let text = false;
+    const make = (tag, className, content) => {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (content != null) el.textContent = content;
+        return el;
+    };
+    const copy = (from, into) => {
+        from.childNodes.forEach((node) => {
+            if (node.nodeType == 3) {
+                if (!isSpace(node)) text = true;
+                return into.appendChild(document.createTextNode(node.data));
+            }
+            if (node.nodeType != 1) return;
+            const tag = node.localName;
+            if (PREVIEW_OPAQUE.test(tag)) {
+                const name = tag == "dw-poll-ref" ? "poll" : tag;
+                return into.appendChild(make("span", "dw-editor-preview-tag", "<" + name + ">"));
+            }
+            let to = into;
+            if (tag == "img") {
+                const alt = node.getAttribute("alt");
+                into.appendChild(make("span", "dw-editor-preview-tag", alt || "<img>"));
+                text = true;
+            } else if (tag == "dw-user" || tag == "user" || tag == "lj") {
+                const name = ["name", "user", "comm"].map((a) => node.getAttribute(a)).find(Boolean);
+                into.appendChild(make("strong", null, name || ""));
+                if (name) text = true;
+            } else if (tag == "a" && node.hasAttribute("href")) {
+                to = into.appendChild(make("span", "dw-editor-preview-link"));
+            } else if (tag == "cut" || tag == "lj-cut") {
+                to = into.appendChild(make("div", "dw-editor-preview-cut"));
+            } else if (PREVIEW_TAGS.has(tag)) {
+                to = into.appendChild(make(tag));
+                ["colspan", "rowspan"].forEach((a) => {
+                    if (node.hasAttribute(a)) to.setAttribute(a, node.getAttribute(a));
+                });
+            }
+            copy(node, to);
+        });
+    };
+    const out = document.createDocumentFragment();
+    copy(tpl.content, out);
+    return text ? out : null;
+}
+
 function visit(el) {
     const tag = el.localName;
 
@@ -1235,6 +1652,22 @@ function visit(el) {
         if (!el.hasAttribute("src")) return replaceRaw(el);
         stashAttrs(el, ["src", "alt", "title", "width", "height"]);
         return;
+    }
+
+    // An anchor showing nothing but space is a jump target, which a mark on the
+    // space would lose wherever the space is trimmed.
+    if (
+        tag == "a" &&
+        el.hasAttribute("name") &&
+        !el.textContent.trim() &&
+        // (A line break or image can carry the mark itself.)
+        !el.querySelector("img, br, dw-user, user")
+    ) {
+        // Beside text, even loose at the top level, it stays in that line.
+        const inLine = [el.previousSibling, el.nextSibling].some(
+            (n) => n && (n.nodeType == 3 ? !isSpace(n) : n.nodeType == 1 && !isBlockish(n))
+        );
+        return inLine ? el.replaceWith(rawInline(restoreUserTags(el.outerHTML))) : replaceRaw(el);
     }
 
     if (tag == "a" && el.hasAttribute("href")) {
@@ -1398,6 +1831,7 @@ function casualWalk(parent, opts, inLink, inCode) {
 }
 
 // opts.casual: { links, mentions, sites } -- see above.
+// opts.convert: reshape what has no model (see simplify).
 export function importHTML(schema, html, opts) {
     opts = opts || {};
     let source = String(html == null ? "" : html);
@@ -1410,9 +1844,12 @@ export function importHTML(schema, html, opts) {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
-    Array.from(tpl.content.children)
-        .filter((el) => !loadsImages(el))
-        .forEach(flattenFontSizes);
+    // Converting is asked for, so images in it may load.
+    const inert = () =>
+        Array.from(tpl.content.children).filter((el) => opts.convert || !loadsImages(el));
+    inert().forEach(flattenFontSizes);
+    inert().forEach(pushWrappers);
+    if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
@@ -1468,18 +1905,26 @@ function unwrapTightDetails(root) {
 }
 
 // Whether a bare paragraph can go back to being loose text: it is still in
-// its wrapper, nothing was set on it, the wrapper will be read the same way
-// next time (which only a top-level one is), and what's beside the line still
-// ends it.
+// its wrapper or cell, nothing was set on it, that will be read the same way
+// next time (which only a top-level wrapper is), and what's beside the line
+// still ends it.
 function staysLoose(el, root, holds) {
     const parent = el.parentNode;
+    const cell = /^t[dh]$/.test(parent.localName);
     const wrapper = parent.localName == "cut" ? parent.parentNode : parent;
-    if (!wrapper.dwMixed || wrapper.parentNode != root) return false;
+    if (!cell && (!wrapper.dwMixed || wrapper.parentNode != root)) return false;
     if (el.attributes.length || !el.childNodes.length) return false;
-    // A line that is all the wrapper holds reads back as an ordinary <div>.
+    // A line that is all it holds reads back as an ordinary <div> or cell.
     const alone = wrapper == parent && wrapper.childNodes.length == 1;
     if (!alone) {
-        if (!holds.has(wrapper)) holds.set(wrapper, holdsWrapperContent(wrapper));
+        if (!holds.has(wrapper))
+            holds.set(
+                wrapper,
+                cell
+                    ? holdsCellContent(wrapper) &&
+                          !tableLoadsImages(wrapper.closest("table"), holds)
+                    : holdsWrapperContent(wrapper)
+            );
         if (!holds.get(wrapper)) return false;
     }
     return [true, false].every((before) => {
@@ -1529,7 +1974,7 @@ function buildSerializer(schema, rawChunks) {
     // Set one at a time: an attribute spec would rewrite the style. The mark
     // tells unwrapBare which <div>s are wrappers.
     nodes.html_mixed = (node) => {
-        const dom = inertDocument().createElement("div");
+        const dom = inertDocument().createElement(node.attrs.tag == "center" ? "center" : "div");
         const extra = wrapperAttrs(node.attrs.extra);
         Object.keys(extra).forEach((name) => dom.setAttribute(name, extra[name]));
         dom.dwMixed = true;

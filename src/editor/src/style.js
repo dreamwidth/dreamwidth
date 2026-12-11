@@ -112,6 +112,8 @@ export const TEXT_STYLE_PROPS = {
 // The properties the toolbar sets on a block, and all it sets anywhere.
 export const BLOCK_STYLE_PROPS = ["text-align", "margin-left"];
 export const FORMAT_PROPS = [...Object.keys(TEXT_STYLE_PROPS), ...BLOCK_STYLE_PROPS];
+// And what a mixed wrapper's style may hold: those, and inherited fonts.
+export const WRAPPER_PROPS = [...FORMAT_PROPS, "font-family", "font-weight", "font-style"];
 
 // What the browser itself would apply from a style attribute, as [property,
 // value] pairs. Unlike parseStyle this reads comments and escapes as the page
@@ -157,7 +159,7 @@ export function wrapperDirection(extra) {
 // where that sets no text-align, the one an old align="..." or dir="rtl" gives.
 export function wrapperStyle(extra) {
     const decls = appliedStyle(extra && extra.style).filter(([prop]) =>
-        FORMAT_PROPS.includes(prop)
+        WRAPPER_PROPS.includes(prop)
     );
     if (!extra || getStyleProp(decls, "text-align")) return decls;
     const align = String(extra.align || "").toLowerCase();
