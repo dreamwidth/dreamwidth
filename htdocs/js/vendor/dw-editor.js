@@ -16092,8 +16092,7 @@ var DWEditor = (() => {
       }
     });
   }
-  function importHTML(schema2, html, opts) {
-    opts = opts || {};
+  function prepareImport(html, opts) {
     let source = String(html == null ? "" : html);
     if (opts.casual) source = source.replace(/\s+$/, "");
     const tpl = document.createElement("template");
@@ -16109,7 +16108,14 @@ var DWEditor = (() => {
     if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
+    return tpl;
+  }
+  function importHTML(schema2, html, opts) {
+    const tpl = prepareImport(html, opts || {});
     return DOMParser.fromSchema(schema2).parse(tpl.content);
+  }
+  function importPastedHTML(html) {
+    return prepareImport(html, {}).innerHTML;
   }
   function unwrapTightListItems(root) {
     root.querySelectorAll("li").forEach((li) => {
@@ -19785,7 +19791,10 @@ var DWEditor = (() => {
           return true;
         },
         transformPastedHTML(html) {
-          if (!comment()) return keepBareBreaks(html);
+          if (!comment())
+            return keepBareBreaks(
+              /data-pm-slice|data-dw-/.test(html) ? html : importPastedHTML(html)
+            );
           const filtered = filterPastedHTML(html, settings);
           removed = filtered.removed;
           return filtered.html;

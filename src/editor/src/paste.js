@@ -25,7 +25,7 @@
 import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
-import { rawBlockFromText } from "./serialize.js";
+import { importPastedHTML, rawBlockFromText } from "./serialize.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
@@ -368,8 +368,13 @@ export function pastePlugin(settings) {
             },
 
             transformPastedHTML(html) {
-                // Only entries have loose lines to keep the breaks of.
-                if (!comment()) return keepBareBreaks(html);
+                // Entries read pasted HTML as they read a saved entry, and have
+                // loose lines to keep the breaks of. What was copied from the
+                // editor is already in that form.
+                if (!comment())
+                    return keepBareBreaks(
+                        /data-pm-slice|data-dw-/.test(html) ? html : importPastedHTML(html)
+                    );
                 const filtered = filterPastedHTML(html, settings);
                 removed = filtered.removed;
                 return filtered.html;

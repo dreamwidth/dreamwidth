@@ -1830,10 +1830,9 @@ function casualWalk(parent, opts, inLink, inCode) {
     });
 }
 
-// opts.casual: { links, mentions, sites } -- see above.
-// opts.convert: reshape what has no model (see simplify).
-export function importHTML(schema, html, opts) {
-    opts = opts || {};
+// The markup importHTML reads a document from: the HTML after the pre-pass that
+// gives each block the shape the schema knows. opts as for importHTML.
+function prepareImport(html, opts) {
     let source = String(html == null ? "" : html);
     if (opts.casual) source = source.replace(/\s+$/, "");
 
@@ -1852,7 +1851,21 @@ export function importHTML(schema, html, opts) {
     if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
+    return tpl;
+}
+
+// opts.casual: { links, mentions, sites } -- see above.
+// opts.convert: reshape what has no model (see simplify).
+export function importHTML(schema, html, opts) {
+    const tpl = prepareImport(html, opts || {});
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
+}
+
+// Pasted HTML, shaped as importHTML would shape it, for the schema to read as
+// it does a saved entry: a styled <div> keeps its style rather than being
+// flattened to paragraphs.
+export function importPastedHTML(html) {
+    return prepareImport(html, {}).innerHTML;
 }
 
 // Unwrap a list item's leading attribute-less <p> so it renders "tight". Only
