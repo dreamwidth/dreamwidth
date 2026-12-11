@@ -15456,6 +15456,97 @@ var DWEditor = (() => {
     while (el.firstChild) wrapper.appendChild(el.firstChild);
     el.replaceWith(wrapper);
   }
+  var ABSOLUTE_SIZE = /^(?:xx?-small|small|medium|large|xx?-large|(?:\d*\.)?\d+(?:px|pt))$/i;
+  var SIZE_NEUTRAL = new Set(
+    "span font a b strong i em u s strike p div center blockquote ul ol li cut lj-cut".split(" ")
+  );
+  var USER_ICON = /^(?:(?:https?:)?\/\/(?:www\.)?dreamwidth\.org)?\/img\/silk\/identity\/[\w-]+\.png$/i;
+  var STYLE_LOADS = /url\(|image-set\(|var\(|\\/i;
+  function loadsImages(el) {
+    return [el, ...el.querySelectorAll("*")].some(
+      (node) => node.localName == "img" && (node.hasAttribute("srcset") || !USER_ICON.test(node.getAttribute("src") || "")) || node.hasAttribute("background") || STYLE_LOADS.test(node.getAttribute("style") || "")
+    );
+  }
+  function spanSize(el) {
+    if (el.localName != "span")
+      return null;
+    if (!el.attributes.length)
+      return "";
+    if (el.attributes.length != 1 || !el.hasAttribute("style"))
+      return null;
+    const style = textStyleFromCSS(el.getAttribute("style"));
+    if (!style || style.color || style.background)
+      return null;
+    return ABSOLUTE_SIZE.test(style.fontSize) ? style.fontSize : null;
+  }
+  function setsSize(el) {
+    const style = el.getAttribute("style") || "";
+    if (/(?:^|;)\s*font\s*:/i.test(style))
+      return false;
+    const size = getStyleProp(parseStyle(style) || [], "font-size");
+    if (size !== null)
+      return ABSOLUTE_SIZE.test(size);
+    return el.localName == "font" && /^[1-7]$/.test(el.getAttribute("size") || "");
+  }
+  function inheritsSize(el) {
+    return !el.hasAttribute("size") && !/(?:^|;)\s*font(?:-size)?\s*:/i.test(el.getAttribute("style") || "");
+  }
+  function needsPush(el) {
+    return hasBlockDescendant(el) || Array.from(el.querySelectorAll("span")).some(
+      (inner) => spanSize(inner) !== null
+    );
+  }
+  function takesSize(el) {
+    return SIZE_NEUTRAL.has(el.localName) && (inheritsSize(el) || setsSize(el));
+  }
+  function canPush(el) {
+    return Array.from(el.querySelectorAll("*")).every(
+      (inner) => !(isBlockish(inner) || hasBlockDescendant(inner)) || takesSize(inner)
+    );
+  }
+  function pushSize(parent, size) {
+    let run2 = null;
+    Array.from(parent.childNodes).forEach((node) => {
+      const element = node.nodeType == 1;
+      const own = element ? spanSize(node) : null;
+      if (element && (own !== null || isBlockish(node) || needsPush(node) && takesSize(node))) {
+        run2 = null;
+        let inner = own || (own === null && setsSize(node) ? "" : size);
+        if (inner && /^[ou]l$/.test(node.localName)) {
+          const style = (node.getAttribute("style") || "").replace(/[;\s]+$/, "");
+          node.setAttribute("style", (style ? style + "; " : "") + "font-size: " + inner + ";");
+          inner = "";
+        }
+        pushSize(node, inner);
+        if (own !== null) {
+          while (node.firstChild)
+            parent.insertBefore(node.firstChild, node);
+          node.remove();
+        }
+      } else if (size && !isSpace(node)) {
+        if (!run2) {
+          run2 = parent.ownerDocument.createElement("span");
+          run2.setAttribute("style", "font-size: " + size + ";");
+          parent.insertBefore(run2, node);
+        }
+        while (run2.nextSibling != node)
+          run2.appendChild(run2.nextSibling);
+        run2.appendChild(node);
+      }
+    });
+  }
+  function flattenFontSizes(el) {
+    const size = spanSize(el);
+    if (size === null || !needsPush(el) || !canPush(el))
+      return Array.from(el.children).forEach(flattenFontSizes);
+    const box = el.ownerDocument.createElement("div");
+    el.replaceWith(box);
+    box.appendChild(el);
+    pushSize(box, "");
+    while (box.firstChild)
+      box.before(box.firstChild);
+    box.remove();
+  }
   function visit(el) {
     const tag = el.localName;
     if (tag == "dw-user" && el.hasAttribute(madeHere)) return;
@@ -15625,6 +15716,7 @@ var DWEditor = (() => {
     chooseMark(source);
     tpl.innerHTML = markCutTags(keepTablesWithStrayCuts(balanceUserTags(balancePollTags(source))));
     pairCutMarkers(tpl.content);
+    Array.from(tpl.content.children).filter((el) => !loadsImages(el)).forEach(flattenFontSizes);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
     return DOMParser.fromSchema(schema2).parse(tpl.content);

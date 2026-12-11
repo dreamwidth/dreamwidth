@@ -76,6 +76,14 @@ literal blocks are restored to the spelling they had. The round-trip tests in
 `test/` pin this down: add a case there whenever you teach the editor a new kind
 of markup.
 
+Old editors also left lists inside `<span>`s that set a font size, around cut
+tags and one inside another. Where such a span holds blocks or another size span,
+the size is moved inward on import: each run of text gets one span with the size
+it is shown at, except that a list takes the size on its own element. Only
+absolute sizes (`medium`, `12px`, ...) are moved, and not past a block that has
+no editable form or sets a relative size. Nothing is moved in a top-level element
+with images other than username icons, so opening one doesn't fetch them.
+
 A `<div>` mixing loose text with blocks is normally one literal block. One shape
 old entries have is opened up instead, at the top level only: lines of text above
 a cut tag that holds lines of links. Each run of loose text is a "bare" paragraph
