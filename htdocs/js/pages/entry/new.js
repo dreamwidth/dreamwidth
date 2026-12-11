@@ -47,7 +47,11 @@ var postForm = (function($) {
                 'preview',
                 'width=760,height=600,resizable=yes,status=yes,toolbar=no,location=no,menubar=no,scrollbars=yes'
             );
+            // form.submit() skips jQuery submit handlers, so have the date
+            // component fill in and enable the (otherwise disabled) date inputs
+            $(form).triggerHandler( "prepare-datetime" );
             form.submit();
+            $("#js-entrytime-autoupdate").triggerHandler("click");
 
             form.action = action;
             form.target = target;
@@ -569,7 +573,7 @@ var postForm = (function($) {
             var $inputs = $(".displaydate-component .inner").find("input[type=text], button");
             $inputs.prop("disabled", $(this).is(":checked"));
         });
-        $form.submit(function() {
+        $form.on("submit prepare-datetime", function() {
             if ( $("#js-entrytime-autoupdate").is(":checked") ) {
                 setTimeToNow();
 
