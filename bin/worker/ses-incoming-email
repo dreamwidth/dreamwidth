@@ -108,7 +108,9 @@ while (1) {
         local $SIG{ALRM} = sub { die "Message processing timeout\n" };
         alarm($message_timeout);
 
-        my $ok = eval { process_message( $msg->Body ) };
+        # each message is its own request, as in the other workers: drop
+        # the previous message's request caches (users, check_rel answers)
+        my $ok = eval { LJ::start_request(); process_message( $msg->Body ) };
         my $err = $@;
 
         alarm(0);
