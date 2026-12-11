@@ -10,14 +10,19 @@
         if (!form || !$links.length) return;
 
         // Only count changes the poster makes; form setup also fires events.
+        // The highlighting checkbox is stored when the entry is, not part of it.
         var dirty = false;
-        var mark = function (e) { if (e.isTrusted) dirty = true; };
+        var mark = function (e) {
+            if (e.isTrusted && e.target.id !== "js-syntax-highlight") dirty = true;
+        };
         form.addEventListener("input", mark, true);
         form.addEventListener("change", mark, true);
 
-        // Edits inside the rich text editor aren't form input events.
-        var richTextDirty = function () {
-            return !!(window.DWEditor && DWEditor.isDirty("entry-body"));
+        // Edits inside the rich text editor aren't form input events, and not
+        // all of those in the syntax highlighting editor are.
+        var editorDirty = function () {
+            return !!(window.DWEditor && DWEditor.isDirty("entry-body")) ||
+                !!(window.DWSyntax && DWSyntax.dirty());
         };
 
         // Remember the chosen layout for future links to the entry form. A beacon
@@ -47,7 +52,7 @@
         };
 
         $links.on("click", function (e) {
-            if ((dirty || richTextDirty()) && !window.confirm($(this).data("confirm"))) {
+            if ((dirty || editorDirty()) && !window.confirm($(this).data("confirm"))) {
                 e.preventDefault();
                 return;
             }

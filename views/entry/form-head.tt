@@ -51,6 +51,11 @@ the same terms as Perl itself.  For a copy of the license, please reference
     "js/pages/entry/drafts.js"
     "js/pages/entry/editor.js"
 
+    # "Enable HTML syntax highlighting"; the code editor itself is only
+    # downloaded when it's wanted
+    "js/pages/entry/syntax.js"
+    "stc/entry-syntax.css"
+
     # switching between the advanced and simple layouts
     "js/pages/entry/layout-switch.js"
 
@@ -97,6 +102,8 @@ postFormInitData.security = {
 };
 
 postFormInitData.minAnimation = [% min_animation ? "true" : "false" %];
+
+postFormInitData.syntax = { "bundle": [% syntax_bundle | js %] };
 
 postFormInitData.strings = {
   "delete_confirm" : [%- "entryform.delete.confirm" | ml | js -%],

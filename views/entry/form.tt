@@ -151,6 +151,7 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
 
                     placeholder = dw.ml(".event.placeholder")
                 ) -%]
+                [%- INCLUDE "entry/syntax-toggle.tt" -%]
                 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]
                 <h2 data-edit-text="[% dw.ml('.image.edit') | html %]">[% dw.ml('.image.open') %]</h2>
                 <div class="row"><div class="columns">

@@ -299,8 +299,9 @@ sub new_handler {
             unless ( $errors->exist ) {
                 my %post_res = _do_post(
                     $form_req, $flags, \%auth,
-                    warnings        => $warnings,
-                    unclosed_markup => $unclosed_markup,
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
                 );
                 return $post_res{render} if $post_res{status} eq "ok";
 
@@ -441,6 +442,11 @@ sub _render_form {
     my $r      = DW::Request->get;
     my $mode   = $r->get_args->{mode} // '';
     my $remote = $vars->{remote};
+
+    # A form shown again keeps the checkbox as it was posted.
+    my $posted = $vars->{formdata} && $vars->{formdata}->{syntax_highlight};
+    $vars->{syntax_choice_submitted} = defined $posted;
+    $vars->{syntax_highlight}        = $posted if defined $posted;
 
     # Put the saved layout in the form URL so it carries through submissions.
     # Old links use a separate fallback for users who have never chosen a layout.
@@ -652,7 +658,11 @@ sub _init {
         @journallist;
 
     $vars = {
-        remote        => $u,
+        remote => $u,
+
+        syntax_highlight => $u ? $u->entryform_syntax_highlight : 0,
+        syntax_bundle    => LJ::res_url('js/vendor/dw-codemirror.js'),
+
         image_alt_faq => LJ::Hooks::run_hook( 'faqlink', 'alttext',
             LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink') )
             || LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink'),
@@ -908,8 +918,9 @@ sub _edit {
                 my %edit_res = _do_edit(
                     $ditemid, $form_req,
                     { poster => $remote, journal => $journal },
-                    warnings        => $warnings,
-                    unclosed_markup => $unclosed_markup,
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
                 );
                 return $edit_res{render} if $edit_res{status} eq "ok";
 
@@ -1181,7 +1192,7 @@ sub _do_post {
     return %$res if $res->{errors};
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $auth->{poster}, $form_req, 0 );
+    _persist_props( $auth->{poster}, $form_req, 0, $opts{syntax_highlight} );
     if ( $auth->{poster} ) {
         $auth->{poster}->set_prop( 'entry_draft',      '' );
         $auth->{poster}->set_prop( 'draft_properties', '' );
@@ -1314,7 +1325,7 @@ sub _do_edit {
     my $deleted = $form_req->{event} ? 0 : 1;
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $remote, $form_req, 1 );
+    _persist_props( $remote, $form_req, 1, $opts{syntax_highlight} ) unless $deleted;
 
     my $poststatus_ml;
     my $render_ret;
@@ -1461,11 +1472,16 @@ sub _add_markup_warning {
 
 # remember value of properties, to use the next time the user makes a post
 sub _persist_props {
-    my ( $u, $form, $is_edit ) = @_;
+    my ( $u, $form, $is_edit, $syntax_highlight ) = @_;
 
     return unless $u;
 
     $u->displaydate_check( $form->{update_displaydate} ? 1 : 0 ) unless $is_edit;
+
+    # The checkbox is offered only for Casual HTML and Raw HTML.
+    $u->entryform_syntax_highlight($syntax_highlight)
+        if defined $syntax_highlight
+        && ( $form->{props}->{editor} // '' ) =~ /\Ahtml_(?:casual[01]|raw0)\z/;
 
 }
 

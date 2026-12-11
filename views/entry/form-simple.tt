@@ -182,8 +182,10 @@ the same terms as Perl itself.  For a copy of the license, please reference
 
 <div id='draft-container' class='pkg'>
     [%- form.textarea( name = "event", id = "entry-body", class = "draft-autosave",
+            "aria-label" = dw.ml( '.event.label' ),
             rows = "20", cols = "50", wrap = "soft" ) -%]
 </div><!-- end #draft-container -->
+[%- INCLUDE "entry/syntax-toggle.tt" -%]
 <small id='draftstatus' role='status' aria-live='polite'></small>
 
 [%- WRAPPER components/modal.tt id="js-image-insert" class="small" -%]

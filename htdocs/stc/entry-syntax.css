@@ -1,0 +1,99 @@
+/* htdocs/stc/entry-syntax.css
+ *
+ * The code editor that stands in for the entry's text box when the poster asks
+ * for syntax highlighting (js/pages/entry/syntax.js). It takes its colors from
+ * the skin (skins/_skin-colors.scss) and its font, size and line spacing from the
+ * text box.
+ *
+ * Authors:
+ *     Mark Smith <mark@dreamwidth.org>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is free software; you may redistribute it and/or modify it under
+ * the same terms as Perl itself.  For a copy of the license, please reference
+ * 'perldoc perlartistic' or 'perldoc perlgpl'.
+ */
+
+/* The checkbox, on its own row under the entry body. */
+#js-post-entry .syntax-toggle {
+  margin: 0.25rem 0;
+  text-align: left;
+}
+#js-post-entry .syntax-toggle label {
+  display: inline-block;
+  margin: 0;
+  font-weight: normal;
+}
+
+/* the simple layout's controls are 13px */
+#js-post-entry #updateForm .syntax-toggle label {
+  font-size: 13px;
+}
+
+/* outranks the rules that lay the text box out */
+#js-post-entry .dw-syntax-source {
+  display: none !important;
+}
+
+#js-post-entry .dw-syntax {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 6em;
+  overflow: hidden;
+  resize: both;
+  text-align: left;
+  color: var(--dw-editor-fg, #000);
+  background: var(--dw-editor-bg, #fff);
+  border: 1px solid var(--dw-editor-border, #a9a9a9);
+  /* it can be dragged wider into the available margin, as the text box can */
+  max-width: 100%;
+}
+@media only screen and (min-width:40.0625em) {
+  #js-post-entry .dw-syntax {
+    max-width: none;
+    max-width: var(--entry-editor-available-width, none);
+  }
+}
+#js-post-entry .dw-syntax .cm-editor {
+  height: 100%;
+}
+#js-post-entry .dw-syntax .cm-editor.cm-focused {
+  outline: 2px solid var(--dw-editor-focus, Highlight);
+  outline-offset: -2px;
+}
+#js-post-entry .dw-syntax .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  line-height: inherit;
+}
+#js-post-entry .dw-syntax .cm-content {
+  padding: 0.5rem 0;
+  caret-color: var(--dw-editor-fg, #000);
+}
+#js-post-entry .dw-syntax .cm-line {
+  padding: 0 0.5rem;
+}
+#js-post-entry .dw-syntax .dw-tok-tag {
+  color: var(--dw-syntax-tag, #0f6b00);
+}
+#js-post-entry .dw-syntax .dw-tok-attr {
+  color: var(--dw-syntax-attr, #0000cc);
+}
+#js-post-entry .dw-syntax .dw-tok-value {
+  color: var(--dw-syntax-value, #aa1111);
+}
+#js-post-entry .dw-syntax .dw-tok-comment {
+  color: var(--dw-syntax-comment, #8a4600);
+}
+
+/* the simple layout's text box has no border and little padding */
+#js-post-entry #updateForm .dw-syntax {
+  border: none;
+}
+#js-post-entry #updateForm .dw-syntax .cm-content {
+  padding: 2px 0;
+}
+#js-post-entry #updateForm .dw-syntax .cm-line {
+  padding: 0 2px;
+}

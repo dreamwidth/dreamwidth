@@ -1,0 +1,27 @@
+[%# views/entry/syntax-toggle.tt
+
+The "Enable HTML syntax highlighting" checkbox, on its own row under the entry
+body in both entry form layouts. js/pages/entry/syntax.js shows it while the
+format is one of the HTML ones. It is posted with the entry, and stored when an
+entry is posted or saved in an HTML format. The 0 before it is posted when it
+is unticked, which tells a form that has the checkbox from one that doesn't.
+For logged-out forms, enable the 0 after a checkbox change and keep it enabled
+when redisplaying that choice after an error.
+The preference is not part of the draft.
+
+Authors:
+    Mark Smith <mark@dreamwidth.org>
+
+Copyright (c) 2026 by Dreamwidth Studios, LLC.
+
+This program is free software; you may redistribute it and/or modify it under
+the same terms as Perl itself.  For a copy of the license, please reference
+'perldoc perlartistic' or 'perldoc perlgpl'.
+-%]
+<div id="js-syntax-offer" class="syntax-toggle display_none">
+    <input type="hidden" name="syntax_highlight" value="0"
+        [%- ' disabled="disabled"' UNLESS remote OR syntax_choice_submitted %] />
+    <label for="js-syntax-highlight"><input type="checkbox" name="syntax_highlight" value="1"
+        id="js-syntax-highlight" autocomplete="off"
+        [%- ' checked="checked"' IF syntax_highlight %] /> [% '.syntax.label' | ml %]</label>
+</div>

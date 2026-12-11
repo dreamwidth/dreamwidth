@@ -358,6 +358,14 @@ userproplist.entryform_layout:
   multihomed: 0
   prettyname: Entry form layout
 
+userproplist.entryform_syntax_highlight:
+  cldversion: 4
+  datatype: bool
+  des: Color HTML source in the entry form
+  indexed: 0
+  multihomed: 0
+  prettyname: Entry form syntax highlighting
+
 userproplist.esn_has_managed:
   cldversion: 4
   datatype: bool

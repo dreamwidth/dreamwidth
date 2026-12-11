@@ -1,16 +1,9 @@
 // CodeMirror, copyright (c) by Marijn Haverbeke and others
 // Distributed under an MIT license: https://codemirror.net/LICENSE
 
-(function(mod) {
-  if (typeof exports == "object" && typeof module == "object") // CommonJS
-    mod(require("../../lib/codemirror"));
-  else if (typeof define == "function" && define.amd) // AMD
-    define(["../../lib/codemirror"], mod);
-  else // Plain browser env
-    mod(CodeMirror);
-})(function(CodeMirror) {
-  var Pos = CodeMirror.Pos;
-
+// s2Hint(editor) is what the S2 editor completes with: editor.getCursor(),
+// getTokenAt() and getLine() come from src/codemirror/src/code.js.
+var s2Hint = (function() {
 // Helper functions borrowed from the javascript-hint addon.
   function forEach(arr, f) {
     for (var i = 0, e = arr.length; i < e; ++i) f(arr[i]);
@@ -108,16 +101,14 @@
     }
 
     return {list: found,
-            from: Pos(cur.line, token.start),
-            to: Pos(cur.line, token.end)};
+            from: {line: cur.line, ch: token.start},
+            to: {line: cur.line, ch: token.end}};
   }
 
-  function s2Hint(editor, options) {
+  function s2Hint(editor) {
     return scriptHint(editor, s2Keywords,
-                      function (e, cur) {return e.getTokenAt(cur);},
-                      options);
+                      function (e, cur) {return e.getTokenAt(cur);});
   };
-  CodeMirror.registerHelper("hint", "s2", s2Hint);
 
 // Helper methods for computing lists from s2library.js and assigning them to variables.
 
@@ -177,4 +168,5 @@
   var s2Keywords = ("class else elseif function if builtin property propgroup set static var while foreach while for print println not and or xor " + 
                     "layerinfo extends return delete defined new true false reverse size isnull null readonly instanceof as isa break continue push pop").split(" ");
 
-});
+  return s2Hint;
+})();

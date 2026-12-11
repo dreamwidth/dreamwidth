@@ -125,6 +125,8 @@
                 host.classList.remove('dw-editor-busy-host');
                 textarea.readOnly = false;
                 pending = null;
+                // Make the source editor available again if it is still wanted.
+                if (window.DWSyntax) DWSyntax.update();
                 return true;
             }
 
@@ -140,6 +142,7 @@
                 }
             };
             cancel.addEventListener('click', pending.cancel);
+            if (window.DWSyntax) DWSyntax.update();
 
             fetch('/__rpc_entry_convert', {
                 method: 'POST',
@@ -153,6 +156,7 @@
                 if (finished) return;   // cancelled or already failed
                 if (typeof data.text != 'string' || textarea.value != sent) throw new Error('stale');
 
+                if (window.DWSyntax) DWSyntax.release();
                 end();
                 textarea.value = data.text;
                 select.value = 'rte1';
@@ -196,6 +200,13 @@
                 select.value = prev;
                 convertThenMount(prev);
                 return;
+            }
+
+            // A blur during teardown still belongs to the old format.
+            if (format == 'rte1' && window.DWSyntax) {
+                select.value = prev;
+                DWSyntax.release();
+                select.value = format;
             }
 
             lastFormat = format;

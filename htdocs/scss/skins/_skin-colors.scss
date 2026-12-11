@@ -145,6 +145,19 @@ body {
     --dw-editor-html-fg: #{mix( $dw-editor-html-hue, $dw-editor-fg, 55% )};
     --dw-editor-html-line: #{mix( $dw-editor-html-hue, $dw-editor-bg, 75% )};
     --dw-editor-busy-bg: #{rgba( $dw-editor-bg, 0.85 )};
+
+    // HTML source in the syntax highlighting editor
+    @if lightness( $dw-editor-bg ) < 50% {
+        --dw-syntax-tag: #8ccf8c;
+        --dw-syntax-attr: #a3c0ff;
+        --dw-syntax-value: #ffaaaa;
+        --dw-syntax-comment: #e0b080;
+    } @else {
+        --dw-syntax-tag: #0f6b00;
+        --dw-syntax-attr: #0000cc;
+        --dw-syntax-value: #aa1111;
+        --dw-syntax-comment: #8a4600;
+    }
 }
 
 // autocomplete

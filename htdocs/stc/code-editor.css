@@ -1,0 +1,96 @@
+/* htdocs/stc/code-editor.css
+ *
+ * The code editors for S2 layers and custom CSS (DWCodeMirror, built from
+ * src/codemirror). The colors are the ones CodeMirror 5 had here: its default
+ * theme, and "twilight" under a dark site skin.
+ *
+ * Authors:
+ *     Mark Smith <mark@dreamwidth.org>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is free software; you may redistribute it and/or modify it under
+ * the same terms as Perl itself.  For a copy of the license, please reference
+ * 'perldoc perlartistic' or 'perldoc perlgpl'.
+ */
+
+.dw-code {
+  box-sizing: border-box;
+  /* fills its table cell without long lines widening the table */
+  width: 0;
+  min-width: 100%;
+  height: 300px;
+  border: 1px solid #ddd;
+  direction: ltr;
+  text-align: left;
+}
+/* custom CSS sits in a table of settings, which has room for it beyond phones */
+@media only screen and (min-width: 40.0625em) {
+  td .dw-code { min-width: 550px; }
+}
+.dw-code .cm-editor {
+  height: 100%;
+  color: #000;
+  background: #fff;
+  font-size: 13px;
+}
+.dw-code .cm-scroller {
+  overflow: auto;
+  font-family: monospace;
+  line-height: 1.2;
+}
+.dw-code .cm-editor .cm-content {
+  caret-color: #000;
+}
+.dw-code .cm-editor .cm-gutters {
+  color: #767676;
+  background: #f7f7f7;
+  border-right: 1px solid #ddd;
+}
+.dw-code .cm-tooltip-autocomplete ul li {
+  line-height: 1.4;
+  margin: 0;
+}
+
+.dw-code .dw-tok-keyword { color: #708; }
+.dw-code .dw-tok-atom { color: #219; }
+.dw-code .dw-tok-number { color: #164; }
+.dw-code .dw-tok-def { color: #00f; }
+.dw-code .dw-tok-variable-2 { color: #05a; }
+.dw-code .dw-tok-variable-3,
+.dw-code .dw-tok-type { color: #085; }
+.dw-code .dw-tok-comment { color: #a50; }
+.dw-code .dw-tok-string { color: #a11; }
+.dw-code .dw-tok-string-2 { color: #f50; }
+.dw-code .dw-tok-meta,
+.dw-code .dw-tok-qualifier { color: #555; }
+.dw-code .dw-tok-builtin { color: #30a; }
+.dw-code .dw-tok-bracket { color: #997; }
+.dw-code .dw-tok-tag { color: #170; }
+.dw-code .dw-tok-attribute { color: #00c; }
+.dw-code .dw-tok-error { color: #f00; }
+
+body.gradation .dw-code { border-color: #444; }
+body.gradation .dw-code .cm-editor { color: #f7f7f7; background: #141414; }
+body.gradation .dw-code .cm-editor .cm-content { caret-color: #fff; }
+body.gradation .dw-code .cm-editor .cm-gutters {
+  color: #aaa;
+  background: #222;
+  border-right-color: #aaa;
+}
+body.gradation .dw-code .dw-tok-qualifier,
+body.gradation .dw-code .dw-tok-bracket { color: inherit; }
+body.gradation .dw-code .dw-tok-keyword { color: #f9ee98; }
+body.gradation .dw-code .dw-tok-atom { color: #fc0; }
+body.gradation .dw-code .dw-tok-number { color: #ca7841; }
+body.gradation .dw-code .dw-tok-def,
+body.gradation .dw-code .dw-tok-variable-2,
+body.gradation .dw-code .dw-tok-variable-3,
+body.gradation .dw-code .dw-tok-type { color: #8da6ce; }
+body.gradation .dw-code .dw-tok-comment { color: #888; font-style: italic; }
+body.gradation .dw-code .dw-tok-string { color: #8f9d6a; font-style: italic; }
+body.gradation .dw-code .dw-tok-string-2 { color: #bd6b18; }
+body.gradation .dw-code .dw-tok-meta { color: #f7f7f7; }
+body.gradation .dw-code .dw-tok-builtin { color: #cda869; }
+body.gradation .dw-code .dw-tok-tag { color: #997643; }
+body.gradation .dw-code .dw-tok-attribute { color: #d6bb6d; }

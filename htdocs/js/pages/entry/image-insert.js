@@ -1,6 +1,7 @@
 // Native image insertion dialog (a Foundation reveal modal). Inserts into the
-// rich text editor when it is mounted, otherwise into the plain textarea. The
-// editor also opens it to change an image already in the entry.
+// rich text editor or the syntax highlighting editor when one is mounted,
+// otherwise into the plain textarea. The rich text editor also opens it to
+// change an image already in the entry.
 // Copyright (c) 2026 by Dreamwidth Studios, LLC. Same terms as Perl itself.
 (function ($) {
     "use strict";
@@ -30,6 +31,7 @@
         $labels.each(function () { $(this).data("insertText", $(this).text()); });
 
         var rich = function () { return !!(window.DWEditor && DWEditor.isActive("entry-body")); };
+        var code = function () { return !!(window.DWSyntax && DWSyntax.isActive()); };
         var close = function () { $modal.foundation("reveal", "close"); };
 
         var fill = function (values) {
@@ -63,7 +65,7 @@
                 var $label = $(this);
                 $label.text($label.data(editing ? "editText" : "insertText"));
             });
-            fromEditor = $(document.activeElement).closest(".ProseMirror").length > 0;
+            fromEditor = $(document.activeElement).closest(".ProseMirror, .cm-editor").length > 0;
             $modal.foundation("reveal", "open");
         };
         $(open).on("click", function (event) {
@@ -82,6 +84,7 @@
             // The shared reveal helper can't see an editable area as focused,
             // so give the rich editor its focus back here.
             if (fromEditor && rich()) DWEditor.focus("entry-body");
+            if (fromEditor && code()) DWSyntax.focus();
         });
         $modal.find("[data-image-insert-confirm]").on("click", function () {
             var src = url.value.trim();
@@ -115,6 +118,11 @@
             };
             var markup = '<img src="' + escape(src) + '"' +
                 ["alt", "width", "height", "align", "hspace", "vspace"].map(attr).join("") + ">";
+            if (code()) {
+                DWSyntax.insert(markup);
+                close();
+                return;
+            }
             var start = body.selectionStart, end = body.selectionEnd;
             body.setRangeText(markup, start, end, "end");
             body.dispatchEvent(new Event("input", { bubbles: true }));
