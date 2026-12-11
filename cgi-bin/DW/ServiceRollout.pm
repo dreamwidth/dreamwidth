@@ -37,6 +37,7 @@ use Digest::SHA1 ();
 use Fcntl qw( O_WRONLY O_APPEND O_CREAT );
 use JSON ();
 use Log::Log4perl;
+use Math::Random::Secure ();
 use Time::HiRes qw( clock_gettime CLOCK_MONOTONIC );
 
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
@@ -64,6 +65,16 @@ sub new {
 
 sub config {
     return $_[0]->{config};
+}
+
+sub sample_shadow {
+    my ($config) = @_;
+    my $pct = $config->{shadow_pct} // 0;
+    return 0 if $pct <= 0;
+    return 1 if $pct >= 100;
+
+    # A sampling decision made inside S2 must not change its random sequence.
+    return Math::Random::Secure::rand(100) < $pct;
 }
 
 # Chooses which implementation answers for $key (bytes). A key keeps its choice
@@ -97,13 +108,19 @@ sub record_lookup {
 #   compare - sub( $perl, $rust ), called when both are ok, returning
 #             { result => 'exact' | 'different', ... }
 #   record  - sub( $perl, $rust ), returning a hashref of what to log
+#   primary_seconds - when the primary ran before this and its sub only returns
+#             that outcome: how long it took, which counts as its call duration
+#             and as part of the request's time
+#   sampled - the shadow sampling decision, when made before calling run
 sub run {
     my ( $self, %args ) = @_;
 
     my $primary = $self->{primary};
-    my $result  = $self->_call( $primary, 'primary', $args{calls}{$primary} );
+    my $seconds = $args{primary_seconds};
+    $self->{started} -= $seconds if defined $seconds;
+    my $result = $self->_call( $primary, 'primary', $args{calls}{$primary}, $seconds );
 
-    return $result unless rand(100) < ( $self->{config}{shadow_pct} // 0 );
+    return $result unless $args{sampled} // sample_shadow( $self->{config} );
     $self->{paired} = 1;
 
     my $shadow = $OTHER{$primary};
@@ -122,28 +139,31 @@ sub run {
 # Reports the request's total time. $how is a bounded word for how it ended.
 sub finish {
     my ( $self, $how ) = @_;
-    $self->_distribution( 'request_duration_seconds', $self->{started},
+    $self->_distribution(
+        'request_duration_seconds',
+        clock_gettime(CLOCK_MONOTONIC) - $self->{started},
         "mode:" . ( $self->{paired} ? 'paired' : 'unpaired' ),
-        "outcome:$how" );
+        "outcome:$how"
+    );
     return;
 }
 
 # Times and counts one implementation call. A primary exception reaches the
 # caller. A shadow exception becomes an unsuccessful comparison outcome.
 sub _call {
-    my ( $self, $implementation, $role, $code ) = @_;
+    my ( $self, $implementation, $role, $code, $seconds ) = @_;
 
     my $started = clock_gettime(CLOCK_MONOTONIC);
     my $outcome = eval { $code->() };
     my $error   = $@;
-    my $seconds = clock_gettime(CLOCK_MONOTONIC) - $started;
+    $seconds //= clock_gettime(CLOCK_MONOTONIC) - $started;
 
     my @tags = (
         "role:$role",
         "implementation:$implementation",
         "result:" . ( $outcome && $outcome->{ok} ? 'success' : 'error' )
     );
-    $self->_distribution( 'call_duration_seconds', $started, @tags );
+    $self->_distribution( 'call_duration_seconds', $seconds, @tags );
     $self->_count( 'call', @tags,
         $outcome ? @{ $outcome->{tags} || [] } : "${implementation}_result:error" );
 
@@ -221,9 +241,8 @@ sub _count {
 }
 
 sub _distribution {
-    my ( $self, $name, $started, @tags ) = @_;
-    DW::Stats::distribution( "dw.service_rollout.$name",
-        sprintf( '%.6f', clock_gettime(CLOCK_MONOTONIC) - $started ),
+    my ( $self, $name, $seconds, @tags ) = @_;
+    DW::Stats::distribution( "dw.service_rollout.$name", sprintf( '%.6f', $seconds ),
         $self->_tags(@tags) );
     return;
 }

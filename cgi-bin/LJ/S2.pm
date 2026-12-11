@@ -330,29 +330,36 @@ sub s2_run {
 
     my $css_mode = $ctype eq "text/css";
 
-    S2::Builtin::LJ::start_css($ctx) if $css_mode;
-    eval {
-        if ( ref $entry ) {
-            foreach (@$entry) {
-                S2::run_code( $ctx, $_, $page )
-                    if S2::function_exists( $ctx, $_ );
-            }
-        }
-        else {
-            S2::run_code( $ctx, $entry, $page );
-        }
-    };
-    S2::Builtin::LJ::end_css($ctx) if $css_mode;
+    # S2 limits how long a style may run. Compare only after rendering and
+    # cleaning finish successfully.
+    my $error;
+    my $compare_stylesheets = DW::CSSCleaner::hold_comparisons(
+        sub {
+            S2::Builtin::LJ::start_css($ctx) if $css_mode;
+            eval {
+                if ( ref $entry ) {
+                    foreach (@$entry) {
+                        S2::run_code( $ctx, $_, $page )
+                            if S2::function_exists( $ctx, $_ );
+                    }
+                }
+                else {
+                    S2::run_code( $ctx, $entry, $page );
+                }
+            };
+            $error = $@;
+            S2::Builtin::LJ::end_css($ctx) if $css_mode;
 
-    $LJ::S2::CURR_PAGE = undef;
-
-    if ($@) {
-        my $error = $@;
+            $LJ::S2::CURR_PAGE = undef;
+            $cleaner->eof if $cleaner && !$error;
+        }
+    );
+    if ($error) {
         $error =~ s/\n/<br \/>\n/g;
         S2::pout("<b>Error running style:</b> $error");
         return 0;
     }
-    $cleaner->eof if $cleaner;    # flush any remaining text/tag not yet spit out
+    $compare_stylesheets->();
     return 1;
 }
 

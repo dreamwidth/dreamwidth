@@ -33,7 +33,7 @@ use HTTP::Request;
 use Log::Log4perl;
 use LWP::UserAgent;
 use MIME::Base64 qw( encode_base64 );
-use Time::HiRes ();
+use Time::HiRes qw( clock_gettime CLOCK_MONOTONIC );
 
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
@@ -70,6 +70,9 @@ my @REJECT_REASONS = (
 
 # Kept for the life of the process so connections are reused.
 my $ua;
+
+# Where clean_inline puts what it has cleaned while hold_comparisons is running.
+our $held;
 
 sub content_type {
     my ($implementation) = @_;
@@ -165,6 +168,10 @@ sub _rewrite_urls {
 # samples the call, the service is also given the same input and the two results
 # are compared. The service never answers here, whatever rust_primary_pct says.
 #
+# The comparison is made before returning, except under hold_comparisons, which
+# puts it off. Otherwise a pending process timer is the caller's time limit, so
+# there is no comparison at all.
+#
 #   operation    - names this source in metrics and the discrepancy log
 #   css          - the stylesheet, as the caller holds it
 #   cleaner      - the Perl cleaner the caller uses
@@ -183,6 +190,29 @@ sub clean_inline {
     # an absent or empty value holds no stylesheet to compare
     return $perl->() unless defined $css && length $css;
 
+    # No eval here: it could swallow the die of a time limit which is running.
+    if ($held) {
+        my $config  = $held->{config} or return $perl->();
+        my $sampled = DW::ServiceRollout::sample_shadow($config);
+        my $started = clock_gettime(CLOCK_MONOTONIC);
+        my $output  = $perl->();
+        push @{ $held->{calls} },
+            {
+            operation => $operation,
+            css       => $sampled ? $css : undef,
+            output    => $sampled ? $output : undef,
+            tags      => $tags,
+            opts      => {
+                %opts,
+                sampled         => $sampled,
+                primary_seconds => clock_gettime(CLOCK_MONOTONIC) - $started,
+            },
+            };
+        return $output;
+    }
+
+    return $perl->() if _timer_pending();
+
     my ( $ran, $output, @perl_error );
     my $control = sub {
         unless ( eval { $output = $perl->(); 1 } ) {
@@ -196,11 +226,7 @@ sub clean_inline {
     {
         # s2_run looks at its own $@ after end_css has run
         local ( $@, $!, $? );
-        my $shadowed = eval {
-            my $rollout = DW::ServiceRollout->new( $operation, 'css' );
-            _shadow( $rollout, $css, $control, %opts ) if $rollout;
-            1;
-        };
+        my $shadowed = eval { _shadow( $operation, $css, $control, %opts ); 1 };
         $log->warn("$operation: comparison not run: $@") unless $shadowed || @perl_error;
     }
 
@@ -209,8 +235,60 @@ sub clean_inline {
     return $ran ? $output : $perl->();
 }
 
+# Runs $code, which has a time limit of its own, without letting clean_inline
+# compare anything while it runs. Returns a sub which makes those comparisons,
+# for the caller to run once the limit is gone. Neither the service nor diff uses
+# any of the time $code is allowed, at the price of the caller finishing later.
+#
+# A timer already pending here limits more than $code, so then the returned sub
+# compares nothing.
+sub hold_comparisons {
+    my ($code) = @_;
+
+    my $limited = _timer_pending();
+    my $config  = $LJ::SERVICE_ROLLOUT{css};
+    my @calls;
+    {
+        local $held = {
+            calls  => \@calls,
+            config => !$limited && ref $config eq 'HASH' && $config->{enabled} ? $config : undef,
+        };
+        $code->();
+    }
+
+    return sub {
+        return if $limited || _timer_pending();
+
+        local ( $@, $!, $? );
+        for my $call (@calls) {
+
+            # the Perl cleaner already ran; hand back what it made then
+            my $control = sub {
+                return { ok => 1, body => _bytes( $call->{output} ), tags => $call->{tags} };
+            };
+            my $shadowed = eval {
+                _shadow( $call->{operation}, $call->{css}, $control, %{ $call->{opts} } );
+                1;
+            };
+            $log->warn("$call->{operation}: comparison not run: $@") unless $shadowed;
+        }
+        return;
+    };
+}
+
+# Whether an alarm() or other real-time timer is counting down in this process.
+sub _timer_pending {
+    my ($left) = Time::HiRes::getitimer( Time::HiRes::ITIMER_REAL() );
+    return $left > 0;
+}
+
+# Reports one cleaning to the "css" rollout, if that is enabled, and compares it
+# when sampled. $control returns the Perl cleaner's outcome; primary_seconds says
+# how long the cleaning took if it happened before this.
 sub _shadow {
-    my ( $rollout, $css, $control, %opts ) = @_;
+    my ( $operation, $css, $control, %opts ) = @_;
+
+    my $rollout = DW::ServiceRollout->new( $operation, 'css' ) or return;
 
     # the service takes bytes; some callers hold characters
     my $input = _bytes($css);
@@ -222,8 +300,7 @@ sub _shadow {
             $body = Encode::decode( 'UTF-8', $body ) if utf8::is_utf8($css);
             return _bytes( $opts{rewrite_urls} ? _rewrite_urls($body) : $body );
         };
-        my $outcome =
-            _alarm_paused( sub { return rust_outcome( $rollout->config, $input, $finish ) } );
+        my $outcome = rust_outcome( $rollout->config, $input, $finish );
 
         # nothing is served over HTTP here
         delete $outcome->{content_type};
@@ -231,22 +308,20 @@ sub _shadow {
     };
 
     $rollout->run(
-        calls   => { perl => $control, rust => $rust },
-        compare => \&compare_inline,
-        record  => sub {
+        calls           => { perl => $control, rust => $rust },
+        primary_seconds => $opts{primary_seconds},
+        sampled         => $opts{sampled},
+        compare         => \&compare_inline,
+        record          => sub {
             my ( $perl, $rust ) = @_;
-            return _alarm_paused(
-                sub {
-                    my $record = replay_record(
-                        prepared        => $input,
-                        perl            => $perl,
-                        rust            => $rust,
-                        discrepancy_log => $rollout->config->{discrepancy_log},
-                    );
-                    $record->{input_may_include_perl_cleaned_css} = 1 if $opts{precleaned};
-                    return $record;
-                }
+            my $record = replay_record(
+                prepared        => $input,
+                perl            => $perl,
+                rust            => $rust,
+                discrepancy_log => $rollout->config->{discrepancy_log},
             );
+            $record->{input_may_include_perl_cleaned_css} = 1 if $opts{precleaned};
+            return $record;
         },
     );
     $rollout->finish('success');
@@ -259,21 +334,6 @@ sub _bytes {
     my ($string) = @_;
     utf8::encode($string) if utf8::is_utf8($string);
     return $string;
-}
-
-# Runs supplemental work with any pending alarm paused, then re-arms it with the
-# time it had left. S2 limits a style's run time with an alarm, and a slow
-# service must not use that up and turn a working page into an error.
-sub _alarm_paused {
-    my ($code) = @_;
-
-    my $left  = Time::HiRes::alarm(0);
-    my $value = eval { $code->() };
-    my $error = $@;
-    Time::HiRes::alarm($left) if $left;
-
-    die $error if $error;
-    return $value;
 }
 
 # Sends a stylesheet, as bytes, to the service at $url. Returns a hashref with

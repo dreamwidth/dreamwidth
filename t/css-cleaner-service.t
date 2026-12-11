@@ -633,17 +633,142 @@ S2
     records();
 }
 
-# S2 allows a style only so long; waiting for the service does not count
+# a pending alarm is the caller's time limit: no comparison, and Perl as usual
 {
-    local %LJ::SERVICE_ROLLOUT      = css_rollout('trickle');
-    local $DW::CSSCleaner::DEADLINE = 1.5;
-    my $fired;
-    local $SIG{ALRM} = sub { $fired = 1 };
-    Time::HiRes::alarm(1);
-    $source{css_s2_final_buffer}->($http_css);
-    my $left = Time::HiRes::alarm(0);
-    ok( !$fired && $left > 0.5, "the caller's alarm is paused around a slow service" );
-    records();
+    local %LJ::SERVICE_ROLLOUT = css_rollout('trickle');
+    my $clean   = $source{css_s2_final_buffer};
+    my $handler = sub { die "caller's deadline\n" };
+    local $SIG{ALRM} = $handler;
+
+    my $before  = hits('trickle');
+    my $started = Time::HiRes::time();
+    Time::HiRes::alarm(20);
+    like( $clean->($http_css), qr/^p \{ background: url/m, 'cleaned under an alarm' );
+    my ($left) = Time::HiRes::getitimer( Time::HiRes::ITIMER_REAL() );
+    my $elapsed = Time::HiRes::time() - $started;
+    Time::HiRes::alarm(0);
+
+    is( hits('trickle'), $before, 'the service is not called while an alarm is pending' );
+    ok( $left > 0 && 20 - $left > $elapsed - 0.1, 'the alarm counted all the time spent' );
+    is( $SIG{ALRM}, $handler, 'with its handler' );
+
+    no warnings 'redefine';
+    local *CSS::Cleaner::clean = sub { Time::HiRes::sleep(1) while 1 };
+    Time::HiRes::alarm(0.2);
+    ok( !eval { $clean->($http_css); 1 }, 'the alarm can still interrupt the Perl cleaner' );
+    is( $@, "caller's deadline\n", "with the caller's own error" );
+    Time::HiRes::alarm(0);
+}
+
+# s2_run's timed rendering: both ways it cleans a stylesheet, compared afterwards
+{
+    my $source = <<'S2';
+layerinfo "type" = "core";
+function builtin start_css();
+function builtin end_css();
+function page() {
+    print safe "<style>p { color: red }</style>";
+    start_css();
+    print "p { color: blue }";
+    end_css();
+    print "[rendered]";
+}
+function fails() {
+    print safe "<style>p { color: red }</style>";
+    var int zero = 0;
+    var int never = 1 / $zero;
+}
+S2
+    my $compiled;
+    S2::Compiler->new( {} )->compile_source(
+        {
+            type           => 'core',
+            source         => \$source,
+            output         => \$compiled,
+            layerid        => 2,
+            builtinPackage => 'S2::Builtin::LJ',
+        }
+    );
+    S2::load_layer( 2, $compiled, 1 );
+
+    my $ret;
+    local $LJ::S2::ret_ref = \$ret;
+    my $render = sub {
+        my ( $function, $type ) = @_;
+        my $context = S2::make_context(2);
+        $context->[S2::SCRATCH] = {};
+        $ret = '';
+        return LJ::S2::s2_run( undef, $context, { contenttype => $type }, $function, {} );
+    };
+
+    local %LJ::SERVICE_ROLLOUT;
+    $render->('page()');
+    my $perl_only = $ret;
+
+    %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+
+    # watch the real calls: when the service is called, and how often Perl cleans
+    my ( @service_calls, $perl_runs );
+    my $request = \&DW::CSSCleaner::clean_stylesheet;
+    my $perl    = \&CSS::Cleaner::clean;
+    no warnings 'redefine';
+    local *DW::CSSCleaner::clean_stylesheet = sub {
+        my ($timer) = Time::HiRes::getitimer( Time::HiRes::ITIMER_REAL() );
+        push @service_calls, { timer => $timer, rendered => scalar( $ret =~ /\[rendered\]/ ) };
+        return $request->(@_);
+    };
+    local *CSS::Cleaner::clean = sub {
+        $perl_runs++;
+        Time::HiRes::sleep(0.1);
+        return $perl->(@_);
+    };
+
+    ok( $render->('page()'), 'rendered' );
+    is( $ret,       $perl_only, 'the page is what Perl alone makes' );
+    is( $perl_runs, 2,          'Perl cleaned each stylesheet once' );
+    is_deeply(
+        \@service_calls,
+        [ ( { timer => 0, rendered => 1 } ) x 2 ],
+        'the service was called after the rendering and its alarm were over'
+    );
+
+    my @records = records();
+    is_deeply(
+        [ map { [ $_->{operation}, decode_base64( $_->{prepared_base64} ) ] } @records ],
+        [
+            [ css_htmlcleaner_style => 'p { color: red }' ],
+            [ css_s2_final_buffer   => 'p { color: blue }' ],
+        ],
+        'each with the input Perl had'
+    );
+    for my $record (@records) {
+        my $output = decode_base64( $record->{perl}{body_base64} );
+        ok( length $output && index( $ret, $output ) >= 0, 'and the output Perl put in the page' );
+        ok( $record->{perl}{duration_seconds} >= 0.1, 'and the time Perl took then' );
+    }
+
+    @service_calls = ();
+    ok( !$render->('fails()'), 'a failing render' );
+    like( $ret, qr/Error running style:.*division by zero/s, 'reports its own error' );
+    is( scalar @service_calls, 0, 'and compares nothing' );
+
+    ok( !$render->( 'fails()', 'text/css' ), 'a failing stylesheet render' );
+    like( $ret, qr/Error running style:.*division by zero/s, 'reports its own stylesheet error' );
+    is( scalar @service_calls, 0, 'does not compare its partial stylesheet' );
+
+    # without S2's own limit, a caller's alarm is still pending after the render
+    S2::set_run_timeout(0);
+    local $SIG{ALRM} = sub { die "alarm fired\n" };
+    Time::HiRes::alarm(20);
+    ok( $render->('page()'), 'rendered under a caller alarm' );
+    Time::HiRes::alarm(0);
+    S2::set_run_timeout(4);
+    is( scalar @service_calls, 0, 'which compares nothing' );
+
+    Time::HiRes::alarm(20);
+    ok( $render->( 'page()', 'text/css' ), 'stylesheet rendered under a caller alarm' );
+    Time::HiRes::alarm(0);
+    is( scalar @service_calls, 0, 'does not compare after the render clears the caller alarm' );
 }
 
 done_testing;

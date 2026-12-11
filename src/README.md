@@ -282,12 +282,24 @@ in; its result is part of a `css_s2_final_buffer`).
 
 #### Time added
 
-There is no queue or cache: a compared call runs inside the page request or
-background job that is cleaning, after the Perl cleaner. It adds a request to the
-service (limited to 2 seconds, so an unresponsive service costs that much every
-time) and, if the results differ and a log is set, a run of `diff` and a write.
-A pending alarm, such as S2's limit on how long a style may run, is paused for the
-service call and the `diff`, so they do not count against it.
+There is no queue or cache: a comparison runs inside the page request or
+background job that did the cleaning. It adds a request to the service (limited to
+2 seconds, so an unresponsive service costs that much every time) and, if the
+results differ and a log is set, a run of `diff` and a write. The Perl cleaner
+runs once either way.
+
+Comparing never pauses or extends a time limit:
+
+- `LJ::S2::s2_run`, which renders S2 pages and stylesheets under S2's alarm, holds
+  the comparisons for what is cleaned while the style runs. It makes them after
+  rendering and cleaning finish and the alarm is gone, still within the
+  request. That includes the final stylesheet buffer and HTML parser flush.
+  Only sampled inputs and outputs are kept until then. Failed renders send no
+  comparisons or metrics for the held calls.
+- Anywhere else, a cleaning which happens while a process timer is pending is not
+  compared or counted: only the Perl cleaner runs. That includes a worker's time
+  limit for a job (and any `s2_run` under it) and S2 code run outside `s2_run`,
+  such as `prop_init()`.
 
 One request can compare several times. A journal page with custom CSS compares
 `custom_css` when the style context is built and the final buffer when it is
@@ -295,9 +307,9 @@ printed; its stylesheet (`/res/.../stylesheet`), when not answered `304`, does
 both again; a reading page with custom colors prints another buffer; and each
 `<style>` element a cleaner keeps is one more. An element `LJ::CleanHTML` keeps
 which S2 then prints through `HTMLCleaner` is compared by both. Code outside web
-requests that cleans HTML or builds a style context is included. Nothing remembers
-an earlier result, so the same stylesheet is compared again each time it is
-cleaned.
+requests that cleans HTML or builds a style context is included, unless it has a
+timer pending. Nothing remembers an earlier result, so the same stylesheet is
+compared again each time it is cleaned.
 
 ### What happens on a proxy request
 
