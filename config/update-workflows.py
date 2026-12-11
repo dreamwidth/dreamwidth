@@ -6,9 +6,9 @@ Generate GitHub Actions workflow files for worker deployment.
 Worker definitions are loaded from config/workers.json (single source of truth).
 
 Most workers run the shared worker image. A worker with an "image" key runs
-that image instead (its own entrypoint, no /etc-workers config mount) and is
-deployed with a digest of that image; it is left out of "ALL WORKERS (*)",
-which takes a worker image digest. "port"
+that image instead (its own entrypoint; it still mounts /etc-workers at
+/dw/etc) and is deployed with a digest of that image; it is left out of
+"ALL WORKERS (*)", which takes a worker image digest. "port"
 (only with "image") is the TCP port the image listens on: it must match the
 port the image binds. Terraform gives such a worker a Cloud Map name,
 <name>.dreamwidth.local, reachable from the web tasks on that port.
@@ -198,8 +198,8 @@ def generate_task_definition(name, worker):
         })
 
     if "image" in worker:
-        # Runs its own image with its own entrypoint, user and config; it
-        # needs neither the worker startup script nor the worker config.
+        # Runs its own image with its own entrypoint and user, so no worker
+        # startup script; it mounts the worker config like every worker.
         app_container = {
             "name": "worker",
             "image": f"{worker['image']}:latest",
@@ -210,13 +210,12 @@ def generate_task_definition(name, worker):
             ),
             "essential": True,
             "environment": [],
-            "mountPoints": [],
+            "mountPoints": worker_mount_points,
             "volumesFrom": [],
             "linuxParameters": {
                 "initProcessEnabled": True
             },
         }
-        volumes = []
     else:
         app_container = {
             "name": "worker",
