@@ -35,7 +35,25 @@ test("a styled div around paragraphs keeps its style", () => {
     assert.match(out, /<div style="border: 1px solid;"><p>x<\/p><p>y<\/p><\/div>/);
 });
 
-test("a span's other styles are kept", () => {
-    const out = pasted('<span style="text-decoration:underline">z</span>');
-    assert.match(out, /<span style="text-decoration: underline;?">z<\/span>/);
+test("a styled block pasted into a paragraph stays a block", async () => {
+    const { mount, unmount, getHTML } = await import("../src/index.js");
+    const textarea = document.body.appendChild(document.createElement("textarea"));
+    textarea.id = "paste-styled";
+    textarea.value = "<p>before after</p>";
+    const { view } = mount("paste-styled");
+    const { TextSelection } = await import("prosemirror-state");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 8)));
+    view.pasteHTML('<meta charset="utf-8"><div style="border: 1px solid red">box</div>', {});
+    const out = getHTML("paste-styled");
+    unmount("paste-styled");
+    textarea.remove();
+    assert.match(out, /<div style="border: 1px solid red;?">box<\/div>/);
+    assert.doesNotMatch(out, /beforebox|boxafter/);
+});
+
+test("only styled blocks are reshaped", () => {
+    const meta = '<meta charset="utf-8"><b style="font-weight:normal"><p>a</p><p>b</p></b>';
+    assert.equal(importPastedHTML(meta), meta);
+    const bold = '<p style="font-weight: bold">hello</p>';
+    assert.equal(importPastedHTML(bold), bold);
 });

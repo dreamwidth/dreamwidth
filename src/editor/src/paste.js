@@ -281,6 +281,18 @@ function insertDrop(view, event, slice, settings) {
     view.dispatch(tr.setMeta("uiEvent", "drop"));
 }
 
+const STYLED_BLOCKS = new Set(["html_textblock", "html_container", "html_mixed"]);
+
+// ProseMirror opens a pasted block into the paragraph it lands in, which would
+// merge its text and leave the style behind. Keep a styled block whole.
+function closeStyledBlocks(slice) {
+    const { content } = slice;
+    const start = slice.openStart && content.firstChild && STYLED_BLOCKS.has(content.firstChild.type.name);
+    const end = slice.openEnd && content.lastChild && STYLED_BLOCKS.has(content.lastChild.type.name);
+    if (!start && !end) return slice;
+    return new Slice(content, start ? 0 : slice.openStart, end ? 0 : slice.openEnd);
+}
+
 export function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     // What ProseMirror itself would use: null means it goes through the page.
@@ -292,6 +304,8 @@ export function pastePlugin(settings) {
     // Whether filtering took something out of the HTML being parsed, between
     // transformPastedHTML and the transformPasted that follows it.
     let removed = false;
+    // Whether the HTML being parsed had styled blocks shaped for the schema.
+    let shaped = false;
 
     return new Plugin({
         props: {
@@ -371,10 +385,12 @@ export function pastePlugin(settings) {
                 // Entries read pasted HTML as they read a saved entry, and have
                 // loose lines to keep the breaks of. What was copied from the
                 // editor is already in that form.
-                if (!comment())
-                    return keepBareBreaks(
-                        /data-pm-slice|data-dw-/.test(html) ? html : importPastedHTML(html)
-                    );
+                if (!comment()) {
+                    if (/data-pm-slice|data-dw-/.test(html)) return keepBareBreaks(html);
+                    const imported = importPastedHTML(html);
+                    shaped = imported !== html;
+                    return keepBareBreaks(imported);
+                }
                 const filtered = filterPastedHTML(html, settings);
                 removed = filtered.removed;
                 return filtered.html;
@@ -383,6 +399,9 @@ export function pastePlugin(settings) {
             transformPasted(slice, view, plain) {
                 const stripped = removed;
                 removed = false;
+                const closeBlocks = shaped;
+                shaped = false;
+                if (!comment() && closeBlocks) return closeStyledBlocks(slice);
                 if (!comment() || plain) return slice;
                 // A drag from within the editor comes through here before it's
                 // known whether it moves or copies; handleDrop deals with it.
