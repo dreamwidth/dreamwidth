@@ -3,6 +3,7 @@ FROM rust:1.100.1-bookworm AS build
 WORKDIR /build
 COPY src/Cargo.toml src/Cargo.lock ./
 COPY src/css-cleaner/ css-cleaner/
+COPY src/vendor/ vendor/
 RUN cargo test --locked -p dw-css-cleaner \
     && cargo build --locked --release -p dw-css-cleaner
 

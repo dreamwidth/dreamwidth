@@ -200,12 +200,10 @@ Shadow calls (`rust_primary_pct` 0) serve only Perl output.
 
 ### Known limitations
 
-These come from the pinned Lightning CSS and need an answer before this could
-replace anything or be turned on for real stylesheets:
+These remain in the pinned Lightning CSS:
 
-- When part of a block fails to parse, the valid declarations **before** it in
-  the same block are lost too. This includes the old `*zoom: 1` hack:
-  `p { color: green; *zoom: 1; margin: 0 }` keeps only `margin: 0`.
+- An invalid declaration in a keyframe can drop the entire keyframe, including
+  its valid declarations.
 - The `dppx` resolution unit is written as `x`, which browsers older than about
   2018 (Safari: 2022) don't read. Only setting browser targets avoids this.
 
@@ -515,7 +513,8 @@ The response body shows the service's output before the URL rewriting hook.
 Compare `X-DW-CSS-Profile-Revision` with the record's `rust.revision` to see
 whether the same revision handled both requests.
 
-When the filtering code or the Lightning CSS pin changes, update
+When the filtering code, the Lightning CSS pin or the
+[patch to it](vendor/lightningcss/DREAMWIDTH.md) changes, update
 `ENGINE_REVISION` in `css-cleaner/src/profile.rs`. After that, or a change to the
 shipped default profile, update `SHIPPED_DEFAULT_REVISION` in
 `css-cleaner/tests/profiles.rs` and `$DEFAULT_REVISION` in

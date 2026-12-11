@@ -23,9 +23,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Identifies what this build does with a given set of rules. Change it whenever
-/// the filtering code or the pinned Lightning CSS version changes. It is part of
-/// every profile revision.
-pub const ENGINE_REVISION: &str = "css-2+lightningcss-1.0.0-alpha.72";
+/// the filtering code, the pinned Lightning CSS version or the patch to it (`dw.N`)
+/// changes. It is part of every profile revision.
+pub const ENGINE_REVISION: &str = "css-3+lightningcss-1.0.0-alpha.72+dw.1";
 
 const SCHEMA: u32 = 1;
 

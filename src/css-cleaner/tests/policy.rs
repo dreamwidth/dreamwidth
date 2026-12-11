@@ -151,12 +151,51 @@ fn recovers_from_invalid_css() {
 }
 
 #[test]
-fn recovery_loses_earlier_declarations_in_the_same_block() {
-    // A limitation of the pinned Lightning CSS, recorded in src/README.md. If
-    // an upgrade makes this fail, it has been fixed: update the README.
-    let output = clean("p { color: green; *zoom: 1; margin: 0 }");
-    assert!(!output.contains("color: green"), "{output}");
-    assert!(output.contains("margin: 0"), "{output}");
+fn recovery_keeps_the_declarations_around_an_invalid_one() {
+    // Each pair is a stylesheet with invalid parts and the same one without
+    // them: cleaning must give the same result for both.
+    for (invalid, valid) in [
+        (
+            ".entry { margin: 12px; *zoom: 1; color: red }",
+            ".entry { margin: 12px; color: red }",
+        ),
+        (
+            "p { margin: 0 !important; color: green; *zoom: 1 }",
+            "p { margin: 0 !important; color: green }",
+        ),
+        (
+            "p { margin: 1px; *zoom: 1; color: green !important; width 10px;
+                 border-color: red; zoom: 1 !ie; padding: 2px !important; *clear: both }",
+            "p { margin: 1px; color: green !important; border-color: red;
+                 padding: 2px !important }",
+        ),
+        // A name with no colon after it.
+        (
+            "p { margin: 0; color green; padding: 0 }",
+            "p { margin: 0; padding: 0 }",
+        ),
+        (
+            "@media screen { p { margin: 0; *zoom: 1; color: green } }",
+            "@media screen { p { margin: 0; color: green } }",
+        ),
+        (
+            "p { color: green; & a { margin: 0 !important; *zoom: 1; padding: 0 } }",
+            "p { color: green; & a { margin: 0 !important; padding: 0 } }",
+        ),
+        (
+            "p { color: green; @media screen { margin: 0; *zoom: 1; padding: 0 } }",
+            "p { color: green; @media screen { margin: 0; padding: 0 } }",
+        ),
+        // An error after a nested rule keeps what came before that rule.
+        (
+            "p { margin: 0; & a { color: red } *zoom: 1; padding: 0 }",
+            "p { margin: 0; & a { color: red } padding: 0 }",
+        ),
+    ] {
+        let expected = clean(valid);
+        assert!(expected.contains("margin"), "{valid}\n{expected}");
+        assert_eq!(clean(invalid), expected, "{invalid}");
+    }
 }
 
 #[test]
@@ -233,7 +272,6 @@ fn removes_only_the_listed_declarations_that_use_other_url_schemes() {
 
 #[test]
 fn skips_rules_and_invalid_declarations_in_a_list() {
-    // Unlike a block in a stylesheet, the declarations before these are kept.
     for css in [
         "color: green; p { color: red }; margin: 0",
         "color: green; & a { color: red }; margin: 0",
@@ -265,7 +303,9 @@ fn empty_and_fully_removed_declaration_lists_succeed_with_no_output() {
 
 #[test]
 fn revision_names_the_pinned_parser() {
-    let (_, version) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
+    let (_, parser) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
+    // `+dw.N` counts changes to the vendored copy of that release.
+    let (version, _) = parser.split_once("+dw.").unwrap();
     let manifest = include_str!("../../Cargo.toml");
     assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
 }

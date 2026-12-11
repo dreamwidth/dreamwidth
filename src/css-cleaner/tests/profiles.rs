@@ -16,7 +16,7 @@ use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet};
 
 // The Perl client expects this revision; t/css-cleaner-service.t reads it here.
 const SHIPPED_DEFAULT_REVISION: &str =
-    "css-2+lightningcss-1.0.0-alpha.72+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
+    "css-3+lightningcss-1.0.0-alpha.72+dw.1+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
 
 const URLS: &str = r#""urls": {"schemes": ["http", "https"], "allow_without_scheme": true}"#;
 
@@ -68,6 +68,28 @@ fn keeps_only_the_listed_at_rules() {
         &clean(r#""layer""#, "", css),
         &["@layer base", "@layer theme", "margin"],
         &["@media", "@supports"],
+    );
+}
+
+#[test]
+fn filters_apply_to_declarations_kept_around_a_parse_error() {
+    let output = clean(
+        "",
+        r#""exclude": ["margin"]"#,
+        r#"p { margin: 1px; margin-top: 2px !important; padding: 3px !important;
+                background-image: url("https://example.com/a.png");
+                list-style-image: url("data:text/plain,example");
+                cursor: url("ftp://example.com/b.cur"), auto !important;
+                *zoom: 1; color: green }"#,
+    );
+    assert_kept_and_removed(
+        &output,
+        &[
+            "padding: 3px !important",
+            "https://example.com/a.png",
+            "color: green",
+        ],
+        &["margin", "data:", "ftp:", "zoom"],
     );
 }
 

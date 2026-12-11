@@ -8,6 +8,7 @@ on:
       - src/Cargo.toml
       - src/Cargo.lock
       - src/css-cleaner/**
+      - src/vendor/**
       - etc/docker/css-cleaner/Dockerfile
       - .dockerignore
       - .github/workflows/css-cleaner-build.yml
