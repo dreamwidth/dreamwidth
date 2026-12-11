@@ -675,6 +675,11 @@ test("a pasted aligned paragraph keeps its alignment in an empty or replaced par
             pasteOver(profile, "", '<div align="right">new</div>', false),
             /text-align: right;[^>]*>new/
         );
+        // The first block of several, into an empty line.
+        assert.match(
+            pasteOver(profile, "", '<div align="right">new</div><p>more</p>', false),
+            /text-align: right;[^>]*>new[\s\S]*more/
+        );
         // Into a paragraph that keeps other text, it's just text.
         assert.doesNotMatch(
             pasteOver(profile, "<p>keep</p>", '<p align="center">new</p>', false),

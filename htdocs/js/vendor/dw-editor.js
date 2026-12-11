@@ -19736,19 +19736,19 @@ var DWEditor = (() => {
     view.dispatch(tr.setMeta("uiEvent", "drop"));
   }
   function pasteIntoEmptyBlock(view, slice2) {
-    if (slice2.content.childCount != 1) return false;
     const pasted = slice2.content.firstChild;
-    if (!pasted.isTextblock || !pasted.attrs.extra) return false;
+    if (!pasted || !pasted.isTextblock || !pasted.attrs.extra) return false;
     const { $from, $to } = view.state.selection;
     const dest = $from.parent;
     if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
     if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
-    if (!view.state.schema.nodes[pasted.type.name]) return false;
     const attrs = pasted.type == dest.type ? Object.assign({}, dest.attrs, { extra: pasted.attrs.extra }) : pasted.attrs;
     const tr = view.state.tr.replaceSelection(slice2);
-    const $pos = tr.selection.$from;
-    if ($pos.parent.textContent != pasted.textContent) return false;
-    tr.setNodeMarkup($pos.before(), pasted.type, attrs);
+    const start = $from.before();
+    const merged = tr.doc.nodeAt(start);
+    if (!merged || !merged.isTextblock || !merged.textContent.startsWith(pasted.textContent))
+      return false;
+    tr.setNodeMarkup(start, pasted.type, attrs);
     view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
     return true;
   }
