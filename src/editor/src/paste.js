@@ -26,6 +26,7 @@ import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { rawBlockFromText } from "./serialize.js";
+import { extraWithStyle, styleOfExtra } from "./style.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
@@ -292,10 +293,17 @@ function pasteIntoEmptyBlock(view, slice) {
     const dest = $from.parent;
     if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
     if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
+    // Lay the pasted style over the destination's attributes, so its direction
+    // and other styles stay.
+    let extra = dest.attrs.extra;
+    for (const [prop, value] of styleOfExtra(pasted.attrs.extra)) {
+        extra = extraWithStyle(extra, prop, value);
+        if (extra === undefined) return false;
+    }
     const attrs =
         pasted.type == dest.type
-            ? Object.assign({}, dest.attrs, { extra: pasted.attrs.extra })
-            : pasted.attrs;
+            ? Object.assign({}, dest.attrs, { extra })
+            : Object.assign({}, pasted.attrs, { extra });
     const tr = view.state.tr.replaceSelection(slice);
     const start = $from.before();
     const merged = tr.doc.nodeAt(start);
@@ -383,14 +391,18 @@ export function pastePlugin(settings) {
                 // Nothing left of a comment's paste: leave the selection be,
                 // rather than replacing it with nothing.
                 if (comment()) return !slice.content.size || pasteIntoEmptyBlock(view, slice);
-                if (pasteIntoEmptyBlock(view, slice)) return true;
-                if (!event.clipboardData) return false;
-                // Inside a code or HTML block, text is just text.
-                if (view.state.selection.$from.parent.type.spec.code) return false;
-                const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
-                if (!raw) return false;
-                insertRawBlock(view, raw);
-                return true;
+                // A poll or embed is recognised from the plain text first, even
+                // when the clipboard's HTML is an aligned paragraph.
+                if (event.clipboardData) {
+                    // Inside a code or HTML block, text is just text.
+                    if (view.state.selection.$from.parent.type.spec.code) return false;
+                    const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
+                    if (raw) {
+                        insertRawBlock(view, raw);
+                        return true;
+                    }
+                }
+                return pasteIntoEmptyBlock(view, slice);
             },
 
             transformPastedHTML(html) {

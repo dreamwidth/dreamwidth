@@ -19742,7 +19742,12 @@ var DWEditor = (() => {
     const dest = $from.parent;
     if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
     if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
-    const attrs = pasted.type == dest.type ? Object.assign({}, dest.attrs, { extra: pasted.attrs.extra }) : pasted.attrs;
+    let extra = dest.attrs.extra;
+    for (const [prop, value] of styleOfExtra(pasted.attrs.extra)) {
+      extra = extraWithStyle(extra, prop, value);
+      if (extra === void 0) return false;
+    }
+    const attrs = pasted.type == dest.type ? Object.assign({}, dest.attrs, { extra }) : Object.assign({}, pasted.attrs, { extra });
     const tr = view.state.tr.replaceSelection(slice2);
     const start = $from.before();
     const merged = tr.doc.nodeAt(start);
@@ -19807,13 +19812,15 @@ var DWEditor = (() => {
         },
         handlePaste(view, event, slice2) {
           if (comment()) return !slice2.content.size || pasteIntoEmptyBlock(view, slice2);
-          if (pasteIntoEmptyBlock(view, slice2)) return true;
-          if (!event.clipboardData) return false;
-          if (view.state.selection.$from.parent.type.spec.code) return false;
-          const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
-          if (!raw) return false;
-          insertRawBlock(view, raw);
-          return true;
+          if (event.clipboardData) {
+            if (view.state.selection.$from.parent.type.spec.code) return false;
+            const raw = rawBlockFromText(event.clipboardData.getData("text/plain"));
+            if (raw) {
+              insertRawBlock(view, raw);
+              return true;
+            }
+          }
+          return pasteIntoEmptyBlock(view, slice2);
         },
         transformPastedHTML(html) {
           if (!comment()) return keepBareBreaks(html);

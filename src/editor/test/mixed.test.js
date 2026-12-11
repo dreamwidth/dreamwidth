@@ -644,7 +644,7 @@ test("a list takes the size around it, not each of its items", () => {
 });
 
 // Paste HTML over the selection of an empty or one-line entry or comment.
-function pasteOver(profile, source, html, selectAll) {
+function pasteOver(profile, source, html, selectAll, plain) {
     const textarea = document.body.appendChild(document.createElement("textarea"));
     textarea.id = "align-paste";
     textarea.value = source;
@@ -657,7 +657,9 @@ function pasteOver(profile, source, html, selectAll) {
                 : Selection.atStart(doc)
         )
     );
-    view.pasteHTML(html, { clipboardData: null });
+    const event = { clipboardData: null };
+    if (plain != null) event.clipboardData = { getData: (type) => (type == "text/plain" ? plain : "") };
+    view.pasteHTML(html, event);
     const out = getHTML("align-paste");
     unmount("align-paste");
     textarea.remove();
@@ -686,4 +688,27 @@ test("a pasted aligned paragraph keeps its alignment in an empty or replaced par
             /text-align/
         );
     }
+});
+
+test("a pasted alignment keeps the destination's direction and other styles", () => {
+    for (const profile of [null, "anon"]) {
+        const out = pasteOver(
+            profile,
+            '<p dir="rtl" class="k" style="color: red; text-align: left;">old</p>',
+            '<p align="center">new</p>',
+            true
+        );
+        assert.match(out, /dir="rtl"/, profile);
+        assert.match(out, /class="k"/, profile);
+        assert.match(out, /color: red/, profile);
+        assert.match(out, /text-align: center;/, profile);
+        assert.doesNotMatch(out, /text-align: left/, profile);
+    }
+});
+
+test("a poll copied from an aligned paragraph still becomes a poll in an entry", () => {
+    const poll = "<poll name='x'><choice>a</choice></poll>";
+    const out = pasteOver(null, "", '<p align="center">' + poll.replace(/</g, "&lt;") + "</p>", false, poll);
+    assert.match(out, /<poll name='x'>/);
+    assert.doesNotMatch(out, /&lt;poll/);
 });
