@@ -1,6 +1,6 @@
 [package]
 name = "dw-css-cleaner"
-description = "Stylesheet cleaning service for Dreamwidth"
+description = "CSS cleaning service for Dreamwidth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

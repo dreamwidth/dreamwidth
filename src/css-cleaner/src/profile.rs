@@ -68,6 +68,7 @@ impl std::error::Error for ProfileError {}
 #[derive(Debug)]
 pub struct ProfileSet {
     default_stylesheet: Arc<Profile>,
+    default_declarations: Option<Arc<Profile>>,
     profiles: BTreeMap<String, Arc<Profile>>,
 }
 
@@ -93,19 +94,32 @@ impl ProfileSet {
             profiles.insert(name, Arc::new(profile));
         }
 
-        let name = file.defaults.stylesheet;
-        let default_stylesheet = profiles.get(&name).cloned().ok_or_else(|| {
-            ProfileError(format!("defaults.stylesheet names no profile: {name:?}"))
-        })?;
+        let default = |key: &str, name: String| {
+            profiles
+                .get(&name)
+                .cloned()
+                .ok_or_else(|| ProfileError(format!("defaults.{key} names no profile: {name:?}")))
+        };
+        let default_stylesheet = default("stylesheet", file.defaults.stylesheet)?;
+        let default_declarations = file
+            .defaults
+            .declarations
+            .map(|name| default("declarations", name))
+            .transpose()?;
 
         Ok(ProfileSet {
             default_stylesheet,
+            default_declarations,
             profiles,
         })
     }
 
     pub fn default_stylesheet(&self) -> &Arc<Profile> {
         &self.default_stylesheet
+    }
+
+    pub fn default_declarations(&self) -> Option<&Arc<Profile>> {
+        self.default_declarations.as_ref()
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<Profile>> {
@@ -166,6 +180,13 @@ fn read_profiles<'de, D: Deserializer<'de>>(input: D) -> Result<BTreeMap<String,
 #[serde(deny_unknown_fields)]
 struct Defaults {
     stylesheet: String,
+    #[serde(default, deserialize_with = "read_default")]
+    declarations: Option<String>,
+}
+
+/// A default may be left out, but not be `null`.
+fn read_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
 }
 
 /// One profile's rules. Serializing the normalized form of this is what the

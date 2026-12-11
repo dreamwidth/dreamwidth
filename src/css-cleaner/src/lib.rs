@@ -1,6 +1,6 @@
 // src/css-cleaner/src/lib.rs
 //
-// Stylesheet parsing and cleaning for dw-css-cleaner. No I/O.
+// Stylesheet and declaration list parsing and cleaning for dw-css-cleaner. No I/O.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -13,6 +13,7 @@
 
 mod profile;
 
+use std::borrow::Cow;
 use std::fmt;
 
 use cssparser::{ParseError, Parser, ParserInput, Token};
@@ -21,7 +22,7 @@ use lightningcss::printer::PrinterOptions;
 use lightningcss::properties::Property;
 use lightningcss::rules::style::StyleRule;
 use lightningcss::rules::CssRule;
-use lightningcss::stylesheet::{ParserOptions, StyleSheet};
+use lightningcss::stylesheet::{ParserOptions, StyleAttribute, StyleSheet};
 use lightningcss::targets::{Features, Targets};
 use lightningcss::traits::ToCss;
 
@@ -36,8 +37,8 @@ pub enum CleanError {
 impl fmt::Display for CleanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CleanError::Parse(why) => write!(f, "could not parse stylesheet: {why}"),
-            CleanError::Serialize(why) => write!(f, "could not serialize stylesheet: {why}"),
+            CleanError::Parse(why) => write!(f, "could not parse CSS: {why}"),
+            CleanError::Serialize(why) => write!(f, "could not serialize CSS: {why}"),
         }
     }
 }
@@ -49,15 +50,9 @@ impl std::error::Error for CleanError {}
 /// parser recovery. An empty string is a successful result: nothing in the input
 /// was kept.
 pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, CleanError> {
-    let text = String::from_utf8_lossy(source);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-
-    let options = ParserOptions {
-        error_recovery: true,
-        ..ParserOptions::default()
-    };
+    let text = decode(source);
     let mut sheet =
-        StyleSheet::parse(text, options).map_err(|e| CleanError::Parse(e.to_string()))?;
+        StyleSheet::parse(&text, parser_options()).map_err(|e| CleanError::Parse(e.to_string()))?;
 
     filter_rules(&mut sheet.rules.0, profile);
 
@@ -70,6 +65,35 @@ pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, Clea
         return Ok(String::new());
     }
     Ok(output.code)
+}
+
+/// Cleans a declaration list, such as the value of a `style` attribute, by one
+/// profile's property and URL rules. Decoding, recovery and an empty result are
+/// as for a stylesheet. Rules and at-rules do not belong in the list and are
+/// skipped.
+pub fn clean_declarations(source: &[u8], profile: &Profile) -> Result<String, CleanError> {
+    let text = decode(source);
+    let mut attribute = StyleAttribute::parse(&text, parser_options())
+        .map_err(|e| CleanError::Parse(e.to_string()))?;
+
+    filter_declarations(&mut attribute.declarations, profile);
+
+    let output = attribute
+        .to_css(output_options())
+        .map_err(|e| CleanError::Serialize(e.to_string()))?;
+    Ok(output.code)
+}
+
+/// Replaces malformed UTF-8 and drops a leading BOM.
+fn decode(source: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(source.strip_prefix(b"\xef\xbb\xbf").unwrap_or(source))
+}
+
+fn parser_options<'i>() -> ParserOptions<'i> {
+    ParserOptions {
+        error_recovery: true,
+        ..ParserOptions::default()
+    }
 }
 
 /// Without these the printer prefers the newest syntax, for example writing

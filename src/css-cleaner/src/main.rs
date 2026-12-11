@@ -24,7 +24,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use dw_css_cleaner::{
-    clean_stylesheet, is_profile_name, CleanError, Profile, ProfileSet, ENGINE_REVISION,
+    clean_declarations, clean_stylesheet, is_profile_name, CleanError, Profile, ProfileSet,
+    ENGINE_REVISION,
 };
 
 use store::Store;
@@ -63,19 +64,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn router(store: Arc<Store>) -> Router {
     Router::new()
         .route("/v1/css/stylesheet", post(stylesheet))
+        .route("/v1/css/declarations", post(declarations))
         // The caller decides how much CSS to accept; it caps what it fetches.
         .layer(DefaultBodyLimit::disable())
         .with_state(store)
 }
 
-/// The profile the query asks for, or the configured default.
+/// The profile the query asks for, or the route's configured default. A request
+/// which names none, where there is no default, is incomplete.
 fn select_profile(
     profiles: &ProfileSet,
     query: &[(String, String)],
+    default: Option<&Arc<Profile>>,
 ) -> Result<Arc<Profile>, StatusCode> {
     let mut named = query.iter().filter(|(key, _)| key == "profile");
     match (named.next(), named.next()) {
-        (None, _) => Ok(profiles.default_stylesheet().clone()),
+        (None, _) => default.cloned().ok_or(StatusCode::BAD_REQUEST),
         (Some((_, name)), None) if is_profile_name(name) => {
             profiles.get(name).cloned().ok_or(StatusCode::NOT_FOUND)
         }
@@ -88,16 +92,37 @@ async fn stylesheet(
     Query(query): Query<Vec<(String, String)>>,
     source: Bytes,
 ) -> Response {
-    // One profile from one snapshot does the cleaning and names itself in the
-    // headers, whatever is loaded meanwhile.
-    let profile = match select_profile(&store.snapshot(), &query) {
+    let profiles = store.snapshot();
+    let default = Some(profiles.default_stylesheet());
+    let profile = select_profile(&profiles, &query, default);
+    respond(profile, source, clean_stylesheet).await
+}
+
+async fn declarations(
+    State(store): State<Arc<Store>>,
+    Query(query): Query<Vec<(String, String)>>,
+    source: Bytes,
+) -> Response {
+    let profiles = store.snapshot();
+    let profile = select_profile(&profiles, &query, profiles.default_declarations());
+    respond(profile, source, clean_declarations).await
+}
+
+/// One profile from one snapshot does the cleaning and names itself in the
+/// headers, whatever is loaded meanwhile.
+async fn respond(
+    profile: Result<Arc<Profile>, StatusCode>,
+    source: Bytes,
+    clean: fn(&[u8], &Profile) -> Result<String, CleanError>,
+) -> Response {
+    let profile = match profile {
         Ok(profile) => profile,
         Err(status) => return status.into_response(),
     };
 
     // Parsing is CPU bound, so keep it off the threads that serve connections.
     let cleaner = profile.clone();
-    match tokio::task::spawn_blocking(move || clean_stylesheet(&source, &cleaner)).await {
+    match tokio::task::spawn_blocking(move || clean(&source, &cleaner)).await {
         Ok(Ok(css)) => (
             [
                 (header::CONTENT_TYPE.as_str(), "text/css; charset=utf-8"),
@@ -180,7 +205,19 @@ mod tests {
         query: &str,
         css: &str,
     ) -> (StatusCode, HeaderMap, Bytes) {
-        let request = Request::post(format!("/v1/css/stylesheet{query}"))
+        post_to(store, &format!("/v1/css/stylesheet{query}"), css).await
+    }
+
+    async fn post_list(
+        store: &Arc<Store>,
+        query: &str,
+        css: &str,
+    ) -> (StatusCode, HeaderMap, Bytes) {
+        post_to(store, &format!("/v1/css/declarations{query}"), css).await
+    }
+
+    async fn post_to(store: &Arc<Store>, uri: &str, css: &str) -> (StatusCode, HeaderMap, Bytes) {
+        let request = Request::post(uri)
             .body(Body::from(css.to_string()))
             .unwrap();
         let response = router(store.clone()).oneshot(request).await.unwrap();
@@ -217,6 +254,48 @@ mod tests {
             ("?other=1", StatusCode::OK),
         ] {
             let (status, _, _) = post_css(&store, query, css).await;
+            assert_eq!(status, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn selects_a_declarations_profile_only_when_one_is_named_or_configured() {
+        let without = two_profiles(r#""https""#);
+        let file = ProfilesFile::new("declarations", &without);
+        let (store, mut watcher) = store::open(file.0.clone()).unwrap();
+        let css = "color: green";
+
+        // the stylesheet default does not stand in for a missing one
+        let (status, _, _) = post_list(&store, "", css).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, headers, body) = post_list(&store, "?profile=one", css).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[PROFILE_HEADER], "one");
+        assert_eq!(body, "color: green");
+
+        file.write(&without.replace(
+            r#""stylesheet": "one""#,
+            r#""stylesheet": "one", "declarations": "two""#,
+        ));
+        watcher.poll();
+        let (status, headers, body) = post_list(&store, "", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.is_empty(), "an empty style is a success");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        assert_eq!(headers[PROFILE_HEADER], "two");
+        let revision = store.snapshot().get("two").unwrap().revision().to_string();
+        assert_eq!(headers[REVISION_HEADER], revision.as_str());
+        assert_eq!(headers[PROFILE_REVISION_HEADER], revision.as_str());
+        let (_, headers, _) = post_list(&store, "?profile=one", css).await;
+        assert_eq!(headers[PROFILE_HEADER], "one");
+
+        for (query, expected) in [
+            ("?profile=three", StatusCode::NOT_FOUND),
+            ("?profile=", StatusCode::BAD_REQUEST),
+            ("?profile=Two", StatusCode::BAD_REQUEST),
+            ("?profile=two&profile=one", StatusCode::BAD_REQUEST),
+        ] {
+            let (status, _, _) = post_list(&store, query, css).await;
             assert_eq!(status, expected, "{query}");
         }
     }

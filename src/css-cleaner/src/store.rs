@@ -67,8 +67,11 @@ pub fn describe(profiles: &ProfileSet) -> String {
         .map(|profile| format!("{} ({})", profile.name(), profile.revision()))
         .collect();
     format!(
-        "default {}; {}",
+        "default stylesheet {}, declarations {}; {}",
         profiles.default_stylesheet().name(),
+        profiles
+            .default_declarations()
+            .map_or("(none)", |profile| profile.name()),
         list.join(", ")
     )
 }

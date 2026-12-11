@@ -18,9 +18,10 @@ A proof of concept: a parser-based alternative to the Perl cleaner, rolled out b
 percentage so the two can be compared on real stylesheets. The CSS proxy
 (`/extcss`) can be answered by either one. [Stylesheets cleaned in
 pages](#stylesheets-cleaned-in-pages), including S2 styles, are only compared.
-`style` attributes and other declaration lists are not covered. The service is not
-part of any production deployment, and it is not ready to answer real users (see
-[Before Rust answers real users](#before-rust-answers-real-users)).
+The service also accepts declaration lists such as `style` attribute values.
+Perl still handles those calls locally. See
+[Before Rust answers real users](#before-rust-answers-real-users) for the
+remaining production work.
 
 ### Running it
 
@@ -80,13 +81,18 @@ be able to read the file and any replacement (mode 0644, for example).
 
 ### Protocol
 
-`POST /v1/css/stylesheet`, with the stylesheet as the body. Input is read as
-UTF-8; a leading BOM is dropped and malformed bytes are replaced. There is no
-body size limit here: the caller decides what to send.
+- `POST /v1/css/stylesheet` takes a complete stylesheet as its body. Without
+  an explicit profile, it uses `defaults.stylesheet`.
+- `POST /v1/css/declarations` takes a declaration list as its body, such as a
+  `style` attribute value. Without an explicit profile, it uses
+  `defaults.declarations` or returns `400` if that default is absent. The
+  response is raw CSS. Callers embedding it in HTML must escape it for that
+  context.
 
-`?profile=NAME` picks a profile; without it, the file's `defaults.stylesheet` is
-used. A name the file does not have is `404`. An empty or malformed name, or more
-than one, is `400`.
+Both routes accept UTF-8, remove a leading BOM and replace malformed bytes.
+The caller decides how much CSS to send. Use `?profile=NAME` to select a
+profile explicitly. An unknown name returns `404`. An empty or malformed
+name, or multiple `profile` parameters, returns `400`.
 
 Success is `200`, `Content-Type: text/css; charset=utf-8` and these headers. An
 empty body is a success: nothing was kept. Any other status is a failure.
@@ -106,10 +112,15 @@ editing another profile does not change it.
 ```json
 {
     "schema": 1,
-    "defaults": { "stylesheet": "extcss" },
+    "defaults": { "stylesheet": "extcss", "declarations": "style-attribute" },
     "profiles": {
         "extcss": {
             "at_rules": ["media", "supports"],
+            "urls": { "schemes": ["http", "https"], "allow_without_scheme": true },
+            "properties": { "exclude": ["position"] }
+        },
+        "style-attribute": {
+            "at_rules": [],
             "urls": { "schemes": ["http", "https"], "allow_without_scheme": true },
             "properties": { "exclude": ["position"] }
         }
@@ -117,15 +128,19 @@ editing another profile does not change it.
 }
 ```
 
-`schema` is 1, and `defaults.stylesheet` names one of the profiles. Profile names
-are unique lowercase slugs (`[a-z0-9][a-z0-9-]*`). Unknown fields are errors. See
+`schema` is 1. `defaults.stylesheet` is required and `defaults.declarations`
+is optional. Both name profiles in the file. Profile names are unique lowercase
+slugs (`[a-z0-9][a-z0-9-]*`). See
 [`css-cleaner/profiles.json`](css-cleaner/profiles.json) for the shipped file.
+Unknown fields are errors. If releases share a profile file, deploy binaries
+that understand a new field before adding it to the file.
 
 - `at_rules` (required): the at-rules to keep, from `media`, `supports`,
   `container`, `layer`, `scope`, `starting-style`, `nest`, `keyframes`,
   `font-face`, `page`, `counter-style`, `font-palette-values`,
   `font-feature-values`, `property` and `namespace`. All other at-rules are
-  removed, including `@import`.
+  removed, including `@import`. Declaration lists apply the profile's
+  property and URL rules.
 - `urls` (required): the `schemes` to keep, and whether to keep URLs with none
   (relative, protocol relative or fragment).
 - `properties` (optional): `include` and `exclude` lists of property names.
@@ -138,10 +153,10 @@ are unique lowercase slugs (`[a-z0-9][a-z0-9-]*`). Unknown fields are errors. Se
     listed. With `exclude`, a declaration which sets anything listed is removed:
     excluding `margin-top` also removes `margin`. `exclude` wins.
   - No `include` means no restriction; `"include": []` keeps no declarations.
-  - The lists apply to declarations in style rules, keyframes and pages, not to
-    descriptors (the contents of `@font-face`, `@counter-style`, `@property` and
-    the font value rules, and `size`, `marks`, `bleed` and `page-orientation` in
-    `@page`).
+  - The lists apply to declaration lists and to declarations in style rules,
+    keyframes and pages. Descriptors use their own rules: the contents of
+    `@font-face`, `@counter-style`, `@property` and the font value rules, and
+    `size`, `marks`, `bleed` and `page-orientation` in `@page`.
   - Properties the parser does not know, such as `zoom`, cannot be listed: they
     are removed when there is an `include` list and kept otherwise. Shorthands are
     those the parser treats as such, and logical and physical properties (such as

@@ -12,7 +12,7 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-use dw_css_cleaner::{clean_stylesheet, ProfileSet};
+use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet};
 
 // The Perl client expects this revision; t/css-cleaner-service.t reads it here.
 const SHIPPED_DEFAULT_REVISION: &str =
@@ -252,6 +252,36 @@ fn rejects_files_which_are_not_valid_in_every_part() {
         let bad = good.replace(r#""p": {"#, &format!(r#""{name}": {profile}, "p": {{"#));
         assert!(ProfileSet::parse(bad.as_bytes()).is_err(), "{name:?}");
     }
+}
+
+#[test]
+fn the_declarations_default_is_optional_but_must_name_a_profile() {
+    let profile = format!(r#"{{"at_rules": [], {URLS}}}"#);
+    assert!(parse(&profile).default_declarations().is_none());
+
+    let with = |value: &str| {
+        let defaults = format!(r#""stylesheet": "p", "declarations": {value}"#);
+        let json = file(&profile).replace(r#""stylesheet": "p""#, &defaults);
+        ProfileSet::parse(json.as_bytes())
+    };
+    let profiles = with(r#""p""#).unwrap();
+    assert_eq!(profiles.default_declarations().unwrap().name(), "p");
+    for bad in [r#""q""#, r#""""#, "null"] {
+        assert!(with(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn property_lists_apply_to_declaration_lists() {
+    let profiles = parse(&format!(
+        r#"{{"at_rules": [], {URLS}, "properties": {{"exclude": ["position"]}}}}"#
+    ));
+    let output = clean_declarations(
+        b"color: green; position: fixed; margin: 0; position: static !important",
+        profiles.default_stylesheet(),
+    )
+    .unwrap();
+    assert_kept_and_removed(&output, &["color: green", "margin: 0"], &["position"]);
 }
 
 #[test]

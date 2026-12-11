@@ -1,7 +1,8 @@
 {
     "schema": 1,
     "defaults": {
-        "stylesheet": "extcss"
+        "stylesheet": "extcss",
+        "declarations": "declarations"
     },
     "profiles": {
         "extcss": {
@@ -22,6 +23,13 @@
                 "property",
                 "namespace"
             ],
+            "urls": {
+                "schemes": ["http", "https"],
+                "allow_without_scheme": true
+            }
+        },
+        "declarations": {
+            "at_rules": [],
             "urls": {
                 "schemes": ["http", "https"],
                 "allow_without_scheme": true
