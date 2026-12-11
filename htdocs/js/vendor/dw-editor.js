@@ -16092,8 +16092,7 @@ var DWEditor = (() => {
       }
     });
   }
-  function importHTML(schema2, html, opts) {
-    opts = opts || {};
+  function prepareImport(html, opts) {
     let source = String(html == null ? "" : html);
     if (opts.casual) source = source.replace(/\s+$/, "");
     const tpl = document.createElement("template");
@@ -16109,7 +16108,23 @@ var DWEditor = (() => {
     if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
+    return tpl;
+  }
+  function importHTML(schema2, html, opts) {
+    const tpl = prepareImport(html, opts || {});
     return DOMParser.fromSchema(schema2).parse(tpl.content);
+  }
+  function importPastedHTML(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const styled = Array.from(tpl.content.children).filter(
+      (el) => /^(?:div|center)$/.test(el.localName) && (el.hasAttribute("style") || el.hasAttribute("align"))
+    );
+    if (!styled.length) return html;
+    styled.forEach((el) => {
+      el.replaceWith(prepareImport(el.outerHTML, {}).content);
+    });
+    return tpl.innerHTML;
   }
   function unwrapTightListItems(root) {
     root.querySelectorAll("li").forEach((li) => {
@@ -19722,6 +19737,14 @@ var DWEditor = (() => {
     view.focus();
     view.dispatch(tr.setMeta("uiEvent", "drop"));
   }
+  var STYLED_BLOCKS = /* @__PURE__ */ new Set(["html_textblock", "html_container", "html_mixed"]);
+  function closeStyledBlocks(slice2) {
+    const { content } = slice2;
+    const start = slice2.openStart && content.firstChild && STYLED_BLOCKS.has(content.firstChild.type.name);
+    const end = slice2.openEnd && content.lastChild && STYLED_BLOCKS.has(content.lastChild.type.name);
+    if (!start && !end) return slice2;
+    return new Slice(content, start ? 0 : slice2.openStart, end ? 0 : slice2.openEnd);
+  }
   function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     const clipboard = (event) => brokenClipboardAPI2 ? null : event.clipboardData;
@@ -19730,6 +19753,7 @@ var DWEditor = (() => {
       return copyPlainText(view, event);
     };
     let removed = false;
+    let shaped = false;
     return new Plugin({
       props: {
         handleDOMEvents: {
@@ -19785,7 +19809,12 @@ var DWEditor = (() => {
           return true;
         },
         transformPastedHTML(html) {
-          if (!comment()) return keepBareBreaks(html);
+          if (!comment()) {
+            if (/data-pm-slice|data-dw-/.test(html)) return keepBareBreaks(html);
+            const imported = importPastedHTML(html);
+            shaped = imported !== html;
+            return keepBareBreaks(imported);
+          }
           const filtered = filterPastedHTML(html, settings);
           removed = filtered.removed;
           return filtered.html;
@@ -19793,6 +19822,9 @@ var DWEditor = (() => {
         transformPasted(slice2, view, plain) {
           const stripped = removed;
           removed = false;
+          const closeBlocks = shaped;
+          shaped = false;
+          if (!comment() && closeBlocks) return closeStyledBlocks(slice2);
           if (!comment() || plain) return slice2;
           if (view && view.dragging && view.dragging.slice == slice2) return slice2;
           const filtered = filterSlice(slice2, settings);

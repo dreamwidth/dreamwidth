@@ -1830,10 +1830,9 @@ function casualWalk(parent, opts, inLink, inCode) {
     });
 }
 
-// opts.casual: { links, mentions, sites } -- see above.
-// opts.convert: reshape what has no model (see simplify).
-export function importHTML(schema, html, opts) {
-    opts = opts || {};
+// The markup importHTML reads a document from: the HTML after the pre-pass that
+// gives each block the shape the schema knows. opts as for importHTML.
+function prepareImport(html, opts) {
     let source = String(html == null ? "" : html);
     if (opts.casual) source = source.replace(/\s+$/, "");
 
@@ -1852,7 +1851,34 @@ export function importHTML(schema, html, opts) {
     if (opts.convert) simplify(tpl.content);
     walk(tpl.content);
     if (opts.casual) casualWalk(tpl.content, opts.casual, false, false);
+    return tpl;
+}
+
+// opts.casual: { links, mentions, sites } -- see above.
+// opts.convert: reshape what has no model (see simplify).
+export function importHTML(schema, html, opts) {
+    const tpl = prepareImport(html, opts || {});
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
+}
+
+// Pasted HTML with its <div> and <center> blocks that carry a style or
+// alignment shaped as importHTML would shape them, for the schema to read as it
+// does a saved entry: such a block keeps its style rather than being flattened
+// to paragraphs. Only those blocks are touched, so the rest of the clipboard reads as it always has.
+// Returns the markup as it came when there are none.
+export function importPastedHTML(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const styled = Array.from(tpl.content.children).filter(
+        (el) =>
+            /^(?:div|center)$/.test(el.localName) &&
+            (el.hasAttribute("style") || el.hasAttribute("align"))
+    );
+    if (!styled.length) return html;
+    styled.forEach((el) => {
+        el.replaceWith(prepareImport(el.outerHTML, {}).content);
+    });
+    return tpl.innerHTML;
 }
 
 // Unwrap a list item's leading attribute-less <p> so it renders "tight". Only
