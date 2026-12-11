@@ -21,7 +21,6 @@
 #js-image-insert .image-insert-note {
   display: block;
   margin: -0.75rem 0 1rem;
-  color: #777;
   font-style: italic;
 }
 
@@ -44,7 +43,7 @@
 #js-image-insert .close-reveal-modal {
   font-size: 1.5rem;
   font-weight: normal;
-  color: #777;
+  color: inherit;
   box-shadow: none;
 }
 
