@@ -262,6 +262,17 @@ var string medium_media_query = generate_medium_media_query();
 """;
     }
 
+    # A user's own banner is usually wider than a phone. Built-in theme art is left cropped.
+    var string header_banner_css;
+    if ( $*image_background_header_height > 0 and $*image_background_header_repeat == "no-repeat" and
+        ($*image_background_header_url->starts_with("http://") or $*image_background_header_url->starts_with("https://")) ) {
+        $header_banner_css = """
+    #header {
+        background-size: contain;
+    }
+""";
+    }
+
 var string userpic_css = "";
     if ($*userpics_position == "right") {
         $userpic_css = """
@@ -733,6 +744,8 @@ $navlinks_css
         width: auto;
         margin-inline: 8px;
     }
+
+    $header_banner_css
 
     .entry .header, .comment .header {
         margin-inline: 0;
