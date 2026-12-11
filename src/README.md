@@ -39,8 +39,16 @@ The [CSS cleaner build workflow](../.github/workflows/css-cleaner-build.yml)
 tests and publishes a Linux x86-64 image to `ghcr.io/dreamwidth/dw-css-cleaner`
 when its build inputs change on `main`. It tags the image with the Git commit
 and records the digest-qualified image reference in the GitHub Actions summary.
-Use that reference as the `image` in an ECS container definition. The image
-listens on port `8190` for requests from the private network.
+
+GHCR creates new packages as private. After the first publish, set the package
+visibility to **Public** so ECS can pull the image anonymously. This setting
+applies to future tags as well. If the package stays private, configure
+[ECS private registry authentication](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/private-auth.html)
+using `repositoryCredentials` in the container definition.
+
+Use the digest-qualified reference as the `image` in the ECS container
+definition. The image listens on port `8190` for requests from the private
+network.
 
 To build the same image locally, run from the repository root:
 
