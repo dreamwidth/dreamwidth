@@ -24,9 +24,6 @@ use DW::Importer::Source::LiveJournal::Keys qw( index_entries index_comments cro
 use DW::Importer::Threading;
 use DW::Importer::Transform::LJMarkup qw( comment_text );
 
-# importing comments leaks memory, so the worker process exits afterwards to reclaim it
-sub exit_after_job { 1 }
-
 sub run {
     my ( $class,  $ctx )  = @_;
     my ( $data,   $job )  = ( $ctx->data, $ctx->job );

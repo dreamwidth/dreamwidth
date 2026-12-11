@@ -20,6 +20,7 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use Carp qw/ confess /;
 use LJ::DB;
+use LJ::Feed;
 use LJ::Identity;
 
 use DW::Pay;
@@ -287,14 +288,49 @@ sub create_syndicated {
     my $u = LJ::User->create(%opts) or return;
 
     my $dbh = LJ::get_db_writer();
-    $dbh->do( "INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())",
-        undef, $u->id, $opts{feedurl} );
-    die $dbh->errstr if $dbh->err;
+    unless (
+        $dbh->do(
+            'INSERT INTO syndicated (userid, synurl, checknext) VALUES (?, ?, NOW())',
+            undef, $u->id, $opts{feedurl}
+        )
+        )
+    {
+        my $error  = $dbh->errstr;
+        my $winner = $dbh->err == 1062 && LJ::Feed::synurl_owner( $dbh, $opts{feedurl} );
+        die $error unless $winner && $winner->{userid} != $u->id;
+
+        $u->_rollback_feed_creation($dbh);
+        return wantarray ? ( undef, $winner ) : undef;
+    }
 
     my $remote = LJ::get_remote();
     LJ::statushistory_add( $u, $remote, "synd_create", "acct: " . $u->user );
 
     return $u;
+}
+
+sub _rollback_feed_creation {
+    my ( $u, $dbh ) = @_;
+    my ( $userid, $username ) = ( $u->id, $u->user );
+
+    my $dbcm = LJ::get_cluster_master($u) or die 'No cluster writer for feed rollback';
+    for my $table (qw(userlog userproplite2 userpropblob)) {
+        $dbcm->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbcm->errstr;
+    }
+    for my $table (
+        qw(userusage email password password2 userprop userproplite statushistory useridmap))
+    {
+        $dbh->do( "DELETE FROM $table WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    }
+
+    # The user row reserves the username until initialization records are gone.
+    $dbh->do( "DELETE FROM user WHERE userid=?", undef, $userid ) or die $dbh->errstr;
+    LJ::MemCache::delete("uidof:$username");
+    LJ::memcache_kill( $userid, 'userid' );
+    DW::Cache->request->remove( 'user_name', $username );
+    DW::Cache->request->remove( 'user_id',   $userid );
+    delete $LJ::CACHE_USERID{$username};
+    delete $LJ::CACHE_USERNAME{$userid};
 }
 
 sub delete_and_purge_completely {
@@ -904,6 +940,36 @@ sub preload_props {
             my ( $id, $name ) = ( $wr->[0], $wr->[1] );
             LJ::MemCache::set( [ $uid, "uprop:$uid:$id" ], $u->{$name} || "", $expire );
         }
+    }
+}
+
+# des: Class method. Fills the named userprops on many users from memcache in
+#      one round trip, as the memcache-hit path of preload_props would. Props
+#      that miss stay unloaded, so the next ->prop call loads them as usual.
+# args: arrayref of users, propname+
+sub preload_props_from_memcache {
+    my ( $class, $users, @props ) = @_;
+    return unless @LJ::MEMCACHE_SERVERS && $users && @props;
+
+    my %want;    # memkey => [ $u, $propname ]
+    foreach my $u (@$users) {
+        next unless LJ::isu($u) && !$u->is_expunged;
+        my $uid = $u->userid + 0 or next;
+        foreach my $name (@props) {
+            next if exists $u->{$name};
+            my $p = LJ::get_prop( "user", $name );
+            die "Invalid userprop $name passed to preload_props_from_memcache." unless $p;
+            $want{"uprop:$uid:$p->{id}"} = [ $u, $name ];
+        }
+    }
+    return unless %want;
+
+    my $mem =
+        LJ::MemCache::get_multi( map { [ $want{$_}->[0]->userid, $_ ] } sort keys %want ) || {};
+    foreach my $key ( keys %$mem ) {
+        next unless $want{$key} && defined $mem->{$key};
+        my ( $u, $name ) = @{ $want{$key} };
+        $u->{$name} = $mem->{$key};
     }
 }
 

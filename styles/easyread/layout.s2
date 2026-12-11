@@ -310,8 +310,18 @@ function Page::print()
 }
 
 function Page::print_default_stylesheet {
+    var string small_media_query = generate_small_media_query();
     var string medium_media_query = generate_medium_media_query();
     var string large_media_query = generate_large_media_query();
+
+    var string mobile_comment_indent_css = "";
+    if ($*comment_indent_style == "static") {
+        $mobile_comment_indent_css = """
+    .comment-thread > .dwexpcomment {
+        margin-left: clamp(0px, calc((var(--comment-depth) - 1) * 25px), 75px) !important;
+    }
+""";
+    }
 
     var string page_background = generate_background_css ($*image_background_page_url, $*image_background_page_repeat, $*image_background_page_position, $*color_page_background);
     var string entry_background = generate_background_css ($*image_background_entry_url, $*image_background_entry_repeat, $*image_background_entry_position, $*color_entry_background);
@@ -841,6 +851,55 @@ module-section-two ul.module-list li {
     }
 
 $userpic_css
+
+@media $small_media_query {
+    #canvas {
+        margin: 0;
+        padding: 0 8px;
+        overflow-wrap: break-word;
+    }
+
+    #primary, #secondary, #tertiary, #footer {
+        width: 100%;
+        box-sizing: border-box;
+        padding-inline: 0;
+    }
+
+    .has-userpic .entry .header,
+    .has-userpic .comment .header,
+    .has-userpic .entry .poster {
+        margin-inline: 0;
+    }
+
+    .has-userpic .entry .poster {
+        top: auto;
+    }
+
+    .entry .contents,
+    .entry .footer {
+        bottom: auto;
+    }
+
+    .comment-wrapper {
+        min-width: 0;
+    }
+
+    $mobile_comment_indent_css
+
+    .entry-content,
+    .comment-content {
+        clear: both;
+    }
+
+    .entry-content,
+    .comment-content,
+    .module-content {
+        overflow-x: auto;
+        overflow-y: hidden;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+}
 
 /* End of CSS file */""";
 }

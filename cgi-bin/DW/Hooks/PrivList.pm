@@ -116,6 +116,7 @@ LJ::Hooks::register_hook(
         $hr = {
             approvenew    => "Access to /admin/recent_accounts",
             commentview   => "Access to /admin/recent_comments",
+            importer      => "Access to /admin/importer",
             invites       => "Access to some invites functionality under /admin/invites",
             largefeedsize => "Overrides synsuck_max_size for a feed",
             memcacheclear => "Access to /admin/memcache_clear",

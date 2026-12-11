@@ -17,7 +17,7 @@ type keyMap struct {
 	Traffic        key.Binding
 	Help           key.Binding
 	Refresh        key.Binding
-	Quit          key.Binding
+	Quit           key.Binding
 	Escape         key.Binding
 }
 

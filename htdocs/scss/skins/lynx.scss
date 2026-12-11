@@ -37,6 +37,10 @@ ul.pagination, ul.pages {
     }
 }
 
+#inbox ul.pagination li {
+    display: inline;
+}
+
 // Hacks: isolated important bits from files we really don't want to import.
 
 // _form-elements.scss:
@@ -49,7 +53,8 @@ label.hidden {
     background-color: #fff;
     border: 1px solid;
 
-    .ui-state-focus {
+    .ui-state-focus,
+    .ui-state-active {
         border: 1px solid;
     }
 }

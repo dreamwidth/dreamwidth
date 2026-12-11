@@ -83,6 +83,7 @@ sub FriendsPage {
         my $r    = DW::Request->get;
         my $uniq = $r && $r->can('note') ? $r->note('uniq') : undef;
         if ( $theirtime > $lastmod && !( $uniq && LJ::MemCache::get("loginout:$uniq") ) ) {
+            $r->header_out_add( 'Vary', 'Accept-Encoding' ) if $r;
             $opts->{'handler_return'} = 304;
             return 1;
         }
@@ -215,11 +216,34 @@ sub FriendsPage {
         }
         LJ::load_userids_multiple( [ map { $_ => \$posters{$_} } @posterids ] )
             if @posterids;
+
+        # fetch the icon keywords of all posters whose icons are shown at once,
+        # not one by one; a style can show no icons, or community icons on
+        # community entries
+        unless ( ( S2::get_property_value( $opts->{ctx}, 'userpics_position' ) || '' ) eq 'none' ) {
+            my $shared = S2::get_property_value( $opts->{ctx}, 'use_shared_pic' );
+            LJ::User->preload_userpic_info(
+                [
+                    map { $posters{ $_->{posterid} } || $friends{ $_->{posterid} } }
+                    grep { !$shared || $_->{posterid} == $_->{ownerid} } @items
+                ]
+            );
+        }
     }
 
     my $eventnum      = 0;
     my $hiddenentries = 0;
     $opts->{cut_disable} = ( $remote && $remote->prop('opt_cut_disable_reading') );
+
+    # load the slugs (for entry links) of all listed entries at once
+    {
+        my @entries;
+        foreach my $item (@items) {
+            my $fr = $friends{ $item->{ownerid} } or next;
+            push @entries, LJ::Entry->new( $fr, ditemid => $item->{itemid} * 256 + $item->{anum} );
+        }
+        LJ::Entry->preload_slugs( \@entries );
+    }
 
 ENTRY:
     foreach my $item (@items) {

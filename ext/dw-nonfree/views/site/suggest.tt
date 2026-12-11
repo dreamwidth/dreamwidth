@@ -37,12 +37,6 @@ or redistribute it, with or without modifications.
 [%- IF preview -%]
     <h2>Preview:</h2>
     [% suggestion %]
-    [%- IF spellcheck -%]
-        <hr>
-        <h2>Spellcheck:</h2>
-        [% spellcheck %]
-        <br />
-    [%- END -%]
     <hr>
 [%- END -%]
 
@@ -105,7 +99,7 @@ you want them to display as the tag.</p>
 </p>
 
 <p>[%- form.submit( name='post', value="Post Suggestion" ) -%]
-&nbsp;[%- form.submit( name='preview', value="Preview & Spellcheck" ) -%]
+&nbsp;[%- form.submit( name='preview', value="Preview" ) -%]
 </p>
 
 </form>

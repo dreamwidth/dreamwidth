@@ -22,7 +22,7 @@ use List::Util qw( first );
 sub authas { 1 }
 
 sub need_res {
-    qw( stc/coloris.css js/vendor/coloris.js stc/collapsible.css stc/collapsible.css js/vendor/codemirror/codemirror.js js/vendor/codemirror/modes/css.js stc/cssedit/codemirror.css stc/cssedit/twilight.css stc/cssedit/show-hint.js stc/cssedit/show-hint.css stc/cssedit/css-hint.js );
+    qw( stc/coloris.css js/vendor/coloris.js stc/collapsible.css stc/collapsible.css js/vendor/dw-codemirror.js stc/code-editor.css );
 }
 sub need_res_opts { ( priority => $LJ::OLD_RES_PRIORITY ) }
 

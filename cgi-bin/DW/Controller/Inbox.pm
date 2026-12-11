@@ -145,7 +145,9 @@ sub index_handler {
             next unless $key =~ /check_(\d+)/;
             push @item_ids, $POST->{$key};
         }
-        my $res = handle_post( $remote, $action, $view, $itemid, \@item_ids );
+        my $res =
+            handle_post( $remote, $action, $view, $itemid, \@item_ids,
+            $POST->{confirm_delete_all} );
         unless ( $res->{success} ) {
             for my $error ( @{ $res->{errors} } ) {
                 $errors->add_string( undef, $error );
@@ -391,7 +393,8 @@ sub action_handler {
     else {
         return DW::RPC->err( LJ::Lang::ml('/inbox/index.tt.error.invalidform') )
             unless LJ::check_form_auth($form_auth);
-        my $res = handle_post( $remote, $action, $view, $itemid, $ids );
+        my $res =
+            handle_post( $remote, $action, $view, $itemid, $ids, $args->{confirm_delete_all} );
         unless ( $res->{success} ) {
             return DW::RPC->out( errors => $res->{errors} );
         }
@@ -443,7 +446,7 @@ sub action_handler {
 }
 
 sub handle_post {
-    my ( $remote, $action, $view, $itemid, $item_ids ) = @_;
+    my ( $remote, $action, $view, $itemid, $item_ids, $confirm_delete_all ) = @_;
     my @errors;
 
     my $inbox = $remote->notification_inbox
@@ -455,6 +458,8 @@ sub handle_post {
         $inbox->mark_all_read( $view, itemid => $itemid );
     }
     elsif ( $action eq 'delete_all' ) {
+        return { errors => [ LJ::Lang::ml('/inbox/index.tt.error.confirm_delete_all') ] }
+            unless ( $confirm_delete_all // '' ) eq '1';
         $inbox->delete_all( $view, itemid => $itemid );
     }
     elsif ( $action eq 'bookmark_off' ) {

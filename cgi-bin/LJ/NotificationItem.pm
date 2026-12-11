@@ -22,6 +22,7 @@ use strict;
 use warnings;
 no warnings "redefine";
 
+use DW::Cache;
 use LJ::NotificationInbox;
 use LJ::Event;
 use Carp qw(croak);
@@ -227,6 +228,7 @@ sub _set_state {
     my $userid = $self->u->id;
     my $memkey = [ $userid, "inbox:newct:${userid}" ];
     LJ::MemCache::delete($memkey);
+    DW::Cache->request->remove( 'inbox_unread_count', $userid );
 }
 
 # JSON output implementation for NotificationItem objects

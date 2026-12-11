@@ -18,10 +18,12 @@
 use strict;
 use warnings;
 
-use Test::More tests => 2;
+use Test::More tests => 5;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Console;
+use LJ::Protocol;
+use LJ::User;
 local $LJ::T_NO_COMMAND_PRINT = 1;
 
 my $run = sub {
@@ -31,3 +33,61 @@ my $run = sub {
 
 is( $run->("print one"),      "info: Welcome to 'print'!\nsuccess: one" );
 is( $run->("print one !two"), "info: Welcome to 'print'!\nsuccess: one\nerror: !two" );
+
+subtest 'HTML groups each command and styles its responses by status' => sub {
+    my $html   = LJ::Console->run_commands_html(qq{print "<example x='y'>&" !failed\nprint next});
+    my @groups = $html =~ m{<section\b[^>]*>(.*?)</section>}gs;
+    my $escaped_arg = q{&lt;example x=&#39;y&#39;&gt;&amp;};
+    is( scalar @groups, 2, 'each command has its own result section' );
+    like(
+        $groups[0] // '',
+qr{<table\b[^>]*><tr><td><strong>print</strong></td><td>\Q$escaped_arg\E</td><td>!failed</td></tr></table>},
+        'the command heading escapes arguments'
+    );
+    like(
+        $groups[0] // '',
+        qr{
+            <pre><span\ class='console_text'>
+            <span\ class='console-info'>Welcome[^<]+</span>\n
+            <span\ class='console-success'>\Q$escaped_arg\E</span>\n
+            <span\ class='console-error'>!failed</span>
+            </span></pre>
+        }x,
+        'each response is one line of output text, in order, with its status as a class'
+    );
+    unlike( $html, qr{<example\b|\bstyle=}, 'no injected tags or inline styles' );
+};
+
+LJ::set_remote(
+    LJ::User->new_from_row( { userid => 1, user => 'console_tester', statusvis => 'V' } ) );
+
+subtest 'unknown commands use the same HTML and escape their name once' => sub {
+    my $html = LJ::Console->run_commands_html('<unknown& sample');
+    like(
+        $html,
+        qr{<td><strong>&lt;unknown&amp;</strong></td><td>sample</td>},
+        'the heading shows the submitted command name as text'
+    );
+    like(
+        $html,
+        qr{console-error'>There is no such command &#39;&lt;unknown&amp;&#39;\.},
+        'the error also shows the literal command name, not entity codes'
+    );
+};
+
+subtest 'unknown commands retain legacy text and protocol output' => sub {
+    local $LJ::T_NO_COMMAND_PRINT = 0;
+    my $input = '<unknown& sample';
+    my $error = "There is no such command '&lt;unknown&amp;'.";
+    is( $run->($input), "&lt;unknown&amp; sample\nerror: $error", 'plain-text output' );
+
+    my $protocol_error;
+    my $result =
+        LJ::Protocol::do_request( 'consolecommand', { commands => [$input] }, \$protocol_error );
+    is_deeply( $result->{results}[0]{output}, [ [ error => $error ] ], 'XML-RPC command output' );
+
+    my %flat;
+    LJ::consolecommand( { command => $input }, \%flat );
+    is( $flat{cmd_line_1_type}, 'error', 'flat protocol status' );
+    is( $flat{cmd_line_1},      $error,  'flat protocol output' );
+};

@@ -45,6 +45,236 @@
 
 .event.placeholder=Your entry text...
 
+.rte.align=Alignment
+
+.rte.align.center=Center
+
+.rte.align.justify=Justify
+
+.rte.align.left=Align left
+
+.rte.align.right=Align right
+
+.rte.block=Paragraph style
+
+.rte.block.code=Code block
+
+.rte.block.heading=Heading
+
+.rte.block.html=HTML snippet
+
+.rte.block.paragraph=Paragraph
+
+.rte.blockquote=Quote
+
+.rte.bold=Bold
+
+.rte.cancel=Cancel
+
+.rte.code=Monospace
+
+.rte.color.highlight=Highlight color
+
+.rte.color.remove=Remove text and highlight color
+
+.rte.color.text=Text color
+
+.rte.cut=Cut tag
+
+.rte.cut.caption=Cut text
+
+.rte.cut.default=Read more
+
+.rte.details=Collapsible section
+
+.rte.convert.failed=Your text could not be converted to rich text just now, so it has been left as it was. Please try again.
+
+.rte.converting=Converting your text to rich text...
+
+.rte.embed=Embed media
+
+.rte.embed.code=Add media from other websites by copying and pasting their embed code here.
+
+.rte.embed.title=Embed media
+
+.rte.hr=Horizontal line
+
+.rte.htmlblock=HTML snippet · added to your entry as-is
+
+.rte.htmlblock.convert=Convert to rich text
+
+.rte.htmlblock.convert.confirm=Convert this HTML to rich text? Some layout and formatting may be lost. You can undo it.
+
+.rte.htmlblock.convert.none=This HTML can't be shown as rich text, so it has been left as it is.
+
+.rte.htmlblock.placeholder=Paste HTML here, such as an embed code. To show code as text, use Code block instead.
+
+.rte.poll.edithtml=Edit HTML
+
+.rte.poll.label=Poll
+
+.rte.poll.posted=Poll #[[id]]
+
+.rte.poll.view=View poll
+
+.rte.image=Image
+
+.rte.image.align=Alignment
+
+.rte.image.align.bottom=Bottom of the line
+
+.rte.image.align.default=Default
+
+.rte.image.align.left=Left, text wraps around
+
+.rte.image.align.middle=Middle of the line
+
+.rte.image.align.right=Right, text wraps around
+
+.rte.image.align.top=Top of the line
+
+.rte.image.alt=Alt text
+
+.rte.image.edit=Edit image
+
+.rte.image.height=Height (pixels)
+
+.rte.image.hspace=Horizontal spacing (pixels)
+
+.rte.image.layout=Size, alignment, and spacing
+
+.rte.image.link=Link URL (optional)
+
+.rte.image.linking=Link and target
+
+.rte.image.size.hint=Optional. Leave one or both blank to size them automatically.
+
+.rte.image.size.invalid=Enter a whole number of pixels, or leave it blank.
+
+.rte.image.space.hint=Optional. Blank space left and right of the image, and above and below it.
+
+.rte.image.target=Open link in
+
+.rte.image.target.blank=New window or tab (_blank)
+
+.rte.image.target.default=Default
+
+.rte.image.target.hint=Only applies when there is a link URL.
+
+.rte.image.target.name=Target name
+
+.rte.image.target.other=Other
+
+.rte.image.target.parent=Parent frame (_parent)
+
+.rte.image.target.self=Same window or tab (_self)
+
+.rte.image.target.top=Full window, out of any frames (_top)
+
+.rte.image.title=Add image
+
+.rte.image.url=Image URL
+
+.rte.image.vspace=Vertical spacing (pixels)
+
+.rte.image.width=Width (pixels)
+
+.rte.indent=Indent
+
+.rte.italic=Italic
+
+.rte.link=Link
+
+.rte.link.edit=Edit link
+
+.rte.link.remove=Remove link
+
+.rte.link.title=Add link
+
+.rte.link.url=URL
+
+.rte.list.bullet=Bulleted list
+
+.rte.list.ordered=Numbered list
+
+.rte.markdown.confirm=Markdown can't be converted to rich text. Your text will be kept exactly as typed, with any Markdown symbols showing as plain characters. Switch anyway?
+
+.rte.mention.community=community
+
+.rte.mention.literal=use as typed
+
+.rte.more=More
+
+.rte.ok=OK
+
+.rte.outdent=Unindent
+
+.rte.poll=Create a poll (opens a new window; paste the poll code it gives you into the entry)
+
+.rte.redo=Redo
+
+.rte.size=Text size
+
+.rte.size.custom=Other size...
+
+.rte.size.custom.title=Text size (for example 18px, 1.5em or large)
+
+.rte.size.default=Default size
+
+.rte.size.invalid=That isn't a text size the editor understands. Try something like 18px, 1.5em or large.
+
+.rte.strike=Strikethrough
+
+.rte.table=Insert table...
+
+.rte.table.col.after=Insert column right
+
+.rte.table.col.before=Insert column left
+
+.rte.table.col.delete=Delete column
+
+.rte.table.cols=Columns
+
+.rte.table.delete=Delete table
+
+.rte.table.header.col=Toggle header column
+
+.rte.table.header.row=Toggle header row
+
+.rte.table.menu=Table
+
+.rte.table.merge=Merge cells
+
+.rte.table.row.after=Insert row below
+
+.rte.table.row.before=Insert row above
+
+.rte.table.row.delete=Delete row
+
+.rte.table.rows=Rows
+
+.rte.table.split=Split cell
+
+.rte.table.title=Insert table
+
+.rte.toolbar=Formatting
+
+.rte.underline=Underline
+
+.rte.undo=Undo
+
+.rte.user=User or community
+
+.rte.user.name=Username
+
+.rte.user.site=Site
+
+.rte.user.site.hint=leave blank for this site
+
+.rte.user.title=Link a user or community
+
+.rte0.warning=This entry was converted from the old rich text editor. Make sure it looks right before you save. Any part shown as an HTML snippet is saved with the HTML you see under Edit HTML.
+
 .select.security=Security:
 
 .select.security.access.format=an access locked entry
@@ -79,20 +309,22 @@
 
 .subject.placeholder=Subject
 
+.syntax.label=Enable HTML syntax highlighting
+
 .title=Create Entries
 
 .title.edit=Edit Entry
 
 .image.cancel=Cancel
+.image.edit=Edit Image
 .image.insert=Insert
 .image.open=Insert Image
+.image.save=Save
 
-.insertimage.alt.body=This description is used by screenreaders, some mobile devices, and when images are turned off in your browser. Please fill it out! We have
+.insertimage.alt.body=Please describe the image for people who can't see it. We have
 
 .insertimage.alt.faqlink=tips on writing good descriptions
 
 .insertimage.alt.label=Short Description
-
-.insertimage.example=Example
 
 .insertimage.url=Image from URL

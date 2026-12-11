@@ -267,6 +267,28 @@ builder {
     # transfer encoding when the app doesn't set it itself
     enable 'ContentLength';
 
+    # Deflater 0.14 picks gzip before deflate without checking quality values.
+    # Leave refused codings out of the list it negotiates.
+    enable sub {
+        my $app = shift;
+        return sub {
+            my ($env) = @_;
+            if ( defined $env->{HTTP_ACCEPT_ENCODING} ) {
+                $env->{HTTP_ACCEPT_ENCODING} = join ',', grep {
+                    !/\A\s*(?:gzip|deflate)\s*;\s*q\s*=\s*0(?:\.0*)?\s*\z/i
+                } split /,/, $env->{HTTP_ACCEPT_ENCODING};
+            }
+            return $app->($env);
+        };
+    };
+
+    # Encode the final response from ConcatRes, Static, or the application.
+    enable 'Deflater', content_type => [qw(
+        text/html application/xhtml+xml text/css text/javascript application/javascript
+        application/json text/xml application/xml application/rss+xml application/atom+xml
+        application/atomcat+xml application/atomsvc+xml
+    )];
+
     # Concatenated static resources (CSS/JS combo handler)
     enable 'DW::ConcatRes';
 
@@ -280,8 +302,8 @@ builder {
             pass_through => 1;
     }
 
-    # A fixed set of individual root-level files (plus the FCK rich-text-editor
-    # assets under rte/), served from any htdocs overlay. Deliberately a list
+    # A fixed set of individual root-level files, served from any htdocs
+    # overlay. Deliberately a list
     # rather than every plain file under htdocs, which would expose files such
     # as htdocs/inc/account-codes and raw .scss sources. Path-only matching (not
     # Host-based), so this also covers /favicon.ico on journal subdomains.
@@ -296,7 +318,7 @@ builder {
                 my ( $path, $env ) = @_;
                 return 0 if $path eq '/robots.txt' && $env->{'dw.journal_user'};
                 return $path =~
-                    m{^/(?:500-error\.html|apple-touch-icon\.png|favicon\.ico|protocol\.dat|robots\.txt|rte/.+)$};
+                    m{^/(?:500-error\.html|apple-touch-icon\.png|favicon\.ico|protocol\.dat|robots\.txt)$};
             },
             root         => $dir,
             pass_through => 1;

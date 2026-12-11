@@ -141,7 +141,9 @@
           modal;
 
       if (target) {
-        if (typeof target.selector !== 'undefined') {
+        // Dreamwidth patch: jQuery 3 objects have no .selector; .jquery tells a
+        // trigger element apart from AJAX settings
+        if (typeof target.jquery !== 'undefined') {
           // Find the named node; only use the first one found, since the rest of the code assumes there's only one node
           modal = self.S('#' + target.data(self.data_attr('reveal-id'))).first();
         } else {

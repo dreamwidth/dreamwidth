@@ -92,12 +92,23 @@ sub _community_suffix {
     return $self->{data}->{usejournal} ? " (community: $self->{data}->{usejournal})" : '';
 }
 
-# a remote answer with a fault, or none, is a temporary failure
+# a rejected username or password is permanent: retrying it only counts more failed
+# logins against our IP at the source
+sub _die_if_login_rejected {
+    my ( $self, $r ) = @_;
+
+    die DW::Importer::Outcome->fail(
+        "Username or password for $self->{data}->{username} rejected by $self->{data}->{hostname}.")
+        if $r && $r->{fault} && $r->{faultString} =~ /Invalid (?:password|username)/;
+}
+
+# a remote answer with a fault, or none, is a temporary failure, unless the login was rejected
 sub _xmlrpc {
     my ( $self, $mode, $hash, %opts ) = @_;
 
     my $r = $self->{transport}->xmlrpc( $mode, $hash );
     return $r if $r && !$r->{fault};
+    $self->_die_if_login_rejected($r);
 
     my $msg = 'XMLRPC failure: ' . ( $r ? $r->{faultString} : '[unknown]' );
     $msg .= $self->_community_suffix unless $opts{no_community};
@@ -108,8 +119,8 @@ sub _xmlrpc {
 
 =head2 C<< $source->login_check >>
 
-Checks the credentials with a harmless call. Dies with a C<fail> if the site rejects
-the password, a C<temp_fail> for anything else.
+Checks the credentials with a harmless call. Dies with a C<fail> if the site rejects the
+username or password, a C<temp_fail> for anything else.
 
 =cut
 
@@ -117,16 +128,7 @@ sub login_check {
     my ($self) = @_;
 
     my $r = $self->{transport}->xmlrpc('getusertags');
-
-    # now, we have to see if the error contains 'Invalid password' or something else
-    if ( $r && $r->{fault} && $r->{faultString} =~ /Invalid password/ ) {
-
-        # this is a permanent failure.  if the password is bad, we're not going to ever
-        # bother retrying.  that's life.
-        die DW::Importer::Outcome->fail(
-"Username or password for $self->{data}->{username} rejected by $self->{data}->{hostname}."
-        );
-    }
+    $self->_die_if_login_rejected($r);
 
     # if we got any other type of failure, call it temporary...
     die DW::Importer::Outcome->temp_fail( 'XMLRPC failure: ' . $r->{faultString} )

@@ -211,9 +211,9 @@ sub json {
     return $self->{json_obj} if defined $self->{json_obj};
 
     # Content type must start with "application/json" and may have a semi-colon
-    # followed by charset, etc. It must also be a POST.
+    # followed by charset, etc. It must also be a POST or PUT.
     return undef
-        unless $self->method eq 'POST'
+        unless ( $self->method eq 'POST' || $self->method eq 'PUT' )
         && $self->header_in('Content-Type') =~ m!^application/json(?:;.+)?$!;
 
     # If they submit bad JSON, we want to ignore the error and not crash. Just

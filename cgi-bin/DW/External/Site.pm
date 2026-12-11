@@ -262,6 +262,11 @@ sub get_deadsites {
 # returns a list of all supported sites for linking
 sub get_sites { return @all_sites_without_alias; }
 
+# returns every domain/alias we recognize (e.g. both "x.com" and "twitter"),
+# each of which get_site() will resolve. Used to drive the rich text editor's
+# @user.site autocomplete so it accepts exactly what the markdown parser does.
+sub get_domains { return keys %domaintosite; }
+
 # returns a list of all supported sites for crossposting
 sub get_xpost_sites {
     my %protocols = DW::External::XPostProtocol->get_all_protocols;
@@ -372,19 +377,17 @@ sub badge_image {
     my $type = $self->journaltype($u) || 'P';
     my $gif  = {
 
-        #      URL,                   width, height
-        P => [ '/img/userinfo.gif',   17, 17 ],
-        C => [ '/img/community.gif',  16, 16 ],
-        Y => [ '/img/syndicated.gif', 16, 16 ],
+        #      URL,               width, height
+        P => [ '/userinfo.gif',   17, 17 ],
+        C => [ '/community.gif',  16, 16 ],
+        Y => [ '/syndicated.gif', 16, 16 ],
     };
 
+    # our own copies of the LiveJournal-style badges, so showing one fetches
+    # nothing from the remote site
     my $img = $gif->{$type};
     return {
-        # this will do the right thing for an lj-based site,
-        # but it's better to override this with cached images
-        # to avoid hammering the remote site with image requests.
-
-        url    => "http://$self->{hostname}$img->[0]",
+        url    => $LJ::IMGPREFIX . $img->[0],
         width  => $img->[1],
         height => $img->[2],
     };

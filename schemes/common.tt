@@ -182,11 +182,9 @@ the table based way can be removed when the entire site is Foundation-based.
     [%- -%]</ul>
     [%- -%]</div>
 [%- ELSE -%] [%# no remote, logged out %]
-    [%- chal = dw_scheme.challenge_generate(300) -%]
     [%- -%]<form action='[% site.root %]/login?ret=1' method='post' class='lj_login_form'>
+    [%- dw.form_auth -%]
     [%- -%]<input type="hidden" name="returnto" value="[% returnto | html %]" />
-    [%- -%]<input type='hidden' name='chal' class='lj_login_chal' value='[% chal %]' />
-    <input type='hidden' name='response' class='lj_login_response' value='' />
     <table summary='' id='login-table'>
     [%- -%]<tr><td><label for='login_user'>[% 'sitescheme.accountlinks.login.username' | ml %]</label></td>
     [%- -%]<td class='input-cell' colspan='2'><input name="user" id="login_user" size="20" maxlength="27" tabindex="1" aria-required="true" />

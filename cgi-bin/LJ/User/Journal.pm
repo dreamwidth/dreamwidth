@@ -489,6 +489,20 @@ sub entryform_layout {
     return ( grep { $_ eq 'updatepage' } @betas ) ? 'advanced' : 'simple';
 }
 
+# Whether the entry forms color HTML source: off unless chosen, and stored when
+# an entry is posted or saved in an HTML format. Pass a true or false value to
+# store it; that returns true if it was stored.
+sub entryform_syntax_highlight {
+    my ( $u, $enabled ) = @_;
+
+    my $stored = $u->raw_prop('entryform_syntax_highlight') ? 1 : 0;
+    return $stored unless defined $enabled;
+
+    $enabled = $enabled ? 1 : 0;
+    return 1 if $enabled == $stored;
+    return $u->set_prop( entryform_syntax_highlight => $enabled ) ? 1 : 0;
+}
+
 # don't call this directly, only use the wrapper functions below.
 sub _editor_props {
     my ( $u, $propname, $new_editor ) = @_;
@@ -505,12 +519,26 @@ sub _editor_props {
         return $DW::Formats::default_format;
     }
 
-    if (  !DW::Formats::is_active($editor_default)
-        && DW::Formats::is_active( DW::Formats::upgrade($editor_default) ) )
+    my $comment = $propname eq 'comment_editor' ? 1 : 0;
+
+    if (  !DW::Formats::is_active( $editor_default, comment => $comment )
+        && DW::Formats::is_active( DW::Formats::upgrade($editor_default), comment => $comment ) )
     {
         # Silently upgrade to new version.
         $editor_default = DW::Formats::upgrade($editor_default);
         $u->set_prop( $propname => $editor_default );
+    }
+
+    # Preferences for a retired or unavailable format are interpreted, not
+    # rewritten: the stored value stays as it is. An entry preference for rte0
+    # means the rich text editor; a comment preference for it means the default
+    # format.
+    if ($comment) {
+        return $DW::Formats::default_format
+            unless DW::Formats::is_active( $editor_default, comment => 1 );
+    }
+    else {
+        $editor_default = DW::Formats::edit_format($editor_default);
     }
 
     return $editor_default;

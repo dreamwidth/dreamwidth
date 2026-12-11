@@ -39,6 +39,7 @@ my $host  = 'remote.example';
     our %RESPONSES;
 
     sub new { return bless {}, shift }
+    sub ssl_opts { }
 
     sub get {
         my ( $self, $url ) = @_;

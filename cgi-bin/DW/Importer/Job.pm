@@ -113,30 +113,6 @@ sub run {
     croak "$class must implement run";
 }
 
-=head2 C<< $class->exit_after_job >>
-
-True if the worker process should exit once the job is done, to give back memory the
-job is known to leak. The shared worker scripts honour it through C<exit_requested>;
-C<work> itself never exits.
-
-=cut
-
-sub exit_after_job { 0 }
-
-=head2 C<< DW::Importer::Job->exit_requested >>
-
-True if a job that has run in this process asked for the process to exit.
-
-=head2 C<< DW::Importer::Job->reset_exit_request >>
-
-Clears that request.
-
-=cut
-
-my $EXIT_REQUESTED = 0;
-sub exit_requested     { $EXIT_REQUESTED }
-sub reset_exit_request { $EXIT_REQUESTED = 0 }
-
 =head2 C<< $class->logger_for( %args ) >>
 
 Makes the logger for a job (C<job>, C<userid>, C<import_data_id>, C<item>). Override it
@@ -149,7 +125,7 @@ sub logger_for {
     return DW::Importer::Logger->for_job(%args);
 }
 
-=head2 C<< $class->transport_for( $data, [ dry_run => 1 ] ) >>
+=head2 C<< $class->transport_for( $data, [ dry_run => 1, logger => $logger ] ) >>
 
 The object the job's source adapter does its network I/O through. Returns undef, so the
 adapter's own default is used; a source's worker base class overrides it. Setting
@@ -176,7 +152,8 @@ sub on_exception { }
 
 =head2 C<< $class->work( $job ) >>
 
-The entry point TheSchwartz calls.
+The entry point TheSchwartz calls. It never exits the process; the importer worker
+scripts do that after every job.
 
 =cut
 
@@ -210,19 +187,21 @@ sub work {
 
     return $class->decline($job) unless $class->enabled($data);
 
+    my $logger = $class->logger_for(
+        job            => $job,
+        userid         => $data->{userid},
+        import_data_id => $data->{import_data_id},
+        item           => $item->{name},
+    );
+
     my $ctx = DW::Importer::Context->new(
         class     => $class,
         job       => $job,
         data      => $data,
         item      => $item,
         u         => LJ::load_userid( $data->{userid} ),
-        transport => $TRANSPORT || $class->transport_for($data),
-        logger    => $class->logger_for(
-            job            => $job,
-            userid         => $data->{userid},
-            import_data_id => $data->{import_data_id},
-            item           => $item->{name},
-        ),
+        transport => $TRANSPORT || $class->transport_for( $data, logger => $logger ),
+        logger    => $logger,
     );
 
     $ctx->{sink} = DW::Importer::Sink::Live->new( u => $ctx->u, data => $data );
@@ -231,7 +210,6 @@ sub work {
     $class->_record( $ctx, $outcome );
 
     $ctx->logger->close if $ctx->logger;
-    $EXIT_REQUESTED = 1 if $class->exit_after_job;
 
     return;
 }
@@ -297,7 +275,7 @@ Runs one item of an import in this process, writing nothing. Everything a job wo
 write is recorded in a L<DW::Importer::Report> instead (see L<DW::Importer::Sink::DryRun>),
 and the runner leaves out everything that isn't the job's own work: the item's status
 and what it unblocks, notifications to the user, stats, TheSchwartz job state, per-import
-log files, the process title, memcache writes, and asking the process to exit.
+log files, the process title and memcache writes.
 
 Options: C<report> (a report to add to), C<world> (state shared with other dry runs of the
 same import, see C<dry_run_chain>), C<transport> (the network, if not the real one) and
@@ -344,14 +322,20 @@ sub _dry_run {
     my $u      = LJ::load_userid( $data->{userid} );
     my $live   = DW::Importer::Sink::Live->new( u => $u, data => $data );
 
+    my $logger = $args{logger} || DW::Importer::Logger->in_memory;
+    my $transport =
+           $args{transport}
+        || $TRANSPORT
+        || $class->transport_for( $data, dry_run => 1, logger => $logger );
+
     my $ctx = DW::Importer::Context->new(
         class     => $class,
         job       => DW::Importer::NullJob->new,
         data      => $data,
         item      => $item,
         u         => $u,
-        logger    => $args{logger} || DW::Importer::Logger->in_memory,
-        transport => $args{transport} || $TRANSPORT || $class->transport_for( $data, dry_run => 1 ),
+        logger    => $logger,
+        transport => $transport,
         sink      => DW::Importer::Sink::DryRun->new(
             live   => $live,
             report => $report,
@@ -481,14 +465,14 @@ sub userids_to_message {
     return $u->maintainer_userids;
 }
 
-=head2 C<< $class->_should_exit( $message ) >>
+=head2 C<< $class->_is_connect_failure( $message ) >>
 
-Determine whether or not this failure message should be considered to be more than just a
-job failure. I.e., whether we should exit the worker to try to get a new IP.
+True if the failure message says the source could not be reached, which gets its own line
+in the worker's log.
 
 =cut
 
-sub _should_exit {
+sub _is_connect_failure {
     my ( $class, $message ) = @_;
 
     return 1 if $message =~ /Failed to connect to the server/i;
@@ -622,11 +606,7 @@ sub fail {
 
     $job->permanent_failure($msg);
 
-    if ( $class->_should_exit($msg) ) {
-        $log->fatal('Important failure: exiting worker.');
-        open FILE, '>', "$LJ::VAR/$$.please_die" or exit 2;
-        close FILE;
-    }
+    $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
     return;
 }
@@ -678,11 +658,7 @@ sub temp_fail {
 
     $job->failed($msg);
 
-    if ( $class->_should_exit($msg) ) {
-        $log->fatal('Important failure: exiting worker.');
-        open FILE, '>', "$LJ::VAR/$$.please_die" or exit 2;
-        close FILE;
-    }
+    $log->fatal('Important failure: exiting worker.') if $class->_is_connect_failure($msg);
 
     return;
 }

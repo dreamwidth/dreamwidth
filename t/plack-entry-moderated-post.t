@@ -21,6 +21,7 @@ use Test::More;
 use HTTP::Request::Common;
 use HTML::Form;
 use Plack::Test;
+use Storable qw(thaw);
 
 BEGIN { require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
@@ -44,6 +45,7 @@ sub moderation_requests {
 
 my $poster = temp_user();
 $poster->update_self( { status => 'A' } );
+$poster->entryform_syntax_highlight(1);
 my $community = temp_comm();
 $community->set_prop( moderated => 1 );
 LJ::set_rel( $community, $poster, 'P' );
@@ -90,6 +92,8 @@ test_psgi $app, sub {
     $form->value( subject  => 'Moderated subject' );
     $form->value( event    => 'Moderated body' );
     $form->value( security => 'public' );
+    $form->value( editor   => 'html_raw0' );
+    $form->find_input( 'syntax_highlight', 'checkbox' )->value(undef);
     my $post = $form->click('action:post');
     $post->uri("http://localhost$path");
     $post->header( Referer => "http://localhost$path" );
@@ -102,6 +106,15 @@ test_psgi $app, sub {
     my ($published) = $community->selectrow_array( 'SELECT COUNT(*) FROM log2 WHERE journalid=?',
         undef, $community->id );
     is( $published, 0, 'post publishes no community entry' );
+    my ($frozen) =
+        LJ::get_cluster_master($community)
+        ->selectrow_array( 'SELECT request_stor FROM modblob WHERE journalid=?',
+        undef, $community->id );
+    my $queued = thaw($frozen);
+    is( $queued->{event}, 'Moderated body', 'moderation stores the submitted entry body' );
+    ok( !exists $queued->{syntax_highlight}, 'moderation does not store the personal preference' );
+    is( LJ::load_userid( $poster->id, 1 )->entryform_syntax_highlight,
+        0, 'the successful submission still remembers the unchecked box' );
 };
 
 done_testing;

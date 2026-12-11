@@ -30,27 +30,21 @@ use DW::Template;
 use DW::FormErrors;
 use DW::Formats;
 use DW::Entry;
+use DW::RichText;
 
 use HTTP::Status qw( :constants );
 use LJ::JSON;
-use LJ::SpellCheck;
+use LJ::Tags;
 use LJ::Talk;
 
 use DW::External::Account;
 use DW::External::Page;
-use DW::External::Site;
 
 my @modules = qw(
     tags displaydate slug
     currents comments age_restriction
     icons crosspost sticky
 );
-
-my @sites = DW::External::Site->get_sites;
-my @sitevalues;
-foreach my $site ( sort { $a->{sitename} cmp $b->{sitename} } @sites ) {
-    push @sitevalues, { domain => $site->{domain}, sitename => $site->{sitename} };
-}
 
 =head1 NAME
 
@@ -72,6 +66,12 @@ DW::Routing->register_string(
 );
 
 DW::Routing->register_string( '/__rpc_draft', \&draft_rpc_handler, app => 1, format => 'json' );
+DW::Routing->register_string(
+    '/__rpc_entry_convert', \&convert_rpc_handler,
+    app     => 1,
+    format  => 'json',
+    methods => { POST => 1 }
+);
 
 # Old-editor tabs left open across the cutover still autosave here.
 DW::Routing->register_string(
@@ -205,15 +205,7 @@ sub new_handler {
 
     my $get = $r->get_args;
 
-    # A spellcheck transform must use the posted journal selection, just as a
-    # real save would, rather than falling back to the route or prior GET. An
-    # empty submitted value deliberately selects the owner journal.
-    my $spellcheck_has_posted_usejournal =
-        $post && $post->{"action:spellcheck"} && exists $post->{usejournal};
-    if ($spellcheck_has_posted_usejournal) {
-        $usejournal = $post->{usejournal};
-    }
-    $usejournal ||= $get->{usejournal} unless $spellcheck_has_posted_usejournal;
+    $usejournal ||= $get->{usejournal};
     my $vars = _init(
         {
             usejournal => $usejournal,
@@ -231,98 +223,99 @@ sub new_handler {
     $errors->add( undef, "/entry/form.tt.error.invalidusejournal" )
         if defined $usejournal && !$vars->{usejournal};
 
-    my $spellcheck_requested;
     if ( $r->did_post ) {
-        $spellcheck_requested = $post->{"action:spellcheck"} ? 1 : 0;
         my $mode_preview  = $post->{"action:preview"} ? 1 : 0;
         my $okay_formauth = !$remote || LJ::check_form_auth( $post->{lj_form_auth} );
 
-        # Spellcheck is a form transform: validate its existing CSRF token, then
-        # return the submitted form before body validation, auth, or persistence.
-        if ($spellcheck_requested) {
-            $errors->add( undef, "error.invalidform" ) unless $okay_formauth;
-            $spellcheck_requested = 0 unless $okay_formauth;
+        $errors->add( undef, 'bml.badinput.body1' )
+            unless DW::Entry::validate_form_text($post);
+
+        $errors->add( undef, "error.invalidform" )
+            unless $okay_formauth;
+
+        # A form left open from when it had a Spell check button can still submit
+        # it. The writer didn't ask to post or save, so treat it like preview.
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
+
+            # do nothing
         }
-        else {
-            $errors->add( undef, 'bml.badinput.body1' )
-                unless LJ::text_in($post);
+        elsif ( $okay_formauth && $post->{showform} )
+        {    # some other form posted content to us, which the user will want to edit further
 
-            $errors->add( undef, "error.invalidform" )
-                unless $okay_formauth;
+        }
+        elsif ($okay_formauth) {
+            my $flags = {};
 
-            if ($mode_preview) {
+            my %auth = _auth( $flags, $post, $remote );
 
-                # do nothing
+            if ( $auth{requires_2fa} ) {
+                $errors->add_string( undef, DW::Auth::Login->required_message );
             }
-            elsif ( $okay_formauth && $post->{showform} )
-            {    # some other form posted content to us, which the user will want to edit further
 
+            my $uj = $auth{journal};
+            $errors->add_string( undef, $LJ::MSG_READONLY_USER )
+                if $uj && $uj->readonly;
+
+            # do a login action to check if we can authenticate as unverified_username
+            # and to display any important messages connected to your account
+            unless ( $auth{requires_2fa} ) {
+
+                # build a clientversion string
+                my $clientversion = "Web/3.0.0";
+
+                # build a request object
+                my %login_req = (
+                    ver           => $LJ::PROTOCOL_VER,
+                    clientversion => $clientversion,
+                    username      => $auth{unverified_username},
+                );
+
+                my $err;
+                my $login_res = LJ::Protocol::do_request( "login", \%login_req, \$err, $flags );
+
+                unless ($login_res) {
+                    $errors->add( undef, ".error.login",
+                        { error => LJ::Protocol::error_message($err) } );
+                }
+
+                # e.g. not validated
+                $warnings->add_string( undef,
+                    LJ::auto_linkify( LJ::ehtml( $login_res->{message} ) ) )
+                    if $login_res->{message};
             }
-            elsif ($okay_formauth) {
-                my $flags = {};
 
-                my %auth = _auth( $flags, $post, $remote );
+            my $form_req = {};
+            my $unclosed_markup;
+            DW::Entry::_form_to_backend(
+                0, $form_req, $post,
+                errors          => $errors,
+                unclosed_markup => \$unclosed_markup
+            );
 
-                if ( $auth{requires_2fa} ) {
-                    $errors->add_string( undef, DW::Auth::Login->required_message );
-                }
+            # check for spam domains
+            LJ::Hooks::run_hooks( 'spam_check', $auth{poster}, $form_req, 'entry' );
 
-                my $uj = $auth{journal};
-                $errors->add_string( undef, $LJ::MSG_READONLY_USER )
-                    if $uj && $uj->readonly;
+            # if we didn't have any errors with decoding the form, proceed to post
+            unless ( $errors->exist ) {
+                my %post_res = _do_post(
+                    $form_req, $flags, \%auth,
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
+                );
+                return $post_res{render} if $post_res{status} eq "ok";
 
-                # do a login action to check if we can authenticate as unverified_username
-                # and to display any important messages connected to your account
-                unless ( $auth{requires_2fa} ) {
-
-                    # build a clientversion string
-                    my $clientversion = "Web/3.0.0";
-
-                    # build a request object
-                    my %login_req = (
-                        ver           => $LJ::PROTOCOL_VER,
-                        clientversion => $clientversion,
-                        username      => $auth{unverified_username},
-                    );
-
-                    my $err;
-                    my $login_res = LJ::Protocol::do_request( "login", \%login_req, \$err, $flags );
-
-                    unless ($login_res) {
-                        $errors->add( undef, ".error.login",
-                            { error => LJ::Protocol::error_message($err) } );
-                    }
-
-                    # e.g. not validated
-                    $warnings->add_string( undef,
-                        LJ::auto_linkify( LJ::ehtml( $login_res->{message} ) ) )
-                        if $login_res->{message};
-                }
-
-                my $form_req = {};
-                DW::Entry::_form_to_backend( 0, $form_req, $post, errors => $errors );
-
-                # check for spam domains
-                LJ::Hooks::run_hooks( 'spam_check', $auth{poster}, $form_req, 'entry' );
-
-                # if we didn't have any errors with decoding the form, proceed to post
-                unless ( $errors->exist ) {
-                    my %post_res = _do_post( $form_req, $flags, \%auth, warnings => $warnings );
-                    return $post_res{render} if $post_res{status} eq "ok";
-
-                    # oops errors when posting: show error, fall through to show form
-                    $errors->add_string( undef, $post_res{errors} ) if $post_res{errors};
-                }
+                # oops errors when posting: show error, fall through to show form
+                $errors->add_string( undef, $post_res{errors} ) if $post_res{errors};
             }
         }
     }
 
-    return _render_new_form( $vars, $post, $get, $remote, $errors, $warnings,
-        $spellcheck_requested );
+    return _render_new_form( $vars, $post, $get, $remote, $errors, $warnings );
 }
 
 sub _render_new_form {
-    my ( $vars, $post, $get, $remote, $errors, $warnings, $spellcheck_requested ) = @_;
+    my ( $vars, $post, $get, $remote, $errors, $warnings ) = @_;
 
 # this is an error in the user-submitted data, so regenerate the form with the error message and previous values
     $vars->{errors}   = $errors;
@@ -330,23 +323,15 @@ sub _render_new_form {
 
     # prepopulate if we haven't been through this form already
     $vars->{formdata} = $post || _prepopulate($get);
+    if ( !$vars->{usejournal} ) {
+        my $selected = $vars->{formdata}->{usejournal} // '';
+        $vars->{tag_permission} = $vars->{tag_permissions}->{$selected} // '';
+    }
 
     # Had to wait for formdata before figuring out the editors list -- if we
     # have a WIP form submission with errors, we want to reuse what the user
     # already chose.
-    $vars->{editors} = DW::Formats::select_items(
-        current   => $vars->{formdata}->{editor},
-        preferred => $remote ? $remote->prop('entry_editor2') : '',
-    );
-    $vars->{formdata}->{editor} = $vars->{editors}->{selected};
-
-    $vars->{spellcheck_enabled} = _spellcheck_enabled( $remote, $vars->{journalu} );
-    if ($spellcheck_requested) {
-        $vars->{spellcheck} =
-            $vars->{spellcheck_enabled}
-            ? _spellcheck_result($post)
-            : _spellcheck_unavailable();
-    }
+    _set_editors( $vars, $remote ? $remote->prop('entry_editor2') : '' );
 
     # Set up info for the icon select/preview/browse components
     $vars->{current_icon_kw} = $vars->{formdata}->{prop_picture_keyword};
@@ -355,9 +340,6 @@ sub _render_new_form {
     $vars->{editable} = { map { $_ => 1 } @modules };
 
     $vars->{action} = { url => LJ::create_url( undef, keep_args => 1 ), };
-
-    $vars->{js_for_rte} = LJ::rte_js_vars($remote);
-    $vars->{sitevalues} = to_json( \@sitevalues );
 
     # Set up vars for drafts
 
@@ -391,6 +373,16 @@ sub _render_new_form {
         }
     }
 
+    # A draft saved in the retired rte0 format is restored as rte1: converted
+    # here, like an entry, and flagged so the page can show the warning.
+    $vars->{draft_rte0_converted} = 0;
+    if ( defined $draft_properties{editor} && DW::Formats::is_retired( $draft_properties{editor} ) )
+    {
+        $draft                        = LJ::CleanHTML::casual_to_explicit($draft);
+        $draft_properties{editor}     = DW::Formats::edit_format( $draft_properties{editor} );
+        $vars->{draft_rte0_converted} = 1;
+    }
+
     $vars->{init_draft}        = $initDraft;
     $vars->{draft}             = $draft;
     $vars->{draft_properties}  = \%draft_properties;
@@ -411,15 +403,67 @@ sub legacy_link_args {
     return { %{ LJ::viewing_style_opts(%$get) }, ( $simple ? ( mode => 'simple' ) : () ) };
 }
 
-# Simple mode is the same form, laid out like the retired update page.
-sub _simple_mode {
-    return ( DW::Request->get->get_args->{mode} // '' ) eq 'simple' ? 1 : 0;
+# Keep an explicit layout when linking back to the editor after a save.
+sub _entry_layout_arg {
+    my $mode = DW::Request->get->get_args->{mode} // '';
+    return $mode eq 'simple' || $mode eq 'advanced' ? "mode=$mode" : '';
+}
+
+# Work out the format menu and which format is selected. An entry stored in the
+# retired rte0 format opens in the rich text editor instead (rte1). The text is
+# converted to explicit HTML here, with the cleaner's own rules (see
+# LJ::CleanHTML::casual_to_explicit), so what the editor loads (or a browser
+# without JavaScript submits) reads the same as the stored entry did. It's
+# flagged so the form can warn that the conversion needs checking. The stored
+# entry itself is untouched until the poster saves.
+sub _set_editors {
+    my ( $vars, $preferred ) = @_;
+
+    my $formdata = $vars->{formdata};
+
+    # rte0_converted stays set when the form comes back after an error, by
+    # which point the text is already explicit rte1 source.
+    my $retired = DW::Formats::is_retired( $formdata->{editor} ) ? 1 : 0;
+    $vars->{rte0_converted} = $retired || $formdata->{rte0_converted} ? 1 : 0;
+    $formdata->{event}      = LJ::CleanHTML::casual_to_explicit( $formdata->{event} ) if $retired;
+
+    $vars->{editors} = DW::Formats::select_items(
+        current   => $formdata->{editor},
+        preferred => $preferred,
+    );
+
+    # The template helper uses "formdata" to set the default values for fields,
+    # so we'll update it in place with what DW::Formats thinks we should use.
+    $formdata->{editor} = $vars->{editors}->{selected};
 }
 
 sub _render_form {
     my ($vars) = @_;
+    my $r      = DW::Request->get;
+    my $mode   = $r->get_args->{mode} // '';
+    my $remote = $vars->{remote};
 
-    return DW::Template->render_template( 'entry/form.tt', $vars ) unless _simple_mode();
+    # A form shown again keeps the checkbox as it was posted.
+    my $posted = $vars->{formdata} && $vars->{formdata}->{syntax_highlight};
+    $vars->{syntax_choice_submitted} = defined $posted;
+    $vars->{syntax_highlight}        = $posted if defined $posted;
+
+    # Put the saved layout in the form URL so it carries through submissions.
+    # Old links use a separate fallback for users who have never chosen a layout.
+    if (   $r->method eq 'GET'
+        && $mode eq ''
+        && $remote
+        && ( $remote->raw_prop('entryform_layout') // '' ) eq 'simple' )
+    {
+        return $r->redirect(
+            LJ::create_url( undef, keep_args => 1, args => { mode => 'simple' } ) );
+    }
+
+    # for the rich text editor's toolbar
+    $vars->{rte_icons} = to_json( DW::RichText::user_icons() );
+    $vars->{can_embed} = LJ::is_enabled('embed_module') ? 1 : 0;
+
+    return DW::Template->render_template( 'entry/form.tt', $vars ) unless $mode eq 'simple';
 
     LJ::need_res( { priority => $LJ::OLD_RES_PRIORITY }, 'stc/entry.css' );
     $vars->{infobox} =
@@ -449,33 +493,6 @@ sub legacy_text_recovery {
             ),
         }
     );
-}
-
-# Spellcheck is intentionally a non-persisting form transform. Its HTML is
-# generated by the configured checker; user-submitted text is escaped before it
-# crosses that trusted-result boundary.
-sub _spellcheck_result {
-    my ($post) = @_;
-
-    my $event   = LJ::ehtml( $post->{event} // '' );
-    my $checker = LJ::SpellCheck->new( { spellcommand => $LJ::SPELLER } );
-    my $html    = $checker->check_html( \$event );
-
-    return {
-        did  => 1,
-        html => length $html ? $html : LJ::Lang::ml('entryform.spellcheck.noerrors'),
-    };
-}
-
-sub _spellcheck_unavailable {
-    return { did => 1, html => LJ::Lang::ml('entryform.spellcheck.unavailable') };
-}
-
-sub _spellcheck_enabled {
-    my ( $remote, $journal ) = @_;
-    return 0 unless $LJ::SPELLER && LJ::isu($remote) && LJ::isu($journal);
-    return 0 if $remote->readonly || $journal->readonly;
-    return $remote->can_post_to($journal) ? 1 : 0;
 }
 
 # Initializes entry form values.
@@ -636,8 +653,16 @@ sub _init {
     #             # but always trust the time if we've been through the form already
     #             my $date_diff = ($opts->{'mode'} eq "edit") ? 1 : 0;
 
+    my %tag_permissions =
+        map { $_->user => LJ::Tags::entry_form_tag_permission( $_, $u, $form_opts->{entry} ) }
+        @journallist;
+
     $vars = {
-        remote        => $u,
+        remote => $u,
+
+        syntax_highlight => $u ? $u->entryform_syntax_highlight : 0,
+        syntax_bundle    => LJ::res_url('js/vendor/dw-codemirror.js'),
+
         image_alt_faq => LJ::Hooks::run_hook( 'faqlink', 'alttext',
             LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink') )
             || LJ::Lang::ml('/entry/form.tt.insertimage.alt.faqlink'),
@@ -647,6 +672,9 @@ sub _init {
 
         journallist => \@journallist,
         usejournal  => $usejournal,
+
+        tag_permissions => \%tag_permissions,
+        tag_permission  => $journalu ? $tag_permissions{ $journalu->user } : '',
 
         security         => \@security,
         customgroups     => \@custom_groups,
@@ -743,7 +771,6 @@ sub _edit {
     my $errors   = DW::FormErrors->new;
     my $warnings = DW::FormErrors->new;
     my $post;
-    my $spellcheck_requested;
 
     my $maintainer_post = $r->did_post ? $r->post_args : undef;
     if ( $maintainer_post && $maintainer_post->{'action:savemaintainer'} ) {
@@ -840,65 +867,65 @@ sub _edit {
 
         my $mode_preview = $post->{"action:preview"} ? 1 : 0;
         my $mode_delete  = $post->{"action:delete"}  ? 1 : 0;
-        $spellcheck_requested = $post->{"action:spellcheck"} ? 1 : 0;
 
         my $okay_formauth = LJ::check_form_auth( $post->{lj_form_auth} );
-        if ($spellcheck_requested) {
-            $errors->add( undef, "error.invalidform" ) unless $okay_formauth;
-            $spellcheck_requested = 0 unless $okay_formauth;
+        $errors->add( undef, 'bml.badinput.body1' )
+            unless $mode_delete || DW::Entry::validate_form_text($post);
+        $errors->add( undef, "error.invalidform" )
+            unless $okay_formauth;
+
+        if ( $mode_preview || $post->{"action:spellcheck"} ) {
+
+            # do nothing
         }
-        else {
-            $errors->add( undef, 'bml.badinput.body1' )
-                unless LJ::text_in($post);
-            $errors->add( undef, "error.invalidform" )
-                unless $okay_formauth;
+        elsif ($okay_formauth) {
+            $errors->add_string( undef, $LJ::MSG_READONLY_USER )
+                if $journal && $journal->readonly;
 
-            if ($mode_preview) {
+            my $form_req = {};
+            my $unclosed_markup;
+            DW::Entry::_form_to_backend(
+                0, $form_req, $post,
+                allow_empty     => $mode_delete,
+                skip_markup     => $mode_delete,
+                errors          => $errors,
+                unclosed_markup => \$unclosed_markup,
+            );
 
-                # do nothing
-            }
-            elsif ($okay_formauth) {
-                $errors->add_string( undef, $LJ::MSG_READONLY_USER )
-                    if $journal && $journal->readonly;
+            # check for spam domains
+            LJ::Hooks::run_hooks( 'spam_check', $remote, $form_req, 'entry' );
 
-                my $form_req = {};
-                DW::Entry::_form_to_backend(
-                    0, $form_req, $post,
-                    allow_empty => $mode_delete,
-                    errors      => $errors
-                );
+            # if we didn't have any errors with decoding the form, proceed to post
+            unless ( $errors->exist ) {
 
-                # check for spam domains
-                LJ::Hooks::run_hooks( 'spam_check', $remote, $form_req, 'entry' );
+                if ($mode_delete) {
 
-                # if we didn't have any errors with decoding the form, proceed to post
-                unless ( $errors->exist ) {
+                    # blanked only now, so the spam check above sees the body
+                    $form_req->{event} = "";
 
-                    if ($mode_delete) {
-                        $form_req->{event} = "";
-
-                        # now log the event created above
-                        $journal->log_event(
-                            'delete_entry',
-                            {
-                                remote       => $remote,
-                                actiontarget => $ditemid,
-                                method       => 'web',
-                            }
-                        );
-
-                    }
-
-                    my %edit_res = _do_edit(
-                        $ditemid, $form_req,
-                        { poster => $remote, journal => $journal },
-                        warnings => $warnings,
+                    # now log the event created above
+                    $journal->log_event(
+                        'delete_entry',
+                        {
+                            remote       => $remote,
+                            actiontarget => $ditemid,
+                            method       => 'web',
+                        }
                     );
-                    return $edit_res{render} if $edit_res{status} eq "ok";
 
-                    # oops errors when posting: show error, fall through to show form
-                    $errors->add_string( undef, $edit_res{errors} ) if $edit_res{errors};
                 }
+
+                my %edit_res = _do_edit(
+                    $ditemid, $form_req,
+                    { poster => $remote, journal => $journal },
+                    warnings         => $warnings,
+                    syntax_highlight => $post->{syntax_highlight},
+                    unclosed_markup  => $unclosed_markup,
+                );
+                return $edit_res{render} if $edit_res{status} eq "ok";
+
+                # oops errors when posting: show error, fall through to show form
+                $errors->add_string( undef, $edit_res{errors} ) if $edit_res{errors};
             }
         }
     }
@@ -939,6 +966,7 @@ sub _edit {
         {
             usejournal => $journal->username,
             remote     => $remote,
+            entry      => $entry_obj,
 
             datetime             => $entry_obj->eventtime_mysql,
             trust_datetime_value => $trust_datetime_value,
@@ -949,14 +977,11 @@ sub _edit {
         @_
     );
 
-    return _render_edit_form( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal,
-        $spellcheck_requested );
+    return _render_edit_form( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal );
 }
 
 sub _render_edit_form {
-    my ( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal,
-        $spellcheck_requested, %opts )
-        = @_;
+    my ( $r, $vars, $errors, $warnings, $post, $entry_obj, $remote, $journal, %opts ) = @_;
 
     # now look for errors that we still want to recover from
     my $get = $r->get_args;
@@ -971,22 +996,7 @@ sub _render_edit_form {
 
     # Now that we have {formdata}->{editor}, we can get the list of available
     # editors.
-    $vars->{editors} = DW::Formats::select_items(
-        current   => $vars->{formdata}->{editor},
-        preferred => $remote->prop('entry_editor2'),
-    );
-
-    # The template helper uses "formdata" to set the default values for fields,
-    # so we'll update it in place with what DW::Formats thinks we should use.
-    $vars->{formdata}->{editor} = $vars->{editors}->{selected};
-
-    $vars->{spellcheck_enabled} = _spellcheck_enabled( $remote, $journal );
-    if ($spellcheck_requested) {
-        $vars->{spellcheck} =
-            $vars->{spellcheck_enabled}
-            ? _spellcheck_result($post)
-            : _spellcheck_unavailable();
-    }
+    _set_editors( $vars, $remote->prop('entry_editor2') );
 
     # Set up info for the icon select/preview/browse components
     $vars->{current_icon_kw} = $vars->{formdata}->{prop_picture_keyword};
@@ -1003,9 +1013,6 @@ sub _render_edit_form {
         edit => 1,
         url  => LJ::create_url( undef, keep_args => 1 ),
         };
-
-    $vars->{js_for_rte} = LJ::rte_js_vars($remote);
-    $vars->{sitevalues} = to_json( \@sitevalues );
 
     return _render_form($vars);
 }
@@ -1185,7 +1192,7 @@ sub _do_post {
     return %$res if $res->{errors};
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $auth->{poster}, $form_req, 0 );
+    _persist_props( $auth->{poster}, $form_req, 0, $opts{syntax_highlight} );
     if ( $auth->{poster} ) {
         $auth->{poster}->set_prop( 'entry_draft',      '' );
         $auth->{poster}->set_prop( 'draft_properties', '' );
@@ -1194,19 +1201,22 @@ sub _do_post {
     my $render_ret;
     my @links;
 
-    # we may have warnings generated by previous parts of the process
-    my $warnings = $opts{warnings} || DW::FormErrors->new;
-
     # special-case moderated: no itemid, but have a message
     if ( !defined $res->{itemid} && $res->{message} ) {
+        my $warnings = DW::FormErrors->new;
+        _add_markup_warning( $warnings, $opts{unclosed_markup} );
         $render_ret = DW::Template->render_template(
             'entry/success.tt',
             {
                 moderated_message => $res->{message},
+                warnings          => $warnings,
             }
         );
     }
     else {
+        my $warnings = $opts{warnings} || DW::FormErrors->new;
+        _add_markup_warning( $warnings, $opts{unclosed_markup} );
+
         # e.g., bad HTML in the entry
         $warnings->add_string( undef, LJ::auto_linkify( LJ::ehtml( $res->{message} ) ) )
             if $res->{message};
@@ -1227,7 +1237,7 @@ sub _do_post {
         my $ditemid      = $res->{itemid} * 256 + $res->{anum};
         my $itemlink     = LJ::Talk::talkargs( $res->{url}, $style_args );
         my $edititemlink = LJ::Talk::talkargs( "$LJ::SITEROOT/entry/$juser/$ditemid/edit",
-            $style_args, _simple_mode() ? 'mode=simple' : '' );
+            $style_args, _entry_layout_arg() );
 
         my @links = (
             {
@@ -1315,7 +1325,7 @@ sub _do_edit {
     my $deleted = $form_req->{event} ? 0 : 1;
 
     # post succeeded, time to do some housecleaning
-    _persist_props( $remote, $form_req, 1 );
+    _persist_props( $remote, $form_req, 1, $opts{syntax_highlight} ) unless $deleted;
 
     my $poststatus_ml;
     my $render_ret;
@@ -1323,6 +1333,7 @@ sub _do_edit {
 
     # we may have warnings generated by previous parts of the process
     my $warnings = $opts{warnings} || DW::FormErrors->new;
+    _add_markup_warning( $warnings, $opts{unclosed_markup} );
 
     # e.g., bad HTML in the entry
     $warnings->add_string( undef,
@@ -1335,7 +1346,7 @@ sub _do_edit {
     my $style_args    = LJ::viewing_style_args( %{ DW::Request->get->get_args } );
     my $entry_url     = LJ::Talk::talkargs( $res->{url}, $style_args );
     my $edit_url      = LJ::Talk::talkargs( "$LJ::SITEROOT/entry/$juser/$ditemid/edit",
-        $style_args, _simple_mode() ? 'mode=simple' : '' );
+        $style_args, _entry_layout_arg() );
 
     my $is_sticky_entry = $journal->sticky_entries_lookup->{$ditemid};
     if ( $remote->can_manage($journal) ) {
@@ -1452,13 +1463,25 @@ sub _do_edit {
     return ( status => "ok", render => $render_ret );
 }
 
+# The key is absolute because the success page would resolve a relative one to itself.
+sub _add_markup_warning {
+    my ( $warnings, $unclosed_markup ) = @_;
+    $warnings->add( undef, '/entry/form.tt.error.markup.unclosed', $unclosed_markup )
+        if $unclosed_markup;
+}
+
 # remember value of properties, to use the next time the user makes a post
 sub _persist_props {
-    my ( $u, $form, $is_edit ) = @_;
+    my ( $u, $form, $is_edit, $syntax_highlight ) = @_;
 
     return unless $u;
 
     $u->displaydate_check( $form->{update_displaydate} ? 1 : 0 ) unless $is_edit;
+
+    # The checkbox is offered only for Casual HTML and Raw HTML.
+    $u->entryform_syntax_highlight($syntax_highlight)
+        if defined $syntax_highlight
+        && ( $form->{props}->{editor} // '' ) =~ /\Ahtml_(?:casual[01]|raw0)\z/;
 
 }
 
@@ -1573,7 +1596,8 @@ sub _render_preview {
     # expand existing polls (for editing, or when transferring polls to another entry)
     LJ::Poll->expand_entry( \$event );
 
-    # parse out embed tags from the RTE
+    # convert <div class="ljembed"> from the retired editor (a restored old
+    # draft, or markup pasted in) into proper embed tags
     $event = LJ::EmbedModule->transform_rte_post($event);
 
     # do first expand_embedded pass with the preview flag to extract
@@ -1989,6 +2013,47 @@ sub _options {
     return $vars;
 }
 
+# Turn casual-HTML text into the explicit HTML the rich editor needs, using the
+# cleaner's own rules (LJ::CleanHTML::casual_to_explicit) so the editor has no
+# conversion logic of its own to get wrong. It changes nothing: text in, text
+# out, for a logged-in user.
+sub convert_rpc_handler {
+    my ( $ok, $rv ) = controller();
+    return $rv unless $ok;
+
+    my $r = DW::Request->get;
+
+    my $reject = sub {
+        my ( $status, $msg ) = @_;
+        $r->status($status);
+        $r->print( to_json( { alert => $msg } ) );
+        return $r->OK;
+    };
+
+    # Refuse an oversized request before reading (and decoding) any of it. An
+    # entry can't be longer than LJ::BMAX_EVENT bytes, and form-encoding at worst
+    # triples that, so nothing legitimate is bigger than this.
+    my $max_body = 3 * LJ::BMAX_EVENT + 1024;
+    return $reject->( 413, 'Text too long.' )
+        if ( $r->header_in('Content-Length') // 0 ) > $max_body;
+
+    my $POST = $r->post_args;
+    my $from = $POST->{from} // '';
+    my $text = $POST->{text} // '';
+
+    return $reject->( 400, 'Unsupported conversion.' )
+        unless $rv->{remote} && $from =~ /^(?:html_casual0|html_casual1|rte0)$/;
+
+    # ...and the decoded text is held to the entry's own limits, in bytes and in
+    # characters, the way the entry protocol counts them.
+    my ( $bytes, $chars ) = LJ::text_length($text);
+    return $reject->( 413, 'Text too long.' )
+        if $bytes > LJ::BMAX_EVENT || $chars > LJ::CMAX_EVENT;
+
+    $r->print( to_json( { text => LJ::CleanHTML::casual_to_explicit( $text, $from ) } ) );
+    return $r->OK;
+}
+
 sub draft_rpc_handler {
     my ( $ok, $rv ) = controller();
     return $rv unless $ok;
@@ -2067,6 +2132,22 @@ sub draft_rpc_handler {
                 || ( $properties{$key} =~ /^undefined$/ ) )
             {
                 delete $properties{$key};
+            }
+        }
+
+        # The editor names the format the stored draft body is written in. The
+        # current form (draftv=2) always sends it together with the body it
+        # belongs to, so a request without a body must not change it. Pages
+        # opened before that change send the format and the body in separate
+        # requests; they get the old behavior, where it is simply applied.
+        if ( ( $POST->{draftv} // 0 ) >= 2 && !defined $POST->{saveDraft} ) {
+            my $stored = $u->prop('draft_properties');
+            my $old    = $stored ? eval { Storable::thaw($stored) } : undef;
+            if ( ref $old eq 'HASH' && defined $old->{editor} ) {
+                $properties{editor} = $old->{editor};
+            }
+            else {
+                delete $properties{editor};
             }
         }
 

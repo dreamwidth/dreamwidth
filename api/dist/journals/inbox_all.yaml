@@ -1,0 +1,123 @@
+paths:
+  /journals/{username}/inbox:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        schema:
+          type: string
+    get:
+      description: Lists your notification inbox, newest first.
+      parameters:
+        - in: query
+          name: folder
+          description: '"all" (the default), "unread", or the id of another folder from
+            the folders list.'
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          description: The next_cursor of the previous page of the same folder.
+          schema:
+            type: string
+            pattern: ^\d+\.\d+$
+      responses:
+        "200":
+          description: One page of items and the folder list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                  - folders
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - type
+                        - created_at
+                        - is_read
+                        - title
+                      properties:
+                        id:
+                          type: string
+                        type:
+                          type: string
+                        created_at:
+                          type: integer
+                          description: Unix time in seconds.
+                        is_read:
+                          type: boolean
+                        title:
+                          type: string
+                        summary:
+                          type: string
+                        url:
+                          type: string
+                        actor:
+                          type: string
+                        journal:
+                          type: string
+                  next_cursor:
+                    type: string
+                  folders:
+                    type: array
+                    description: Every folder, in display order.
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - title
+                      properties:
+                        id:
+                          type: string
+                        title:
+                          type: string
+                        parent:
+                          type: string
+                        unread_count:
+                          type: integer
+                          minimum: 0
+                        total_count:
+                          type: integer
+                          minimum: 0
+        "400":
+          description: Bad or missing request parameters.
+          content:
+            application/json:
+              schema: &a1
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: A description of the error encountered.
+                    example: "Bad format for username. Errors: String is too long: 77/25."
+                  success:
+                    type: number
+        "401":
+          description: Missing or invalid API key.
+          content:
+            application/json:
+              schema: *a1
+        "403":
+          description: The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema: *a1
+        "404":
+          description: Username specified does not exist.
+          content:
+            application/json:
+              schema: *a1
+        "500":
+          description: Server error, please try again later. If it persists, open a
+            support ticket.
+          content:
+            application/json:
+              schema: *a1

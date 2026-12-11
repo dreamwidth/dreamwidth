@@ -280,8 +280,8 @@ $.widget("dw.dynamicpoll", {
 
 jQuery(document).ready(function($){
     $(".poll-container").dynamicpoll()
-    $(document.body).delegate("*", "updatedcontent.entry.poll", function(e) {
+    $(document.body).on("updatedcontent.entry.poll", "*", function(e) {
         e.stopPropagation();
-        $(this).find(".poll-container").andSelf().dynamicpoll();
+        $(this).find(".poll-container").addBack().dynamicpoll();
     });
 });

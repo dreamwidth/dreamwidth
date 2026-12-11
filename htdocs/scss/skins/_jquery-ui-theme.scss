@@ -6,7 +6,7 @@
         color: $input-font-color;
     }
 
-    .ui-state-focus {
+    .ui-state-active {
         background-color: $primary-color;
         color: $primary-text-color;
         @include radius();

@@ -95,6 +95,21 @@ sub timing {
     }
 }
 
+# Usage: DW::Stats::distribution( 'my.metric', $value, $tags )
+#
+# A DogStatsD distribution: percentiles are computed across all hosts, not per
+# host. $value is a number in whatever unit the metric name says. $tags must be
+# an arrayref or undef.
+sub distribution {
+    return unless $sock;
+
+    my ( $metric, $value, $tags ) = @_;
+    return unless defined $value;
+
+    $tags = ref $tags eq 'ARRAY' ? '|#' . join( ',', @$tags ) : '';
+    $sock->send("$metric:$value|d$tags");
+}
+
 my $page_size;
 
 sub _page_size {

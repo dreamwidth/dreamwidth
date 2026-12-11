@@ -66,9 +66,8 @@ sub badge_image {
     croak 'need a DW::External::User'
         unless $u && ref $u eq 'DW::External::User';
 
-    # for lack of anything better, let's use the favicon
     return {
-        url    => "https://atproto.com/en/icon.ico",
+        url    => "$LJ::IMGPREFIX/profile_icons/atproto.png",
         width  => 16,
         height => 16,
     };

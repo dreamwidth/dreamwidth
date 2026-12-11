@@ -1,0 +1,194 @@
+// src/css-cleaner/tests/policy.rs
+//
+// Tests for the stylesheet cleaning policy.
+//
+// Authors:
+//      Mark Smith <mark@dreamwidth.org>
+//
+// Copyright (c) 2026 by Dreamwidth Studios, LLC.
+//
+// This program is free software; you may redistribute it and/or modify it under
+// the same terms as Perl itself. For a copy of the license, please reference
+// 'perldoc perlartistic' or 'perldoc perlgpl'.
+
+use dw_css_cleaner::{clean_stylesheet, POLICY_REVISION};
+
+fn clean(css: &str) -> String {
+    clean_stylesheet(css.as_bytes()).expect("stylesheet cleans")
+}
+
+#[test]
+fn keeps_conventional_css() {
+    let output = clean(
+        r#"
+        @namespace svg url(http://www.w3.org/2000/svg);
+        @layer base, theme;
+        body { margin: 0 auto; font-family: "Noto Sans", serif; --accent: #336699 }
+        a:hover::after { content: "Note: external"; color: var(--accent) !important }
+        .box { display: -webkit-box; display: flex; & > p { padding: 1em } }
+        @media (max-width: 40em) { @supports (display: grid) { main { display: grid } } }
+        @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+        @font-face { font-family: Example; src: local(Example), url(https://example.com/e.woff2) }
+        @page { margin: 2cm }
+        "#,
+    );
+    for expected in [
+        "@namespace svg",
+        "@layer base, theme",
+        "--accent:",
+        "Noto Sans",
+        r#"content: "Note: external""#,
+        "!important",
+        "display: -webkit-box",
+        "display: flex",
+        "padding: 1em",
+        "@media",
+        "@supports",
+        "display: grid",
+        "@keyframes fade",
+        "https://example.com/e.woff2",
+        "@page",
+    ] {
+        assert!(output.contains(expected), "missing {expected}:\n{output}");
+    }
+}
+
+#[test]
+fn keeps_web_urls_as_the_caller_wrote_them() {
+    // The shapes the Perl caller sends after URL resolution and HTTPS rewriting.
+    for url in [
+        "https://example.com/a.png",
+        "http://example.com/a.png",
+        "//example.com/a.png",
+        "https://proxy.example.net/abc/def/example.com/a%20b.png?x=1&y=2",
+        "https://example.com/a (1).png",
+        "https://example.com/it's.png",
+        "images/a:b.png",
+        "#gradient",
+    ] {
+        let output = clean(&format!(
+            r#"p {{ background-image: url("{url}"); --img: url("{url}") }}"#
+        ));
+        assert_eq!(
+            output.matches(&format!(r#"url("{url}")"#)).count(),
+            2,
+            "{url}:\n{output}"
+        );
+    }
+}
+
+#[test]
+fn removes_imports_and_unrecognized_rules_wherever_they_are() {
+    let output = clean(
+        r#"
+        @import url("https://example.com/other.css");
+        @made-up { p { color: red } }
+        @-moz-document url-prefix("https://example.com/") { p { color: red } }
+        @media screen { @made-up-too; p { color: green } }
+        "#,
+    );
+    assert!(output.contains("color: green"), "{output}");
+    for removed in ["@import", "made-up", "-moz-document", "color: red"] {
+        assert!(!output.contains(removed), "kept {removed}:\n{output}");
+    }
+}
+
+#[test]
+fn removes_only_the_declarations_that_use_other_url_schemes() {
+    let blocked = "data:text/plain,example";
+    for css in [
+        format!(r#"p {{ color: green; background: url("{blocked}") }}"#),
+        format!(r#"p {{ color: green; background: url({blocked}) !important }}"#),
+        format!(r#"p {{ color: green; --img: url("{blocked}") }}"#),
+        format!(r#"p {{ color: green; --img: {{ nested: url("{blocked}") }} }}"#),
+        format!(r#"p {{ color: green; background: var(--x, url("{blocked}")) }}"#),
+        format!(r#"p {{ color: green; background-image: image-set("{blocked}" 1x) }}"#),
+        format!(r#"p {{ color: green; --img: image-set("{blocked}" 1x) }}"#),
+        r#"p { color: green; background: url("FILE:///example") }"#.to_string(),
+        format!(
+            r#"@media screen {{ p {{ color: green; & a {{ cursor: url("{blocked}"), auto }} }} }}"#
+        ),
+        format!(r#"@keyframes k {{ to {{ color: green; background: url("{blocked}") }} }}"#),
+        format!(r#"@page {{ color: green; background: url("{blocked}") }}"#),
+        format!(r#"@font-face {{ font-family: green; src: url("{blocked}") }}"#),
+    ] {
+        let output = clean(&css);
+        assert!(output.contains("green"), "{css}\n{output}");
+        let lower = output.to_ascii_lowercase();
+        assert!(
+            !lower.contains("data:") && !lower.contains("file:"),
+            "{css}\n{output}"
+        );
+    }
+}
+
+#[test]
+fn removes_a_descriptor_rule_whole_for_another_url_scheme() {
+    let output = clean(
+        r#"
+        @property --img { syntax: "<url>"; inherits: false; initial-value: url("data:text/plain,x") }
+        p { color: green }
+        "#,
+    );
+    assert!(output.contains("color: green"), "{output}");
+    assert!(!output.contains("@property"), "{output}");
+}
+
+#[test]
+fn recovers_from_invalid_css() {
+    let output = clean("p { ??? ; margin: 0 } } !!! { } div { color: green }");
+    for expected in ["margin: 0", "div", "color: green"] {
+        assert!(output.contains(expected), "missing {expected}:\n{output}");
+    }
+}
+
+#[test]
+fn recovery_loses_earlier_declarations_in_the_same_block() {
+    // A limitation of the pinned Lightning CSS, recorded in src/README.md. If
+    // an upgrade makes this fail, it has been fixed: update the README.
+    let output = clean("p { color: green; *zoom: 1; margin: 0 }");
+    assert!(!output.contains("color: green"), "{output}");
+    assert!(output.contains("margin: 0"), "{output}");
+}
+
+#[test]
+fn does_not_rewrite_into_newer_syntax() {
+    let output = clean(
+        r#"
+        @media (min-width: 40em) and (max-width: 60em) { p { color: rgba(255, 0, 0, 0.5) } }
+        @media (-webkit-min-device-pixel-ratio: 2) { p { border-color: transparent } }
+        p { color: rgba(0, 0, 0, var(--a)); background: linear-gradient(red 10%, red 20%) }
+        "#,
+    );
+    for expected in [
+        "(min-width: 40em)",
+        "(max-width: 60em)",
+        "(-webkit-min-device-pixel-ratio: 2)",
+        "rgba(255, 0, 0, .5)",
+        "rgba(0, 0, 0, var(--a))",
+        "red 10%, red 20%",
+    ] {
+        assert!(output.contains(expected), "missing {expected}:\n{output}");
+    }
+}
+
+#[test]
+fn empty_and_fully_removed_stylesheets_succeed_with_no_output() {
+    assert_eq!(clean(""), "");
+    assert_eq!(clean("/* suspect CSS: example */"), "");
+    assert_eq!(clean("@import 'other.css';"), "");
+}
+
+#[test]
+fn decodes_utf8_with_bom_and_replaces_malformed_bytes() {
+    let output = clean_stylesheet(b"\xef\xbb\xbfp::after { content: \"a\xff\xc3\xa9\" }").unwrap();
+    assert!(output.starts_with('p'), "{output}");
+    assert!(output.contains("a\u{fffd}\u{e9}"), "{output}");
+}
+
+#[test]
+fn revision_names_the_pinned_parser() {
+    let (_, version) = POLICY_REVISION.split_once("+lightningcss-").unwrap();
+    let manifest = include_str!("../../Cargo.toml");
+    assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
+}

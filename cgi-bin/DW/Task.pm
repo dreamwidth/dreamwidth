@@ -21,6 +21,7 @@ use v5.10;
 use Log::Log4perl;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
+use DW::Stats;
 use LJ::JSON;
 use MIME::Base64 qw/ encode_base64 decode_base64 /;
 use Storable qw/ nfreeze thaw /;
@@ -119,8 +120,14 @@ sub deserialize {
         $log->logcroak( 'Invalid task class: ', $task_class // '<undef>' )
             unless $task_class && $task_class =~ /^DW::Task(?:::\w+)+$/;
 
-        eval "use $task_class;";
-        $log->logcroak( 'Failed to load task class ', $task_class, ': ', $@ ) if $@;
+        # skip compiling the use for a class whose module is already loaded,
+        # which is when use would do nothing (task classes have no import);
+        # any unusual name still goes through the use, and fails as before
+        ( my $file = "$task_class.pm" ) =~ s{::}{/}g;
+        unless ( $task_class =~ /\A[\w:]{1,200}\z/a && $INC{$file} ) {
+            eval "use $task_class;";
+            $log->logcroak( 'Failed to load task class ', $task_class, ': ', $@ ) if $@;
+        }
 
         my $self = bless { args => $data->{args} }, $task_class;
         $self->{uniqkey}   = $data->{uniqkey}   if defined $data->{uniqkey};

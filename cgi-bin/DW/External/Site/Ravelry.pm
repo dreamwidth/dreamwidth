@@ -62,7 +62,7 @@ sub badge_image {
         unless $u && ref $u eq 'DW::External::User';
 
     return {
-        url    => "http://ravelry.com/favicon.ico",
+        url    => "$LJ::IMGPREFIX/profile_icons/ravelry.png",
         width  => 16,
         height => 16,
     };

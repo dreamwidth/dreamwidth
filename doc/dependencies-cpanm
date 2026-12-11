@@ -54,6 +54,7 @@ Parallel::ForkManager
 Paws::S3
 Perl::Tidy@20190601
 Plack
+Plack::Middleware::Deflater
 Plack::Middleware::Options
 Proc::ProcessTable
 RPC::XML

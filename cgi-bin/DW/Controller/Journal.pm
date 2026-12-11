@@ -207,27 +207,6 @@ sub determine_view {
     };
 }
 
-# entry_hidden( $entry, $remote, %GET )
-#
-# True if an entry URL must be answered as not found: the entry doesn't exist,
-# the anum is wrong, or the viewer can't see it or the comment it names. A
-# public entry can only be hidden by suspension, so it goes on to make_journal
-# for the suspension notice.
-sub entry_hidden {
-    my ( $class, $entry, $remote, %GET ) = @_;
-
-    return 1 unless $entry && $entry->correct_anum;
-
-    my $canview = $GET{viewall} && $remote && $remote->has_priv('canview');
-    return $entry->security ne 'public' unless $entry->visible_to( $remote, $canview );
-
-    # the reply page shows or edits the comment these name
-    for my $dtalkid ( grep { $_ } @GET{qw( replyto edit )} ) {
-        return 1 unless $entry->visible_comment( $dtalkid, $remote );
-    }
-    return 0;
-}
-
 # entry_not_found( $u )
 #
 # The single response for entries that are missing or hidden from the viewer.
@@ -239,6 +218,18 @@ sub entry_not_found {
     $r->note( journalid => $u->userid );
     $r->note( returnto  => LJ::create_url( undef, keep_args => 1 ) );
     return DW::Routing->call( uri => '/protected' );
+}
+
+# The page builder must have checked entry access before this can disclose its URL.
+sub comment_unavailable {
+    my ( $class, $entry, $authorized_viewall ) = @_;
+
+    my $r = DW::Request->get;
+    $r->no_cache;
+    $r->status(404);
+    my %view_args = $authorized_viewall ? ( viewall => 1 ) : ();
+    return DW::Template->render_template( 'error/comment-unavailable.tt',
+        { comments_url => $entry->url( anchor => 'comments', style_opts => \%view_args ) } );
 }
 
 # render( user => $username, uri => $path, args => $query_string )
@@ -327,11 +318,23 @@ sub render {
     }
 
     # Runs before the adult interstitial, which is itself a sign that an entry exists.
-    if (   ( $mode eq 'entry' || $mode eq 'reply' )
-        && !$u->is_inactive
-        && $class->entry_hidden( $ljentry, $remote, %GET ) )
-    {
-        return $class->entry_not_found($u);
+    if ( ( $mode eq 'entry' || $mode eq 'reply' ) && !$u->is_inactive ) {
+        return $class->entry_not_found($u) unless $ljentry && $ljentry->correct_anum;
+
+        my $canview = $GET{viewall} && $remote && $remote->has_priv('canview');
+        if ( $ljentry->visible_to( $remote, $canview ) ) {
+            if ( $GET{edit} ) {
+                for my $dtalkid ( grep { $_ } @GET{qw( edit replyto )} ) {
+                    return $class->entry_not_found($u)
+                        unless $ljentry->visible_comment( $dtalkid, $remote );
+                }
+            }
+        }
+        elsif ( $ljentry->security ne 'public' ) {
+
+            # Public entries still go to make_journal for the suspension notice.
+            return $class->entry_not_found($u);
+        }
     }
 
     my %adult_views = map { $_ => 1 } qw(read archive month day tag entry reply lastn);
@@ -372,6 +375,9 @@ sub render {
     $r->note( 'view', $mode );
 
     my $html = LJ::make_journal( $user, $mode, $remote, $opts );
+
+    return $class->comment_unavailable( $ljentry, $opts->{authorized_viewall} )
+        if $opts->{comment_unavailable};
 
     # After-journal hooks
     LJ::Hooks::run_hooks( "after_journal_content_created", $opts, \$html )
@@ -478,10 +484,8 @@ sub render {
     $before_body_close .= LJ::PageStats->new->render('journal');
     $html =~ s!</body>!$before_body_close</body>!i if $before_body_close;
 
-    # No manual gzip — let Plack::Middleware::Deflater handle it
-
-    $r->header_out( "Content-length", length($html) );
-    $r->print($html) unless $r->method eq 'HEAD';
+    # The outer Head middleware strips the body after compression and length calculation.
+    $r->print($html);
 
     return $r->OK;
 }

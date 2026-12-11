@@ -57,14 +57,21 @@ use Net::Subnet;
                #},
     );
 
-    # Schwartz DB configuration
+    # update-db.pl creates the default queue's sch_* tables in the master database.
+    # For a separate queue database, install doc/schwartz-schema.sql there and omit the prefix.
+    my $master = $DBINFO{master};
+    my $schwartz_dsn = "dbi:mysql:" . ( $master->{dbname} || 'livejournal' );
+    $schwartz_dsn .= ";host=$master->{host}" if $master->{host};
+    $schwartz_dsn .= ";port=$master->{port}" if $master->{port};
+    $schwartz_dsn .= ";mysql_socket=$master->{sock}" if $master->{sock};
     @THESCHWARTZ_DBS = (
-            {
-                dsn => 'dbi:mysql:dw_schwartz;host=localhost', # CHANGETHIS if on Dreamhack to dreamhack_username instead of dw_schwartz
-                user => 'dw', # CHANGETHIS if on Dreamhack to dh_username
-                pass => 'password',     # CHANGETHIS
-            },
-        );
+        {
+            dsn    => $schwartz_dsn,
+            user   => $master->{user},
+            pass   => $master->{pass},
+            prefix => 'sch_',
+        },
+    );
 
     # allow changelog posting.  this allows unauthenticated posts to the changelog
     # community from the IP and users specified.  this does not work on its own,
@@ -115,6 +122,14 @@ use Net::Subnet;
 
     # Set this to the IP address of your main site.  This is used for Tor exit checking.
     #$EXTERNAL_IP = '127.0.0.1';
+
+    # Protect IPs from new ip, noanon_ip, and talk_ip_test sysbans in the admin
+    # form and console. Each key is a Perl regular expression, and its value
+    # is the reason shown when a matching ban is refused. Anchor the pattern
+    # and escape dots to match one exact IP. This does not remove existing bans.
+    # %UNBANNABLE_IPS = (
+    #     qr/\A192\.0\.2\.10\z/ => 'Office network',
+    # );
 
     # configuration/ID for statistics tracker modules which apply to
     # site pages (www, non-journal)
@@ -299,10 +314,6 @@ use Net::Subnet;
     #    master => {
     #        pass => ,
     #    },
-    #);
-
-    #%THESCHWARTZ_DBS = (
-    #    pass => ,
     #);
 
     # Which web pool/tier this install serves. Defaults to 'default'; production

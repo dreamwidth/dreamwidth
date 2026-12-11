@@ -20,7 +20,7 @@ use LJ::JSON;
 use DW::EmailPost::Comment;
 use Carp qw(croak);
 use base 'LJ::Event';
-use DW::Stats;
+use LJ::ESN;
 use Log::Log4perl;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
@@ -522,16 +522,18 @@ sub matches_filter {
     my $etypeid = $self->etypeid;
     my $reject  = sub {
         my ( $reason, $extra ) = @_;
-        my $owner = $subscr->owner;
-        $log->debug(
-            sprintf(
-                '[esn %s] filter: user=%s(%d) sub=%d reason=%s%s',
-                $trace, $owner ? $owner->user : '?', $subscr->userid,
-                $subscr->id || 0, $reason, $extra ? " $extra" : ''
-            )
-        );
-        DW::Stats::increment( 'dw.esn.matches_filter', 1,
-            [ "result:rejected", "etypeid:$etypeid", "reason:$reason" ] );
+        if ( $log->is_debug ) {
+            my $owner = $subscr->owner;
+            $log->debug(
+                sprintf(
+                    '[esn %s] filter: user=%s(%d) sub=%d reason=%s%s',
+                    $trace, $owner ? $owner->user : '?', $subscr->userid,
+                    $subscr->id || 0, $reason, $extra ? " $extra" : ''
+                )
+            );
+        }
+        LJ::ESN::count_filter_stat( 'dw.esn.matches_filter', "result:rejected",
+            "etypeid:$etypeid", "reason:$reason" );
         return 0;
     };
 

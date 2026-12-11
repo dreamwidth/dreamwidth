@@ -37,7 +37,7 @@ TagBrowser.prototype = {
     isLoaded: false,
     listenersRegistered: false,
     tagsData: function(full) {
-        var tags_data = this.element.data("autocompletewithunknown");
+        var tags_data = this.element.data("ui-autocompletewithunknown");
         if (!tags_data)
             return null;
 
@@ -98,7 +98,8 @@ TagBrowser.prototype = {
             $.each(data, function(index, value) {
                 var attr = validAttribute(value);
                 $("<li>").append(
-                    $( "<input>", { "type": "checkbox", "id": "tag-browser-tag-" + attr, "value": value, "checked": selected[value] } ),
+                    $( "<input>", { "type": "checkbox", "id": "tag-browser-tag-" + attr, "value": value } )
+                        .prop( "checked", !! selected[value] ),
                     $("<label>", { "for": "tag-browser-tag-" + attr } ).text(value) )
                 .appendTo($tagslist)
             });
@@ -154,7 +155,7 @@ TagBrowser.prototype = {
 
         if ( this.listenersRegistered ) return;
 
-        $("#js-tag-browser-search").bind("keyup click", this.filter.bind(this));
+        $("#js-tag-browser-search").on("keyup click", this.filter.bind(this));
         $("#js-tag-browser-select").on("click", this.updateOwner.bind(this));
 
         $(document)

@@ -125,6 +125,7 @@ function Page::print() {
 }
 
 function print_stylesheet () {
+    var string small_media_query = generate_small_media_query();
     var string medium_media_query = generate_medium_media_query();
 
     var string primary_colors = generate_color_css( $*color_entry_text, $*color_entry_background, $*color_entry_border );
@@ -218,7 +219,10 @@ body {
     }
 
 #canvas { position: relative; 
- float: left; width: 100%; /*asinine IE7 hack to keep left sidebar from sliding under #primary when #canvas is relative*/  }
+    float: left;
+    width: 100%;
+    width: calc(100% - 2 * $*margins_size$*margins_unit);
+}
 
 
 /* header */
@@ -513,5 +517,29 @@ $navlinks_css
     color: $*color_entry_text !important; }
 
 $userpic_css
+
+/* Keep the phone gutters below Core2's default large-screen breakpoint. */
+@media $small_media_query and (max-width: 64em) {
+    #canvas { margin-inline: 0; width: 100%; }
+    #content { padding-inline: .5em; }
+    #header #journaltitles-container { margin: .75em .5em 1em; }
+}
+
+@media $small_media_query {
+    #primary { width: auto; margin-inline: 0; }
+    .has-userpic .entry .contents .userpic,
+    .has-userpic .comment .contents .userpic { margin-top: 0; }
+
+    .entry .header,
+    .comment .header { overflow-wrap: break-word; }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+
+    #content .module-content { overflow-x: auto; overflow-y: hidden; }
+}
     """;
 }

@@ -1,0 +1,47 @@
+name: (package) CSS cleaner automatic build
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - src/Cargo.toml
+      - src/Cargo.lock
+      - src/css-cleaner/**
+      - etc/docker/css-cleaner/Dockerfile
+      - .dockerignore
+      - .github/workflows/css-cleaner-build.yml
+  workflow_dispatch:
+
+jobs:
+  build:
+    if: github.repository == 'dreamwidth/dreamwidth' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/dreamwidth/dw-css-cleaner
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test and build image
+        run: |
+          docker build --platform linux/amd64 \
+            --file etc/docker/css-cleaner/Dockerfile \
+            --tag "$IMAGE:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Publish image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          image_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          printf 'ECS image: `%s`\n' "$image_ref" >> "$GITHUB_STEP_SUMMARY"

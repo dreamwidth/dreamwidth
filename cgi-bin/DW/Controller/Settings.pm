@@ -590,9 +590,12 @@ sub changepassword_handler {
             && !$r->did_post
             && $remote->{status} ne 'A',
 
-        needs_2fa => $needs_2fa,
-        authu     => $authu,
-        remote    => $remote,
+        password_minlength => $LJ::PASSWORD_MINLENGTH,
+        password_maxlength => $LJ::PASSWORD_MAXLENGTH,
+        password_check     => LJ::is_enabled('password_check'),
+        needs_2fa          => $needs_2fa,
+        authu              => $authu,
+        remote             => $remote,
 
         formdata => $post || { user => $remote ? $remote->user : "" },
         errors   => $errors,
@@ -699,6 +702,7 @@ sub lostinfo_handler {
         foreach my $uid ( LJ::User->accounts_by_email($email) ) {
             my $u = LJ::load_userid($uid);
             next if !$u || $u->is_expunged;    # not purged
+            next if $u->is_community;
 
             # As the idea is to limit spam to one e-mail address,
             # if any of their usernames are over the limit, then

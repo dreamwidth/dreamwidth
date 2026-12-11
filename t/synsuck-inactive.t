@@ -216,8 +216,10 @@ note("not-modified response on a feed with no readers");
 
     package FakeUA;
     sub new { bless {}, shift }
-    sub agent   { }
-    sub request { HTTP::Response->new(304) }
+    sub agent       { }
+    sub ssl_opts    { }
+    sub add_handler { }
+    sub request     { HTTP::Response->new(304) }
 
     package main;
 

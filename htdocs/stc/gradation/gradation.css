@@ -721,15 +721,15 @@ td.screened {
 }
 
 /* inbox */
-.folders a {
+#inbox_folders .folders a {
     color: #fff;
     border: 1px solid #111;
 }
-.folders a.selected {
+#inbox_folders .folders a.selected {
     background: #333;
     border-color: #999;
 }
-.folders a:hover {
+#inbox_folders .folders a:hover {
     border-color: #666;
     background: #666;
 }
@@ -746,7 +746,6 @@ a#lj_userpicselect {color: #888888;}
 #entry ul li.on a {background-color: #222;border-bottom: 1px solid #222;}
 #draft-container {border: 1px solid #bbb;border-top: none;}
 #draftstatus {background-color: #222;}
-#spellcheck-results {border: 1px solid #444444;background-color: #222;}
 #htmltools {border-right: 1px solid #bbb;border-left: 1px solid #bbb;background: #222;}
 #htmltools ul {border-bottom: 1px solid #8D8D8D;}
 #options, #public, #submitbar {border: 1px solid #888888;background-color: #444444;}

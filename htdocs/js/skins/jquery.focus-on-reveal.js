@@ -11,7 +11,7 @@ jQuery(document).ready(function($) {
       var $modal = $(this);
 
       $modal.data( "previously_focused", $( ":focus" ) );
-      $modal.find( "input:visible:first" ).focus();
+      $modal.find( "input:visible" ).first().focus();
     });
 
     // switch back focus

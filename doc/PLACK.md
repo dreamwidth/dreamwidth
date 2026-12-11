@@ -33,6 +33,12 @@ Applied in order by `app.psgi` via `Plack::Builder`. Order matters.
 | 9 | `DW::Auth` | `Plack/Middleware/DW/Auth.pm` | Resolves session cookies, sets remote user. Dev: `?as=username` impersonation |
 | 10 | `DW::Sysban` | `Plack/Middleware/DW/Sysban.pm` | Checks IP/uniq/tempbans, returns 403 for banned requests |
 
+`Plack::Middleware::Deflater` wraps `DW::ConcatRes`, `Static`, and application
+responses. It compresses HTML, CSS, JavaScript, JSON, and XML (including feeds)
+when the client accepts compression, and adds `Vary: Accept-Encoding`.
+`ContentLength` and `Head` wrap Deflater so any response length describes the
+encoded representation and HEAD responses omit the body.
+
 ## Request Routing
 
 The `$app` handler in `app.psgi` dispatches requests through two systems in order:

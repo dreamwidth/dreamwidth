@@ -693,12 +693,6 @@ entryform.security=Security:
 
 entryform.security2=Show this entry to:
 
-entryform.spellcheck=Spell check
-
-entryform.spellcheck.noerrors=No spelling errors found
-
-entryform.spellcheck.unavailable=Spell check is currently unavailable
-
 entryform.simple.advanced=Advanced editor
 
 entryform.simple.editcustom=Edit custom groups
@@ -715,9 +709,9 @@ entryform.simple.switch=Simple editor
 
 entryform.simple.switch.confirm=Switching editors reloads this page and loses changes you haven't posted. Switch anyway?
 
-entryform.simple.title=Post an Entry
+entryform.simple.thumbnails=View Thumbnails
 
-entryform.spellchecked=Spell-checked entry:
+entryform.simple.title=Post an Entry
 
 entryform.subject=Subject:
 
@@ -728,6 +722,12 @@ entryform.subject.hint2=Enter a subject
 entryform.switchuser=Switch account
 
 entryform.tags=Tags:
+
+entryform.tags.permission.create=You can add existing tags and create new tags in this community.
+
+entryform.tags.permission.existing=You can add existing tags, but you cannot create new tags in this community.
+
+entryform.tags.permission.none=You cannot add tags to entries in this community.
 
 entryform.update=Update Journal
 
@@ -1601,6 +1601,8 @@ esn.view_profile=[[openlink]]View [[postername]]'s profile[[closelink]]
 
 esn.view_thread=[[openlink]]View the thread[[closelink]] beginning with this comment
 
+esn.view_threadroot=[[openlink]]Go to the top of the thread[[closelink]] this comment is part of
+
 esn.your_inbox=Your Inbox
 
 esn.you_can=You can:
@@ -1805,32 +1807,6 @@ event.xpost.success=An attempt to crosspost an entry succeeds
 event.xpost.success.content=Crosspost to [[accountname]] successful.
 
 event.xpost.success.title=Crosspost of <a href="[[entryurl]]">[[entrydesc]]</a> to [[accountname]] action successful.
-
-fckland.ljimage=Insert/Edit Image
-
-fcklang.cutcontents=Enter your cut contents here.
-
-fcklang.cutprompt=Cut link text?
-
-fcklang.embedcontents=Add media from other websites by copying and pasting their embed code here.
-
-fcklang.embedprompt=Insert Embedded Content
-
-fcklang.invalidchars=Invalid characters in account name
-
-fcklang.ljcut=Cut
-
-fcklang.ljuser=Account
-
-fcklang.ljvideo2=Embed Media
-
-fcklang.readmore=Read more...
-
-fcklang.userprompt=Enter an account name
-
-fcklang.userprompt.site=External Site (optional)
-
-fcklang.userprompt.user=Username
 
 Help=Help
 
@@ -2861,7 +2837,8 @@ If posting to a community, include the community name in the to address.
   To: [[comm]]
 
 Journal options are configured by using headers at the top of the message body, separated by a blank line from the rest of the message body.  Available headers:
-  post-icon (or post-userpic): icon keywords
+  post-icon (or post-userpic): icon keyword, or "random" (unless it matches your keyword)
+  post-slug: a custom URL slug, e.g. Paris Trip becomes paris-trip
   post-tags: tag1, tag2, tag3
   post-mood: mood name
   post-music: song name
@@ -3802,6 +3779,35 @@ The [[sitename]] Team
 
 shop.expiration.comm.3.subject=[[sitename]] Account Expiration
 
+shop.expiration.comm.checkmoneyorder.0.body<<
+Dear [[touser]],
+
+Paid time for the [[sitename]] community [[commname]] has expired. You and
+your members can still use the community, but won't have access to the
+paid account features.
+
+A check or money order payment for the community is still pending. If it
+has already been mailed, please email Accounts at [[accountsemail]]. We
+can extend the community's paid time while the payment is pending.
+
+Regards,
+The [[sitename]] Team
+.
+
+shop.expiration.comm.checkmoneyorder.3.body<<
+Dear [[touser]],
+
+Paid time for the [[sitename]] community [[commname]] will expire in
+approximately three days.
+
+A check or money order payment for the community is still pending. If it
+has already been mailed, please email Accounts at [[accountsemail]]. We
+can extend the community's paid time while the payment is pending.
+
+Regards,
+The [[sitename]] Team
+.
+
 shop.expiration.user.0.body<<
 Dear [[touser]],
 
@@ -3928,6 +3934,33 @@ The [[sitename]] Team
 .
 
 shop.expiration.user.3.subject=[[sitename]] Account Expiration
+
+shop.expiration.user.checkmoneyorder.0.body<<
+Dear [[touser]],
+
+Your paid time on [[sitename]] has expired. You can still use your
+account, but you won't have access to the paid account features.
+
+Your check or money order payment is still pending. If you've already
+mailed it, please email Accounts at [[accountsemail]]. We can extend
+your paid time while your payment is pending.
+
+Regards,
+The [[sitename]] Team
+.
+
+shop.expiration.user.checkmoneyorder.3.body<<
+Dear [[touser]],
+
+Your paid time on [[sitename]] will expire in approximately three days.
+
+Your check or money order payment is still pending. If you've already
+mailed it, please email Accounts at [[accountsemail]]. We can extend
+your paid time while your payment is pending.
+
+Regards,
+The [[sitename]] Team
+.
 
 shop.item.account.canbeadded.alreadyperm=[[user]] has a Seed Account, so they cannot receive any additional paid time.
 
@@ -4789,11 +4822,17 @@ widget.createaccount.error.password.likename=Password must not be similar to you
 
 widget.createaccount.error.password.likeusername=Password must not be similar to your username.
 
+widget.createaccount.error.password.maxlength=Password must not be longer than [[maxlength]] characters.
+
+widget.createaccount.error.password.minlength=Your password must be at least [[minlength]] characters for security reasons.
+
 widget.createaccount.error.password.needsmoreuniquechars=Your password must contain at least 4 unique characters.
 
 widget.createaccount.error.password.needsnonletter=Your password must contain at least one non-letter character (a digit or symbol).
 
 widget.createaccount.error.password.nomatch=Your passwords don't match.
+
+widget.createaccount.error.password.nonletterrequired=Your password must contain at least one non-letter character, such as a digit, symbol, or internal space.
 
 widget.createaccount.error.password.toolong=Password must not be longer than 30 characters.
 

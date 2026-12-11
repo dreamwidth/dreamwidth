@@ -398,6 +398,16 @@
       "min_count": 1,
       "max_count": 1,
       "target_cpu": 50
+    },
+    "css-cleaner": {
+      "cpu": 256,
+      "memory": 512,
+      "category": "misc",
+      "spot": true,
+      "min_count": 1,
+      "max_count": 1,
+      "target_cpu": 50,
+      "image": "ghcr.io/dreamwidth/dw-css-cleaner"
     }
   }
 }

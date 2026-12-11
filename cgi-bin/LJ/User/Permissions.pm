@@ -1073,24 +1073,19 @@ sub profile_email {
     return $u->prop('opt_profileemail');
 }
 
+# some props have accessors which do crazy things, if so they need
+# to be redirected from prop, which only loads raw values
+my %PROP_ACCESSORS = map { $_ => 1 }
+    qw(opt_sharebday opt_showbday opt_showlocation opt_showmutualfriends
+    view_control_strip show_control_strip opt_ctxpopup opt_embedplaceholders
+    esn_inbox_default_expand comment_editor entry_editor2);
+
 # instance method:  returns userprop for a user.  currently from cache with no
 # way yet to force master.
 sub prop {
     my ( $u, $prop ) = @_;
 
-    # some props have accessors which do crazy things, if so they need
-    # to be redirected from this method, which only loads raw values
-    if (
-        {
-            map { $_ => 1 }
-                qw(opt_sharebday opt_showbday opt_showlocation opt_showmutualfriends
-                view_control_strip show_control_strip opt_ctxpopup opt_embedplaceholders
-                esn_inbox_default_expand comment_editor entry_editor2)
-        }->{$prop}
-        )
-    {
-        return $u->$prop;
-    }
+    return $u->$prop if $PROP_ACCESSORS{$prop};
 
     return $u->raw_prop($prop);
 }

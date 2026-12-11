@@ -1,22 +1,21 @@
 /*!
- * jQuery UI Tooltip 1.9.0
- * http://jqueryui.com
+ * jQuery UI Tooltip 1.14.2
+ * https://jqueryui.com
  *
- * Copyright 2012 jQuery Foundation and other contributors
+ * Copyright OpenJS Foundation and other contributors
  * Released under the MIT license.
- * http://jquery.org/license
+ * https://jquery.org/license
+ *
+ * https://api.jqueryui.com/tooltip/#theming
  */
 .ui-tooltip {
-	padding:8px;
-	position:absolute;
-	z-index:9999;
-	-o-box-shadow: 0 0 5px #aaa;
-	-moz-box-shadow: 0 0 5px #aaa;
-	-webkit-box-shadow: 0 0 5px #aaa;
+	padding: 8px;
+	position: absolute;
+	z-index: 9999;
+	/* Dreamwidth: no max-width, so popups and messages size to their content;
+	   the shadow lives here because not every page loads a jQuery UI theme */
 	box-shadow: 0 0 5px #aaa;
 }
-/* Fades and background-images don't work well together in IE6, drop the image */
-* html .ui-tooltip {
-	background-image: none;
+body .ui-tooltip {
+	border-width: 2px;
 }
-body .ui-tooltip { border-width:2px; }

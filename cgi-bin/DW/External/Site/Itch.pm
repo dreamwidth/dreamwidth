@@ -61,7 +61,7 @@ sub badge_image {
         unless $u && ref $u eq 'DW::External::User';
 
     return {
-        url    => "https://itch.io/favicon.ico",
+        url    => "$LJ::IMGPREFIX/profile_icons/itch.png",
         width  => 16,
         height => 16,
     };

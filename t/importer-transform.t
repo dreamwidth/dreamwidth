@@ -189,10 +189,18 @@ my $host = 'remote.example';
         'private', 'as does one that is not a map' );
 }
 
+# security: getevents leaves security out for public entries
+{
+    is_deeply(
+        map_security( allowmask => undef, groupmap => { 1 => 2 } ),
+        { security => 'public', allowmask => 0, warnings => [], dropped => [] },
+        'no security is public, without a warning'
+    );
+}
+
 # security: garbage fails closed
 {
     foreach my $case (
-        [ 'no security',         undef,     1 ],
         [ 'an empty security',   '',        1 ],
         [ 'an unknown security', 'friends', 1 ],
         [ 'a number',            7,         1 ],
@@ -217,9 +225,6 @@ my $host = 'remote.example';
     my $got = map_security( security => 'usemask', allowmask => undef, groupmap => { 1 => 2 } );
     is( $got->{security}, 'private', 'a missing mask is an empty access list' );
     is_deeply( $got->{warnings}, [], 'which is not worth a warning' );
-
-    $got = map_security();
-    is( $got->{security}, 'private', 'no arguments at all fail closed' );
 }
 
 done_testing();

@@ -61,7 +61,7 @@ sub badge_image {
         unless $u && ref $u eq 'DW::External::User';
 
     return {
-        url    => "https://substackcdn.com/icons/substack/favicon.ico",
+        url    => "$LJ::IMGPREFIX/profile_icons/substack.png",
         width  => 16,
         height => 16,
     };

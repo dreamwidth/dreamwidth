@@ -1,7 +1,10 @@
 # A small LiveJournal-compatible site for the importer tests: what its XML-RPC interface
 # answers for the account 'someone'. The pages and the comment export are in the XML files
 # beside this one. Group 1 ("Family") is the only friend group, so a group-locked entry
-# that mentions group 2 can't be mapped.
+# that mentions group 2 can't be mapped. Like LiveJournal, public entries carry no security.
+
+use strict;
+
 {
     username => 'someone',
     hostname => 'livejournal.com',
@@ -21,8 +24,6 @@
             itemid    => 1,
             anum      => 7,
             subject   => 'A public entry',
-            security  => 'public',
-            allowmask => 0,
             event     => 'Hello <lj user="friend"> and welcome',
             eventtime => '2009-03-01 10:00:00',
             logtime   => '2009-03-01 10:00:05',
@@ -76,8 +77,6 @@
             itemid    => 6,
             anum      => 17,
             subject   => 'Crossposted from here',
-            security  => 'public',
-            allowmask => 0,
             event     => 'We posted this to them',
             eventtime => '2009-03-06 10:00:00',
             logtime   => '2009-03-06 10:00:05',

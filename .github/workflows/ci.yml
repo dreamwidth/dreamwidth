@@ -6,6 +6,11 @@ on:
     branches:
       - main
 
+# CI only reads the code it tests. Without this it inherits the repository's default token, which
+# can write, and a PR from a branch in this repository would run its code with that token.
+permissions:
+  contents: read
+
 jobs:
   test:
     if: github.repository == 'dreamwidth/dreamwidth'
@@ -46,7 +51,7 @@ jobs:
               deps=unchanged
             fi
             perl_files=$(echo "$changed" | grep -E '\.(pl|pm|t)$' \
-              | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+              | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done)
           fi
 
           echo "deps=$deps" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,20 @@
+type: array
+description: Every folder, in display order.
+items:
+  type: object
+  required:
+    - id
+    - title
+  properties:
+    id:
+      type: string
+    title:
+      type: string
+    parent:
+      type: string
+    unread_count:
+      type: integer
+      minimum: 0
+    total_count:
+      type: integer
+      minimum: 0

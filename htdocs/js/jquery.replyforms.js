@@ -54,8 +54,14 @@ jQuery(function($) {
         }
         showHelp = false;
 
-        var element = text.search(/\n/) == -1 ? 'q' : 'blockquote';
         var quoteTarget = commentText[0];
+        // The rich text editor adds the quote itself, as text.
+        if (window.DWEditor && DWEditor.isActive(quoteTarget.id)) {
+            DWEditor.appendQuote(quoteTarget.id, text);
+            return;
+        }
+
+        var element = text.search(/\n/) == -1 ? 'q' : 'blockquote';
         quoteTarget.focus();
         quoteTarget.value = quoteTarget.value + "<" + element + ">" + text + "</" + element + ">";
         quoteTarget.caretPos = quoteTarget.value;
@@ -64,6 +70,9 @@ jQuery(function($) {
 
     // Stop form submission (and any other submit handlers) if the comment text is too long
     commentForm.submit(function(e) {
+        // The rich text editor writes to the textarea after a pause in typing;
+        // measure what's there now.
+        if (window.DWEditor) DWEditor.flush(commentText.attr('id'));
         var length = commentText.val().length;
         if (length > maxLength) {
             alert('Sorry, but your comment of ' + length + ' characters exceeds the maximum character length of ' + maxLength + '.  Please try shortening it and then post again.');

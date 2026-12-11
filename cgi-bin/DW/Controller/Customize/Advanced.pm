@@ -976,10 +976,12 @@ s/^Compile error: line (\d+), column (\d+)/Compile error: <a href="javascript:mo
     # Only use the layer name if there is one and it's more than just whitespace
     my $title = "[$type] ";
     $title .= $name && $name =~ /[^\s]/ ? "$name [\#$id]" : "Layer \#$id";
-    $vars->{build}  = "Loaded layer $id.";
-    $vars->{title}  = $title;
-    $vars->{s2code} = $s2code;
-    $vars->{authas} = $u->user ne $remote->user ? "?authas=" . $u->user : "";
+    $vars->{build}         = "Loaded layer $id.";
+    $vars->{title}         = $title;
+    $vars->{s2code}        = $s2code;
+    $vars->{authas}        = $u->user ne $remote->user ? "?authas=" . $u->user : "";
+    $vars->{is_dev_server} = $LJ::IS_DEV_SERVER;
+    $vars->{res_url}       = \&LJ::res_url;
 
     return DW::Template->render_template( 'customize/advanced/layeredit.tt',
         $vars, { no_sitescheme => 1 } );

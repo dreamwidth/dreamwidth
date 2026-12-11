@@ -197,6 +197,20 @@ function Page::print() {
 
 function print_stylesheet () {
     var string medium_media_query = generate_medium_media_query();
+    var string small_media_query = generate_small_media_query();
+
+    var string mobile_responsive_indent_css = "";
+    if ($*comment_indent_style == "responsive") {
+        $mobile_responsive_indent_css = """
+    .comment-thread.comment-depth-indent-desktop {
+        margin-left: 0;
+    }
+
+    .comment-thread.comment-depth-indent-mobile:not(.comment-depth-1) {
+        margin-left: min(10px, 70px / max(1, var(--comment-indent-limit-mobile) - 1));
+    }
+""";
+    }
 
     var string blockquote_background = generate_background_css ($*image_blockquote_background_url, $*image_blockquote_background_repeat, $*image_blockquote_background_position, new Color);
 
@@ -1144,6 +1158,49 @@ ul.userlite-interaction-links li {
     }
 
 $userpic_css
+
+@media $small_media_query {
+    #canvas {
+        margin-inline: 0;
+        padding-inline: 8px;
+    }
+
+    .comment-wrapper {
+        min-width: 0;
+    }
+
+    .comment-thread > .dwexpcomment[style*="margin-left:"] {
+        margin-left: min(calc((var(--comment-depth) - 1) * 25px), 50px, 20%) !important;
+    }
+
+    $mobile_responsive_indent_css
+
+    .entry .header,
+    .comment .header,
+    .entry .metadata,
+    .comment .metadata {
+        overflow-wrap: break-word;
+    }
+
+    .entry .datetime {
+        display: block;
+        float: none;
+    }
+
+    .entry-content,
+    .comment-content,
+    .module-content {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .entry-content,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+}
 
 """;
 }

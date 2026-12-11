@@ -434,6 +434,7 @@ function Page::print() {
 ##===============================
 
 function print_stylesheet () {
+var string small_media_query = generate_small_media_query();
 var string medium_media_query = generate_medium_media_query();
 var string large_media_query = generate_large_media_query();
 
@@ -1364,6 +1365,78 @@ table.month td {
 #content > .inner:first-child #footer .module a:visited { $footer_link_visited_colors }
 #content > .inner:first-child #footer .module a:hover { $footer_link_hover_colors }
 #content > .inner:first-child #footer .module a:active { $footer_link_active_colors }
+
+@media $small_media_query {
+    #canvas {
+        margin-inline: 0;
+        padding-inline: 8px;
+    }
+
+    /* The canvas gutter comes out of the comment's padding, so text keeps its width. */
+    .comment {
+        padding-inline: max(0px, calc(1em - 8px));
+    }
+
+    #header-content {
+        border-right: 0;
+    }
+
+    .entry .header,
+    .no-userpic .entry-poster,
+    .no-userpic .entry-content,
+    .no-userpic .entry .metadata,
+    .entry .footer,
+    .comment .header,
+    .no-userpic.full .comment .poster,
+    .no-userpic .poster-ip,
+    .no-userpic .comment-content,
+    .comment .footer,
+    .comment-pages.toppages {
+        margin-inline: 0;
+    }
+
+    .entry .header,
+    .entry .entry-title,
+    .comment .header,
+    .comment .comment-title {
+        overflow-wrap: anywhere;
+    }
+
+    .no-userpic .entry .userpic,
+    .no-userpic .comment .userpic {
+        float: none;
+    }
+
+    .comment-wrapper {
+        min-width: 0;
+    }
+
+    #canvas .module {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .entry-content,
+    .comment-content,
+    .module-content {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+
+    .entry-content img,
+    .comment-content img,
+    .module-content img {
+        max-width: 100%;
+        height: auto;
+    }
+}
 
 """;
 }

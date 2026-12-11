@@ -876,6 +876,7 @@ sub s2_context {
             # 304 return; unload non-public layers
             LJ::S2::cleanup_layers(@layers);
             $r->status_line('304 Not Modified');
+            $r->header_out_add( 'Vary', 'Accept-Encoding' );
             return undef;
         }
         else {
@@ -1921,6 +1922,20 @@ sub DateTime_tz {
         return undef unless $timezone;
     }
 
+    # Pages call this for every comment, mostly with a few zone names, so build
+    # each named zone once per request. An invalid name is remembered as undef.
+    unless ( ref $timezone ) {
+        my $name = $timezone;
+        $timezone = DW::Cache->request->memoize(
+            'datetime_tz',
+            $name,
+            sub {
+                eval { DateTime::TimeZone->new( name => $name ) }
+            }
+        );
+        return undef unless $timezone;
+    }
+
     my $dt = eval { DateTime->from_epoch( epoch => $epoch, time_zone => $timezone, ); };
     return undef unless $dt;
 
@@ -2404,18 +2419,35 @@ sub Page {
         $tz_remote = $tz ? eval { DateTime::TimeZone->new( name => $tz ); } : undef;
     }
 
+    # Copy the style's custom text into empty userprops, but only write when
+    # that changes the stored value: this runs on every journal view.
+    # set_prop deletes a false value, so '0' would be stored as nothing.
+    my $copy_customtext = sub {
+        my ( $prop, $value ) = @_;
+        my $stored = $u->prop($prop) // '';
+        return $u->set_prop( $prop, $value ) unless $stored eq ( $value || '' );
+
+        # a prop read from memcache can be '' where set_prop leaves undef, and
+        # S2 code can tell the two apart (size of '' is 0)
+        $u->{$prop} = undef if $stored eq '';
+    };
     unless ( $u->prop('customtext_content') ) {
-        $u->set_prop( 'customtext_content',
-            $opts->{ctx}->[S2::PROPS]->{text_module_customtext_content} );
+        $copy_customtext->(
+            'customtext_content', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_content}
+        );
     }
     unless ( $u->prop('customtext_url') ) {
-        $u->set_prop( 'customtext_url', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_url} );
+        $copy_customtext->(
+            'customtext_url', $opts->{ctx}->[S2::PROPS]->{text_module_customtext_url}
+        );
     }
     if (   !defined $u->prop('customtext_title')
         || $u->prop('customtext_title') eq ''
         || $u->prop('customtext_title') eq "Custom Text" )
     {
-        $u->set_prop( 'customtext_title', $opts->{ctx}->[S2::PROPS]->{text_module_customtext} );
+        $copy_customtext->(
+            'customtext_title', $opts->{ctx}->[S2::PROPS]->{text_module_customtext}
+        );
     }
 
     my $r = DW::Request->get;

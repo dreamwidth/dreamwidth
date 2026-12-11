@@ -47,9 +47,8 @@ sub badge_image {
     croak 'need a DW::External::User'
         unless $u && ref $u eq 'DW::External::User';
 
-    # for lack of anything better, let's use the favicon
     return {
-        url    => "https://web-cdn.bsky.app/static/favicon-16x16.png",
+        url    => "$LJ::IMGPREFIX/profile_icons/bsky.png",
         width  => 16,
         height => 16,
     };

@@ -126,7 +126,7 @@
     display: grid;
     grid:
       "checkbox message time" auto
-      / 2em 1fr 8.5em;
+      / 2em 1fr auto;
     padding: 5px;
   }
 }
@@ -241,6 +241,8 @@
 #inbox_messages {
   grid-area: messages;
   width: 100%;
+  // Grid items don't shrink below their content's width by default.
+  min-width: 0;
 }
 
 .actions {
@@ -269,10 +271,32 @@
   margin-right: 0.5em;
 }
 
+.abs_time {
+  white-space: nowrap;
+}
+
 .item {
   grid-area: message;
+  min-width: 0;
   overflow-wrap: anywhere;
   word-break: normal;
+}
+
+// Content that is still too wide (tables, expanded or exempt images) scrolls
+// inside its notification instead of widening the page.
+.InboxItem_Content {
+  overflow-x: auto;
+
+  // Keep table columns readable and let the table scroll, rather than
+  // inheriting .item's "anywhere" and wrapping one letter per line.
+  table {
+    overflow-wrap: break-word;
+  }
+
+  video {
+    max-width: 100%;
+    height: auto;
+  }
 }
 
 .inbox_collapse {
@@ -293,6 +317,20 @@
 
 #metainfo {
   grid-column-end: span 2;
+}
+
+#compose #msg_body {
+  resize: both;
+
+  // Let the message box grow into the margins, as the entry editor does.
+  @media #{$medium-up} {
+    max-width: none;
+  }
+
+  // Leave room for a mouse drag within the form on narrow screens.
+  @media #{$small-only} and (any-pointer: fine) {
+    width: 90%;
+  }
 }
 
 #compose_header_fields label,
@@ -331,6 +369,12 @@
 
 .inbox_item_row {
   border-width: 1px 0 0 0;
+
+  // Keep selection visible around expanded notifications with their own background.
+  &.selected-msg {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
 }
 
 .inbox_item_row:first-of-type{

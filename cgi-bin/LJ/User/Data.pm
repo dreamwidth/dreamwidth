@@ -544,43 +544,16 @@ sub _load_user_raw {
     my ( $db, $key, $vals, $hook ) = @_;
     $hook ||= sub { };
     $vals = [$vals] unless ref $vals eq "ARRAY";
-
-    my $use_isam;
-    unless ( $LJ::CACHE_NO_ISAM{user} || scalar(@$vals) > 10 ) {
-        eval { $db->do("HANDLER user OPEN"); };
-        if ( $@ || $db->err ) {
-            $LJ::CACHE_NO_ISAM{user} = 1;
-        }
-        else {
-            $use_isam = 1;
-        }
-    }
+    return undef unless @$vals;
 
     my $last;
-
-    if ($use_isam) {
-        $key = "PRIMARY" if $key eq "userid";
-        foreach my $v (@$vals) {
-            my $sth = $db->prepare("HANDLER user READ `$key` = (?) LIMIT 1");
-            $sth->execute($v);
-            my $row = $sth->fetchrow_hashref;
-            if ($row) {
-                my $u = LJ::User->new_from_row($row);
-                $hook->($u);
-                $last = $u;
-            }
-        }
-        $db->do("HANDLER user close");
-    }
-    else {
-        my $in  = join( ", ", map { $db->quote($_) } @$vals );
-        my $sth = $db->prepare("SELECT * FROM user WHERE $key IN ($in)");
-        $sth->execute;
-        while ( my $row = $sth->fetchrow_hashref ) {
-            my $u = LJ::User->new_from_row($row);
-            $hook->($u);
-            $last = $u;
-        }
+    my $in  = join( ", ", map { $db->quote($_) } @$vals );
+    my $sth = $db->prepare("SELECT * FROM user WHERE $key IN ($in)");
+    $sth->execute;
+    while ( my $row = $sth->fetchrow_hashref ) {
+        my $u = LJ::User->new_from_row($row);
+        $hook->($u);
+        $last = $u;
     }
 
     return $last;

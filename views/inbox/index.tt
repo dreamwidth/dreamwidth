@@ -13,7 +13,7 @@
 [%- sections.head = BLOCK %]
     <noscript>
     <style type="text/css">
-        .action_button.no-js {display: inline-block !important;}
+        .action_button.no-js:not([data-action="delete_all"]) {display: inline-block !important;}
     </style>
     </noscript>
 [% END %]
@@ -24,9 +24,9 @@
     <div class="actions">
         <button name='mark_read' value='mark_read' class ='large action_button show_unread no-js' data-action='mark_read'>[% dw.ml('widget.inbox.menu.mark_read.btn') %]</button>
         <button name='mark_unread' value='mark_unread' class='large action_button show_read no-js' data-action='mark_unread'>[% dw.ml('widget.inbox.menu.mark_unread.btn') %]</button>
-        <button name='delete' value='delete' class='large action_button show_read show_unread no-js fi-icon--decorative' data-action='delete'><span class="fi-icon fi-trash" aria-hidden="true"></span> [% dw.ml('.menu.delete.btn') %]</button>
         <button name='mark_all' value='mark_all' class='large action_button show_all' data-action='mark_all'>[% dw.ml(mark_all) %]</button>
-        <button name='delete_all' value='delete_all' class='large action_button show_all fi-icon--decorative' data-action='delete_all'><span class="fi-icon fi-trash" aria-hidden="true"></span> [% dw.ml(delete_all) %]</button>
+        <button name='delete' value='delete' class='large action_button fi-icon--decorative' data-action='delete'><span class="fi-icon fi-trash" aria-hidden="true"></span> [% dw.ml('.menu.delete.btn') %]</button>
+        <button type='button' class='large action_button show_all no-js fi-icon--decorative' data-action='delete_all'><span class="fi-icon fi-trash" aria-hidden="true"></span> [% dw.ml(delete_all) %]</button>
     </div>
     <div class="pages">
         [%- INCLUDE components/pagination.tt

@@ -40,9 +40,10 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 =head2 C<< DW::Importer::Queue->each_dbh( $code ) >>
 
-Calls C<$code> with a handle for each TheSchwartz database that can be reached. Returns
-how many were. The driver owns the handle, so it is kept alive while the callback runs.
-See C<all_dbhs> for when every database matters.
+Calls C<$code> with C<( $dbh, $prefix )> for each TheSchwartz database that can be
+reached, where C<$prefix> is the connection's configured table prefix (or C<''> if none).
+Returns how many were. The driver owns the handle, so it is kept alive while the callback
+runs. See C<all_dbhs> for when every database matters.
 
 =cut
 
@@ -77,8 +78,9 @@ sub all_dbhs {
             next;
         }
 
+        my $prefix = $driver->prefix // '';
         $reached++;
-        $code->($dbh);
+        $code->( $dbh, $prefix );
     }
     return ( $reached, scalar @databases );
 }
@@ -108,10 +110,10 @@ sub job_count {
     my ( $count, $failed ) = ( 0, 0 );
     my ( $reached, $configured ) = $class->all_dbhs(
         sub {
-            my ($dbh) = @_;
+            my ( $dbh, $prefix ) = @_;
 
             my $funcs = eval {
-                $dbh->selectall_arrayref( 'SELECT funcid FROM funcmap WHERE funcname = ?',
+                $dbh->selectall_arrayref( "SELECT funcid FROM ${prefix}funcmap WHERE funcname = ?",
                     undef, $def->{class} );
             };
             unless ( $funcs && !$dbh->err ) {
@@ -123,7 +125,8 @@ sub job_count {
             my $funcid = $funcs->[0]->[0];
 
             my $rows = eval {
-                $dbh->selectall_arrayref( 'SELECT arg FROM job WHERE funcid = ? AND uniqkey = ?',
+                $dbh->selectall_arrayref(
+                    "SELECT arg FROM ${prefix}job WHERE funcid = ? AND uniqkey = ?",
                     undef, $funcid, $uniqkey );
             };
             unless ( $rows && !$dbh->err ) {
@@ -150,20 +153,21 @@ sub job_count {
     return 0;
 }
 
-# Calls $code->( $dbh, $item_name, $job_row ) for each job of an import: a job of an item's
-# worker class, with the uniqkey the scheduler gives it, whose arg names this import. $job_row
-# is a hashref of the job table's columns. Returns ( $complete ), which is true only if every
-# configured database was read without error, since a job that wasn't seen could be in one that
-# wasn't.
+# Calls $code->( $dbh, $item_name, $job_row, $prefix ) for each job of an import: a job of
+# an item's worker class, with the uniqkey the scheduler gives it, whose arg names this
+# import. $job_row is a hashref of the job table's columns. Returns ( $complete ), which is
+# true only if every configured database was read without error, since a job that wasn't
+# seen could be in one that wasn't.
 sub _each_import_job {
     my ( $class, $u, $import_data_id, $code ) = @_;
 
     my $failed = 0;
     my ( $reached, $configured ) = $class->all_dbhs(
         sub {
-            my ($dbh) = @_;
+            my ( $dbh, $prefix ) = @_;
 
-            my $funcs = eval { $dbh->selectall_arrayref('SELECT funcid, funcname FROM funcmap') };
+            my $funcs =
+                eval { $dbh->selectall_arrayref("SELECT funcid, funcname FROM ${prefix}funcmap"); };
             unless ( $funcs && !$dbh->err ) {
                 $log->error( 'Unable to read a TheSchwartz funcmap: ' . ( $@ || $dbh->errstr ) );
                 $failed++;
@@ -181,7 +185,7 @@ sub _each_import_job {
             my $rows    = eval {
                 $dbh->selectall_arrayref(
                     'SELECT jobid, funcid, arg, uniqkey, insert_time, run_after, grabbed_until '
-                        . 'FROM job WHERE funcid IN ('
+                        . "FROM ${prefix}job WHERE funcid IN ("
                         . join( ',', map { '?' } @funcids ) . ')',
                     { Slice => {} },
                     @funcids
@@ -203,7 +207,7 @@ sub _each_import_job {
                     && defined $arg->{import_data_id}
                     && $arg->{import_data_id} == $import_data_id;
 
-                $code->( $dbh, $item, $row );
+                $code->( $dbh, $item, $row, $prefix );
             }
         }
     );
@@ -232,20 +236,21 @@ sub jobs_for_import {
         $u,
         $import_data_id,
         sub {
-            my ( $dbh, $item, $row ) = @_;
+            my ( $dbh, $item, $row, $prefix ) = @_;
 
             my %job = map { $_ => $row->{$_} } qw( jobid insert_time run_after grabbed_until );
             $job{running} = $row->{grabbed_until} > $now ? 1 : 0;
 
             # the details are not worth failing over; the page shows what it has
             my $failures = eval {
-                $dbh->selectrow_array( 'SELECT COUNT(*) FROM error WHERE jobid = ?',
+                $dbh->selectrow_array( "SELECT COUNT(*) FROM ${prefix}error WHERE jobid = ?",
                     undef, $row->{jobid} );
             };
             my $errors = eval {
                 $dbh->selectcol_arrayref(
-                    'SELECT message FROM error WHERE jobid = ? ORDER BY error_time DESC LIMIT 3',
-                    undef, $row->{jobid} );
+"SELECT message FROM ${prefix}error WHERE jobid = ? ORDER BY error_time DESC LIMIT 3",
+                    undef, $row->{jobid}
+                );
             };
             $job{failures} = $failures || 0;
             $job{errors}   = $errors   || [];
@@ -277,10 +282,10 @@ sub remove_idle_jobs {
         $u,
         $import_data_id,
         sub {
-            my ( $dbh, $item, $row ) = @_;
+            my ( $dbh, $item, $row, $prefix ) = @_;
 
             my $deleted = eval {
-                $dbh->do( 'DELETE FROM job WHERE jobid = ? AND grabbed_until <= ?',
+                $dbh->do( "DELETE FROM ${prefix}job WHERE jobid = ? AND grabbed_until <= ?",
                     undef, $row->{jobid}, $now );
             };
             if ( $dbh->err || !defined $deleted ) {

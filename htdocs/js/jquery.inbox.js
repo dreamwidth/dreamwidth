@@ -36,28 +36,19 @@ $('.action_button').click(function(e) {
     }
 });
 
-$("#inbox_messages").on("click", ".item_expand_action", function(e) {
-    var qid = $(this).data('qid');
-    var child = $(this).children();
-    var item = $("#inbox_item_" + qid);
+// Show or hide message bodies, keeping each one's arrow in step
+function set_expanded(items, expanded) {
+    items.toggleClass('inbox_expand', expanded).toggleClass('inbox_collapse', !expanded);
+    items.siblings('.InboxItem_Controls').find('img.item_expand').attr({
+        'src': expanded ? '/img/expand.gif' : '/img/collapse.gif',
+        'alt': expanded ? 'Collapse' : 'Expand',
+        'title': expanded ? 'Collapse' : 'Expand'
+    });
+}
 
-    if (item.hasClass('inbox_collapse')) {
-        item.removeClass('inbox_collapse');
-        item.addClass('inbox_expand');
-        child.attr({
-            'src': '/img/expand.gif',
-            'alt': 'Collapse',
-            'title': 'Collapse'
-        });
-    } else {
-        item.removeClass('inbox_expand');
-        item.addClass('inbox_collapse');
-        child.attr({
-            'src': '/img/collapse.gif',
-            'alt': 'Expand',
-            'title': 'Expand'
-        });
-    }
+$("#inbox_messages").on("click", ".item_expand_action", function(e) {
+    var item = $("#inbox_item_" + $(this).data('qid'));
+    set_expanded(item, item.hasClass('inbox_collapse'));
     e.preventDefault();
     e.stopPropagation();
 });
@@ -69,14 +60,15 @@ $("#inbox_messages").on("click", ".item_bookmark_action", function(e) {
 });
 
 $("#inbox_messages").on("click", ".inbox_item_row", function(e) {
-    let checkbox = $(e.currentTarget).find('.item_checkbox');
-
-    // Don't fire if the item clicked on was the checkbox (otherwise the change will trigger twice)
-    // Don't fire on link clicks
-    if (!$(e.target).hasClass('item_checkbox') && e.target.tagName != "A") {
-        checkbox.prop("checked", !checkbox.is(':checked'));
-        checkbox.trigger('change');
+    var $target = $(e.target);
+    // These clicks have their own actions, including zooming notification images.
+    if ($target.closest('.item_checkbox, a').length || $target.is('.InboxItem_Content .Body img')) {
+        return;
     }
+
+    var $checkbox = $(e.currentTarget).find('.item_checkbox');
+    $checkbox.prop("checked", !$checkbox.is(':checked'));
+    $checkbox.trigger('change');
 });
 
 
@@ -130,6 +122,11 @@ function mark_items(e, action, qid, func) {
         'itemid': itemid
     }
 
+    // The click handler only calls this for Delete All after confirmation.
+    if (action == 'delete_all') {
+        postData.confirm_delete_all = 1;
+    }
+
     $.ajax({
         type: "POST",
         url: "/__rpc_inbox_actions",
@@ -145,13 +142,7 @@ function mark_items(e, action, qid, func) {
                         $(".pagination").html(data.success.pages);
           
                         collapsed.forEach(function(id) {
-                            var arrow = $("#" + id).siblings('.InboxItem_Controls').find('img.item_expand');
-                            arrow.attr({
-                                'src': '/img/collapse.gif',
-                                'alt': 'Expand',
-                                'title': 'Expand'
-                            });
-                            $("#" + id).addClass('inbox_collapse');
+                            set_expanded($("#" + id), false);
                         });
                         // We've reloaded the view, so set the select-all checkbox to unchecked.
                         $('.check_all').prop("checked", false);
@@ -159,7 +150,7 @@ function mark_items(e, action, qid, func) {
                     case 'mark_unread':
                         item_qids.forEach(function(qid) {
                             var item = $(`div[data-qid=${qid}]`);
-                            item.addClass('inbox_expand').removeClass('inbox_collapse');
+                            set_expanded(item, true);
                             item.parents(".inbox_item_row").addClass('item_unread').removeClass('item_read');
                             $(`#Title_${qid}`).addClass('unread').removeClass('read');
     
@@ -168,14 +159,14 @@ function mark_items(e, action, qid, func) {
                     case 'mark_read':
                         item_qids.forEach(function(qid) {
                             var item = $(`div[data-qid=${qid}]`);
-                            item.addClass('inbox_collapse').removeClass('inbox_expand');
+                            set_expanded(item, false);
                             item.parents(".inbox_item_row").addClass('item_read').removeClass('item_unread');
                             $(`#Title_${qid}`).addClass('read').removeClass('unread');
     
                         });
                         break;
                     case 'mark_all':
-                        $('.InboxItem_Content').addClass('inbox_collapse').removeClass('inbox_expand');
+                        set_expanded($('.InboxItem_Content'), false);
                         $(".inbox_item_row").addClass('item_read').removeClass('item_unread');
                         $('.item span.unread').addClass('read').removeClass('unread');
                         break;
@@ -207,14 +198,16 @@ function mark_items(e, action, qid, func) {
 
                 // Steps we do no matter what
                 
-                // Navbar unread count
+                // Navbar unread count, absent if nothing was unread at page load
                 let unread = $("#Inbox_Unread_Count, #Inbox_Unread_Count_Menu");
-                if (!unread.length) return;
                 let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
-                unread[0].innerHTML = unread_count;
+                unread.text(unread_count);
 
-                // Update folder info
-                $("#inbox_folders").html(data.success.folders);
+                // Refresh counts without replacing the folder controls or Refresh link.
+                $(data.success.folders).find('.unread_count').each(function() {
+                    let folder = document.getElementById(this.parentElement.id);
+                    $(folder).children('.unread_count').text(this.textContent);
+                });
 
                 // reset buttons
                 check_selected();
@@ -275,6 +268,8 @@ function none_selected() {
     $('.show_read').addClass('show-on-focus');
     $('.show_unread').addClass('show-on-focus');
     $('.show_all').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', true);
+    $('.action_button[data-action=delete_all]').prop('disabled', false);
 }
 
 // Unread msgs selected - show 'Delete Selected' and 'Mark selected read' buttons
@@ -283,6 +278,8 @@ function unread_selected() {
     $('.show_all').addClass('show-on-focus');
     $('.show_read').addClass('show-on-focus');
     $('.show_unread').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', false);
+    $('.action_button[data-action=delete_all]').prop('disabled', true);
 }
 
 // Only read msgs selected - show 'Delete Selected' and 'Mark selected unread' buttons
@@ -290,6 +287,8 @@ function read_selected() {
     $('.show_all').addClass('show-on-focus');
     $('.show_unread').addClass('show-on-focus');
     $('.show_read').removeClass('show-on-focus');
+    $('.action_button[data-action=delete]').prop('disabled', false);
+    $('.action_button[data-action=delete_all]').prop('disabled', true);
 }
 
 function check_selected() {

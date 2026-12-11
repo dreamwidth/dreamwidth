@@ -29,6 +29,7 @@ use DW::Captcha;
 use DW::EmailPost::Comment;
 use DW::Formats;
 use DW::Locker;
+use DW::RichText;
 use Time::HiRes ();
 use LJ::Utils;
 use LJ::Comment;
@@ -648,12 +649,15 @@ sub get_talk_data {
 
     my $memkey  = [ $u->{'userid'}, "talk2:$u->{'userid'}:$nodetype:$nodeid" ];
     my $lockkey = $memkey->[1];
-    my $packed  = LJ::MemCache::get($memkey);
 
     # we check the replycount in memcache, the value we count, and then fix it up
     # if it seems necessary.
     my $rp_memkey = $nodetype eq "L" ? [ $u->{'userid'}, "rp:$u->{'userid'}:$nodeid" ] : undef;
-    my $rp_count = $rp_memkey ? LJ::MemCache::get($rp_memkey) : 0;
+
+    # both keys hash on the journal's userid, so fetch them in one request
+    my $mem      = LJ::MemCache::get_multi( $memkey, $rp_memkey // () ) || {};
+    my $packed   = $mem->{ $memkey->[1] };
+    my $rp_count = $rp_memkey ? $mem->{ $rp_memkey->[1] } : 0;
     $rp_count ||=
         0;   # avoid warnings, FIXME how can LJ::MemCache::get return undef or sg that is not undef?
 
@@ -772,7 +776,8 @@ sub get_talk_data {
             $r->{'talkid'},        $r->{'parenttalkid'}, $r->{'posterid'},
             $r->{'datepost_unix'}, ord( $r->{'state'} ) );
 
-        $rp_ourcount++ if $r->{'state'} eq "A";
+        # comments are counted if they're 'A'pproved or 'F'rozen
+        $rp_ourcount++ if $r->{'state'} eq "A" || $r->{'state'} eq "F";
     }
     LJ::MemCache::set( $memkey, $memval );
     $lock->release;    # release before the separately-locked replycount fixup
@@ -848,6 +853,7 @@ sub fixup_logitem_replycount {
 # noteid: the jitemid for log.
 # opts keys:
 #   thread -- jtalkid to thread from ($init->{'thread'} or $GET{'thread'} >> 8)
+#   require_thread -- report an unavailable thread instead of loading the whole page
 #   page -- $GET{'page'}
 #   view -- $GET{'view'} (picks page containing view's ditemid)
 #   flat -- boolean:  if set, threading isn't done, and it's just a flat chrono view
@@ -858,6 +864,7 @@ sub fixup_logitem_replycount {
 #   out_error -- set by us if there's an error code:
 #        nodb:  database unavailable
 #        noposts:  no posts to load
+#        unavailable_thread: the requested thread is missing or hidden
 #   out_pages:  number of pages
 #   out_page:  page number being viewed
 #   out_itemfirst:  first comment number on page (1-based, not db numbers)
@@ -911,9 +918,44 @@ sub load_comments {
 
     my $uposterid = $opts->{'up'} ? $opts->{'up'}->{'userid'} : 0;
 
+    # the loop below checks each commenter for suspension and journal management,
+    # so load every commenter on the entry at once instead of one at a time
+    my $posters = {};
+    unless ($viewall) {
+        my %posterids = map { $_->{posterid} => 1 } grep { $_->{posterid} } values %$posts;
+        $posters = LJ::load_userids( keys %posterids ) if %posterids;
+
+        # LJ::load_userid falls back to the global primary if a reader misses
+        # when memcached is disabled; retry unresolved nonzero poster ids on
+        # the primary so suspension checks are not skipped.
+        unless ( @LJ::MEMCACHE_SERVERS || $LJ::_PRAGMA_FORCE_MASTER ) {
+            my @missing = grep { !$posters->{$_} } keys %posterids;
+            if (@missing) {
+                local $LJ::_PRAGMA_FORCE_MASTER = 1;
+                my $retried = LJ::load_userids(@missing);
+                $posters->{$_} = $retried->{$_} foreach keys %$retried;
+            }
+        }
+    }
+
+    my %filtermap = (
+        screened => sub { return $_[0] eq 'S' },
+        frozen   => sub { return $_[0] eq 'F' },
+        visible  => sub {
+            my ( $state, $poster ) = @_;
+            return 0 if $state eq 'S';
+            return 0 if $poster && $poster->is_suspended;
+
+            # no need to check if deleted, because $should_show does that for us
+
+            return 1;
+        },
+    );
+    my $filter = $opts->{filter} ? $filtermap{ $opts->{filter} } : undef;
+
     my $post_count = 0;
     {
-        my %showable_children;                              # $id -> $count
+        my %showable_children;    # $id -> $count
 
         foreach my $post ( sort { $b->{'talkid'} <=> $a->{'talkid'} } values %$posts ) {
 
@@ -931,22 +973,8 @@ sub load_comments {
             unless ($viewall) {
 
                 # first check to see if a filter has been requested
-                my $poster    = LJ::load_userid( $post->{posterid} );
-                my %filtermap = (
-                    screened => sub { return $state eq 'S' },
-                    frozen   => sub { return $state eq 'F' },
-                    visible  => sub {
-                        return 0 if $state eq 'S';
-                        return 0 if $poster && $poster->is_suspended;
-
-                        # no need to check if deleted, because $should_show does that for us
-
-                        return 1;
-                    },
-                );
-                if ( $should_show && $opts->{filter} && exists $filtermap{ $opts->{filter} } ) {
-                    $should_show = $filtermap{ $opts->{filter} }->();
-                }
+                my $poster = $posters->{ $post->{posterid} };
+                $should_show = $filter->( $state, $poster ) if $should_show && $filter;
 
                 # can view if not screened, or if screened and some conditions apply
                 my $screened_hidden = $state eq "S" && !(
@@ -1076,10 +1104,15 @@ sub load_comments {
         }
     }
 
-    # with a wrong thread number, silently default to the whole page; a hidden
-    # comment must be indistinguishable from a missing one
+    # A hidden comment must be indistinguishable from a missing one.
     my $thread = $opts->{'thread'} + 0;
-    $thread = 0 unless $posts->{$thread} && !$posts->{$thread}->{_hidden};
+    unless ( $posts->{$thread} && !$posts->{$thread}->{_hidden} ) {
+        if ( $opts->{require_thread} ) {
+            $opts->{out_error} = 'unavailable_thread';
+            return;
+        }
+        $thread = 0;
+    }
 
     if ( $thread && defined $opts->{destination_thread} ) {
         my $destination = $opts->{destination_thread};
@@ -1207,8 +1240,9 @@ sub load_comments {
     my @ids_to_preload = @posts_to_load;
     push @ids_to_preload, @subjects_to_load;
     my @to_preload = ();
+    my %preloaded;    # jtalkid -> LJ::Comment
     foreach my $jtalkid (@ids_to_preload) {
-        push @to_preload, LJ::Comment->new( $u, jtalkid => $jtalkid );
+        push @to_preload, $preloaded{$jtalkid} = LJ::Comment->new( $u, jtalkid => $jtalkid );
     }
     LJ::Comment->preload_props( $u, @to_preload );
 
@@ -1236,14 +1270,12 @@ sub load_comments {
         $users_to_load{ $posts->{$talkid}->{'posterid'} } ||= 0.5;    # only care about username
     }
 
-    # load meta-data
-    {
-        my %props;
-        LJ::load_talk_props2( $u->{'userid'}, \@posts_to_load, \%props );
-        foreach ( keys %props ) {
-            next unless $posts->{$_}->{'_show'};
-            $posts->{$_}->{'props'} = $props{$_};
-        }
+    # load meta-data, reusing the props preloaded above; copy them so that
+    # changes to the page data do not reach the comment singletons
+    foreach my $talkid (@posts_to_load) {
+        next unless $posts->{$talkid}->{'_show'};
+        my $props = $preloaded{$talkid}->props;
+        $posts->{$talkid}->{'props'} = {%$props} if %$props;
     }
 
     foreach (@posts_to_load) {
@@ -1278,6 +1310,11 @@ sub load_comments {
 
         # optionally load userpics
         if ( ref( $opts->{userpicref} ) eq "HASH" ) {
+
+            # fetch the icon keywords of all posters at once, not one by one
+            LJ::User->preload_userpic_info(
+                [ map { $opts->{userref}->{ $posts->{$_}->{posterid} } } @posts_to_load ] );
+
             my @load_pic;
             foreach my $talkid (@posts_to_load) {
                 my $post = $posts->{$talkid};
@@ -1450,6 +1487,8 @@ sub talkform {
     # do_captcha:  optional toggle for creating a captcha challenge
     # captcha_journal_setting: server-derived journal policy on a redisplayed challenge
     # errors:      optional arrayref of errors to display, so user can fix
+    # foreign_draft: true if form holds a submission this browser may not have
+    #              made (no good form auth), which mustn't be rendered unasked
 
    # Refresher course on IDs:
    # Entries and comments have real and "display" ids. This is for reader comfort, not for security.
@@ -1466,13 +1505,10 @@ sub talkform {
 
     my $remote = LJ::get_remote();
 
+    # Nothing about the comment being edited is looked up here: editid is only
+    # what was asked for. The reply page puts what the form needs in $form, once
+    # it knows this viewer may edit that comment.
     my $editid = $form->{editid} || 0;
-    my $comment;
-
-    if ($editid) {
-        $comment = LJ::Comment->new( $journalu, dtalkid => $editid );
-        return "Cannot load comment information." unless $comment;
-    }
 
     # A few early exit conditions, before we bother with all this other work:
     # make sure journal isn't locked
@@ -1506,7 +1542,13 @@ sub talkform {
     my $editors = DW::Formats::select_items(
         current   => $form->{prop_editor},
         preferred => $remote ? $remote->prop('comment_editor') : '',
+        comment   => 1,
     );
+
+    # Rich text would load the draft's images as soon as the page does. Raw HTML
+    # posts the same, and shows it as the text it is.
+    $editors->{selected} = 'html_raw0'
+        if $opts->{foreign_draft} && $editors->{selected} eq 'rte1';
 
     my $screening = LJ::Talk::screening_level( $journalu, $opts->{ditemid} >> 8 ) // '';
 
@@ -1542,6 +1584,7 @@ sub talkform {
         create_link          => '',
         subjecticon_ids      => \@subjecticon_ids,
         editors              => $editors,
+        rte_config           => DW::RichText::comment_config($remote),
 
         foundation_beta => !LJ::BetaFeatures->user_in_beta( $remote => "nos2foundation" ),
 
@@ -1550,7 +1593,7 @@ sub talkform {
 
         comment => {
             editid      => $editid,
-            editreason  => $form->{editreason} // ( $comment ? $comment->edit_reason : '' ),
+            editreason  => $form->{editreason},
             oidurl      => $form->{oidurl},
             oiddo_login => $form->{oiddo_login},
             user        => $form->{userpost},
@@ -1808,7 +1851,9 @@ sub init_iconbrowser_js {
         'stc/jquery/jquery.ui.core.css',
 
         # for the formatting of the icon selector popup
+        'js/jquery/jquery.ui.button.js',
         'js/jquery/jquery.ui.dialog.js',
+        'stc/jquery/jquery.ui.button.css',
         'stc/jquery/jquery.ui.dialog.css',
 
         # logic for the icon selector
@@ -1863,10 +1908,12 @@ sub init_s2journal_js {
 
     # load for everywhere that displays entry and/or comment text.
     # quick-reply.css is for both reply forms. (TODO: rename that.)
+    # pages/comment/editor.js puts the rich text editor on either reply form.
     LJ::need_res(
         { group => "all" }, qw(
             js/jquery/jquery.ui.widget.js
             js/jquery.replyforms.js
+            js/pages/comment/editor.js
             stc/css/components/quick-reply.css
             stc/css/components/icon-select.css
             js/jquery.poll.js

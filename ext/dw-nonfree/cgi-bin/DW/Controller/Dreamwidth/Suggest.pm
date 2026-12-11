@@ -217,19 +217,6 @@ sub suggestion_handler {
 
             $rv->{preview}    = 1;
             $rv->{suggestion} = $suggestion;
-
-            if ($LJ::SPELLER) {
-                my $s = new LJ::SpellCheck {
-                    spellcommand => $LJ::SPELLER,
-                    class        => "searchhighlight",
-                };
-                my $spellcheck_html = $s->check_html( \$suggestion );
-
-                # unescape the <br />s for readability. All other HTML remains untouched.
-                $spellcheck_html =~ s/&lt;br \/&gt;/<br \/>/g;
-
-                $rv->{spellcheck} = $spellcheck_html;
-            }
         }
     }
 

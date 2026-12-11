@@ -18,3 +18,4 @@ libio-aio-perl
 libssl-dev
 default-jre
 mysql-client
+libauthen-sasl-perl

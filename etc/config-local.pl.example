@@ -33,6 +33,22 @@
     $PROTOCOL = "https"; # Should always be https except on dev servers
     $DOMAIN = $DW::PRIVATE::DOMAIN;
 
+    # Optional, experimental: try the private Rust CSS cleaner service on external
+    # stylesheets (the CSS proxy) by percentage. Nothing changes unless enabled.
+    # See src/README.md before raising rust_primary_pct.
+    #%SERVICE_ROLLOUT = (
+    #    extcss => {
+    #        enabled          => 1,
+    #        rust_url         => "http://127.0.0.1:8190",
+    #        rust_primary_pct => 0,    # 0-100: stylesheet URLs answered by Rust
+    #        shadow_pct       => 1,    # 0-100: cache misses that also run the other cleaner
+    #        # Holds users' stylesheets and URLs: use a directory only the web user can read.
+    #        discrepancy_log  => "/var/log/dreamwidth-private/extcss.jsonl",
+    #        # Only if the service reports a different policy revision from this code's default:
+    #        #rust_revision   => "...",
+    #    },
+    #);
+
     # human readable name of this site as well as shortened versions
     # CHANGE THIS
     $SITENAME = "A New Dreamwidth Installation";
@@ -134,6 +150,15 @@
     # block. With no key for a source, uploads from it are never accepted.
     # %IMPORTER_SIGNING_KEYS = (
     #    pillowfort => [ '<base64 of the 32-byte public key>' ],
+    #);
+
+    # HTTP forward proxies for import sources this site can't reach directly, keyed by domain.
+    # The importers send requests for that domain or any subdomain of it (XML-RPC, comment
+    # export, profile, friend and icon list pages, icon images) through the proxy, fetching
+    # http URLs as https, so it only has to allow CONNECT to port 443. Other hosts are
+    # contacted directly.
+    # %IMPORTER_PROXY = (
+    #    'livejournal.com' => 'http://lj-proxy.dreamwidth.internal:3128',
     #);
 
     # privileges for various email aliases in /admin/sendmail

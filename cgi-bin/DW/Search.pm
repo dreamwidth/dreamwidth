@@ -419,13 +419,23 @@ sub _enrich_support {
     my $dbr    = LJ::get_db_reader()        or return $res;
     my $remote = LJ::load_userid($remoteid) or return $res;
 
+    # One read for every matched entry. A failed read drops them all, as a
+    # failed read per entry dropped that entry.
+    my @splids = map { $_->{doc} } @{ $res->{matches} };
+    my $logs   = {};
+    if (@splids) {
+        my $in = join ',', map { '?' } @splids;
+        $logs = $dbr->selectall_hashref(
+            "SELECT splid, spid, type, message FROM supportlog WHERE splid IN ($in)",
+            'splid', undef, @splids );
+        $logs = {} if $dbr->err || !$logs;
+    }
+
     my @out;
     my %spcache;
     for my $match ( @{ $res->{matches} } ) {
-        my ( $spid, $type, $content ) =
-            $dbr->selectrow_array( q{SELECT spid, type, message FROM supportlog WHERE splid = ?},
-            undef, $match->{doc}, );
-        next if $dbr->err;
+        my $log = $logs->{ $match->{doc} } or next;
+        my ( $spid, $type, $content ) = @$log{qw( spid type message )};
 
         my $sp = ( $spcache{$spid} ||= LJ::Support::load_request($spid) )
             or next;

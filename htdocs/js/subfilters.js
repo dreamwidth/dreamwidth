@@ -145,8 +145,6 @@ function cfPopulateLists(selectValue) {
 
     $('#cf-in-list').html( inOpts );
     $('#cf-notin-list').html( outOpts ).val( selectValue );
-
-    if ($.browser.msie && parseInt($.browser.version, 10) <= 8) $('#cf-in-list, #cf-notin-list').css('width', 'auto').css('width', '100%'); // set #cf-in-list and #cf-notin-list width (IE n..7 bug)
 }
 
 function cfPopulateOptions( ) {
@@ -261,7 +259,7 @@ function cfUpdateTags( data ) {
     $('#cf-t-box3').html( htmlin );
 
     // now, all of these tags need an onclick handler
-    $('span.cf-tag').bind( 'click', function( e ) { cfClickTag( $(this).attr( 'id' ) ); } );
+    $('span.cf-tag').on( 'click', function( e ) { cfClickTag( $(this).attr( 'id' ) ); } );
 }
 
 
@@ -436,9 +434,10 @@ function cfAddMembers() {
     cfSaveChanges();
 
     var $opt = $("#cf-notin-list option");
-    var lastsel = $opt.filter(":selected:last").index();
+    var lastsel = $opt.filter(":selected").last().index();
     var at_end = $opt.length - 1 - lastsel == 0;
-    var $newsel = $opt.filter((at_end?":lt(":":gt(") + lastsel+")").filter(":not(:selected)" + (at_end?":last":":first"))
+    var $unsel = (at_end ? $opt.slice(0, lastsel) : $opt.slice(lastsel + 1)).filter(":not(:selected)");
+    var $newsel = at_end ? $unsel.last() : $unsel.first();
 
     // and then redisplay our lists
     cfPopulateLists( $newsel.val() );
@@ -664,26 +663,26 @@ jQuery( function($) {
     } );
 
     // setup our click handlers
-    $('#cf-filters').bind( 'change', function(e) { cfSelectFilter( $(e.target).val() ); } );
-    $('#cf-in-list').bind( 'change', function(e) { cfSelectMember( $(e.target).val() ); } );
-    $('#cf-add-btn').bind( 'click', function(e) { cfAddMembers(); } );
-    $('#cf-del-btn').bind( 'click', function(e) { cfRemoveMembers(); } );
-    $('#cf-new').bind( 'click', function(e) { cfNewFilter(); } );
-    $('#cf-rename').bind( 'click', function(e) { cfRenameFilter(); } );
-    $('#cf-view').bind( 'click', function(e) { cfViewFilter(); } );
-    $('#cf-delete').bind( 'click', function(e) { cfDeleteFilter(); } );
-    $('#cf-showtypes').bind( 'change', function(e) { cfShowTypes( $(e.target).val() ); } );
-    $('#cf-public').bind( 'change', function(e) { cfPublic( $(e.target).val() ); } );
+    $('#cf-filters').on( 'change', function(e) { cfSelectFilter( $(e.target).val() ); } );
+    $('#cf-in-list').on( 'change', function(e) { cfSelectMember( $(e.target).val() ); } );
+    $('#cf-add-btn').on( 'click', function(e) { cfAddMembers(); } );
+    $('#cf-del-btn').on( 'click', function(e) { cfRemoveMembers(); } );
+    $('#cf-new').on( 'click', function(e) { cfNewFilter(); } );
+    $('#cf-rename').on( 'click', function(e) { cfRenameFilter(); } );
+    $('#cf-view').on( 'click', function(e) { cfViewFilter(); } );
+    $('#cf-delete').on( 'click', function(e) { cfDeleteFilter(); } );
+    $('#cf-showtypes').on( 'change', function(e) { cfShowTypes( $(e.target).val() ); } );
+    $('#cf-public').on( 'change', function(e) { cfPublic( $(e.target).val() ); } );
     // not working on the input element? put the function in directly as onChange
-    //$('#cf-sortorder').bind( 'change', function(e) { cfSortOrder( $(e.target).val() ); } );
+    //$('#cf-sortorder').on( 'change', function(e) { cfSortOrder( $(e.target).val() ); } );
 
     // if the user is paid, we bind these.  note that even if someone goes through the
     // trouble of hacking up the form and submitting data, the server won't actually give
     // you an advanced filter.  so don't waste your time!
     if ( DW.userIsPaid ) {
-        $('#cf-adultcontent').bind( 'change', function(e) { cfChangedAdultContent(); } );
-        $('#cf-postertype').bind( 'change', function(e) { cfChangedPosterType(); } );
-        $('#cf-tagmode').bind( 'change', function(e) { cfChangedTagMode(); } );
+        $('#cf-adultcontent').on( 'change', function(e) { cfChangedAdultContent(); } );
+        $('#cf-postertype').on( 'change', function(e) { cfChangedPosterType(); } );
+        $('#cf-tagmode').on( 'change', function(e) { cfChangedTagMode(); } );
     }
 
 } );

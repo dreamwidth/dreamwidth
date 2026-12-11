@@ -16,6 +16,7 @@ package LJ::Feed;
 use strict;
 
 use LJ::Entry;
+use URI;
 use XML::Atom::Person;
 use XML::Atom::Feed;
 
@@ -125,10 +126,8 @@ sub make_feed {
 
     ### load the log properties
     my %logprops = ();
-    my $logtext;
-    my $logdb = LJ::get_cluster_reader($u);
+    my $logdb    = LJ::get_cluster_reader($u);
     LJ::load_log_props2( $logdb, $u->{'userid'}, \@itemids, \%logprops );
-    $logtext = LJ::get_logtext2( $u, @itemids );
 
     # set last-modified header, then let apache figure out
     # whether we actually need to send the feed.
@@ -164,13 +163,17 @@ sub make_feed {
     # verify that our headers are good; especially check to see if we should
     # return a 304 (Not Modified) response.
     if ( ( my $status = $r->meets_conditions ) != $r->OK ) {
+
+        # Deflater skips 304 responses, but caches still need the feed's Vary header.
+        $r->header_out_add( 'Vary', 'Accept-Encoding' ) if $status == 304;
         $opts->{handler_return} = $status;
         return undef;
     }
 
     $journalinfo->{email} = $u->email_for_feeds if $u && $u->email_for_feeds;
 
-    # load tags now that we have no chance of jumping out early
+    # load entry text and tags now that we have no chance of jumping out early
+    my $logtext = LJ::get_logtext2( $u, @itemids );
     my $logtags = LJ::Tags::get_logtags( $u, \@itemids );
 
     my %posteru = ();    # map posterids to u objects
@@ -771,10 +774,40 @@ sub create_view_comments {
     return $ret;
 }
 
-# refactored from feeds/index
+sub syndicated_text_fits {
+
+    # syndicated.synurl and syndicated.fuzzy_token are VARCHAR(255).
+    return !defined $_[0] || length( $_[0] ) <= 255;
+}
+
+sub https_feed_url {
+    my ($url) = @_;
+    my $uri = URI->new($url);
+    return unless ( $uri->scheme // '' ) eq 'http' && $uri->host;
+    my $https = $uri->canonical->clone;
+    $https->scheme('https');
+    return $https->canonical;
+}
+
+sub synrow_for_url {
+    my ( $url, $dbh ) = @_;
+    my $row = synrow_select( url => $url, dbh => $dbh );
+    return $row if $row;
+
+    my $https = https_feed_url($url);
+    return $https ? synrow_select( url => $https, dbh => $dbh ) : undef;
+}
+
+sub synurl_owner {
+    my ( $dbh, $url ) = @_;
+
+    return $dbh->selectrow_hashref(
+        'SELECT userid, user FROM syndicated JOIN user USING (userid) WHERE synurl=?',
+        undef, "$url" );
+}
 
 sub synrow_select {
-    my %opts = @_;    # a single key => val pair
+    my %opts = @_;
     my ( $q, $x );    # what we're looking for
 
     my %optcols = (
@@ -793,7 +826,7 @@ sub synrow_select {
 
     die 'LJ::Feed::synrow_select called with invalid arguments' unless $q;
 
-    my $dbr = LJ::get_db_reader() or die "No DB";
+    my $dbr = $opts{dbh} || LJ::get_db_reader() or die "No DB";
     return $dbr->selectrow_hashref(
         "SELECT u.user, s.* FROM syndicated s, useridmap u " . "WHERE u.userid=s.userid AND $q=?",
         undef, $x );

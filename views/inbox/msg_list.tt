@@ -17,9 +17,9 @@ LJ_cmtinfo['disableInlineDelete'] = 1;
                 [% m.bookmark_img %]</a>
                 <a href="[% site.root _ "/inbox/?page=$page&view=$view&expand=$m.qid" %]" data-qid ='[% m.qid %]' class="item_expand_action">[% m.expanded_img %]</a></div>
             <span class="[% m.read %]" id="Title_[% m.qid %]">[% m.title %]</span>
-                    [% IF m.contents %]<div class="InboxItem_Content usercontent [% m.expanded %]" id="inbox_item_[% m.qid %]" data-qid ='[% m.qid %]'>[% m.contents %]</div>[% END %]
+                    [% IF m.contents %]<div class="InboxItem_Content usercontent [% m.expanded %]" id="inbox_item_[% m.qid %]" data-qid ='[% m.qid %]' tabindex="0" role="group" aria-labelledby="Title_[% m.qid %]">[% m.contents %]</div>[% END %]
             </div>
-            <div class="time detail">[% m.abs_time %]<br>[% m.rel_time %]</div>
+            <div class="time detail"><span class="abs_time">[% m.abs_time %]</span><br>[% m.rel_time %]</div>
         </div>
     [%- END -%]
 [%- END -%]

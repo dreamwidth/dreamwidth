@@ -126,6 +126,13 @@ sub trusted_by_users {
 # Internals
 # --------------------------------------------------------------------------
 
+# sorts LJ::Users by display name, finding each name once: for OpenID accounts
+# display_name is costly, and a sort comparator calls it about 2 log2(n) times
+# per user
+sub _sort_by_display_name {
+    return map { $_->[1] } sort { $a->[0] cmp $b->[0] } map { [ $_->display_name, $_ ] } @_;
+}
+
 # return arrayref of userids with friendof edges to this user.
 sub _trusted_by_userids {
     my $fom = $_[0];
@@ -147,9 +154,10 @@ sub _mutually_trusted_users {
     my @ids = @{ $fom->_mutually_trusted_userids };
     my $us  = LJ::load_userids(@ids);
     return $fom->{t_mut_users} = [
-        sort { $a->display_name cmp $b->display_name }
-        grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
-        map  { $us->{$_} ? ( $us->{$_} ) : () } @ids
+        _sort_by_display_name(
+            grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
+            map  { $us->{$_} ? ( $us->{$_} ) : () } @ids
+        )
     ];
 }
 
@@ -162,9 +170,10 @@ sub _mutually_watched_users {
     my @ids = grep { !$fom->{hide_watch_test}->($_) } @{ $fom->_mutually_watched_userids };
     my $us  = LJ::load_userids(@ids);
     return $fom->{w_mut_users} = [
-        sort { $a->display_name cmp $b->display_name }
-        grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
-        map  { $us->{$_} ? ( $us->{$_} ) : () } @ids
+        _sort_by_display_name(
+            grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
+            map  { $us->{$_} ? ( $us->{$_} ) : () } @ids
+        )
     ];
 }
 
@@ -243,9 +252,10 @@ sub _trusted_by_users {
 
     my $us = LJ::load_userids(@to_load);
     return $fom->{_trusted_by_users} = [
-        sort { $a->display_name cmp $b->display_name }
-        grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
-        map  { $us->{$_} ? ( $us->{$_} ) : () } @to_load
+        _sort_by_display_name(
+            grep { $_->statusvis =~ /[VML]/ && $_->is_individual }
+            map  { $us->{$_} ? ( $us->{$_} ) : () } @to_load
+        )
     ];
 
 }

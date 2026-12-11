@@ -23,9 +23,6 @@ use DW::Importer::Source::LiveJournal::Keys qw( index_entries );
 use DW::Importer::Transform::LJMarkup qw( remap_user_tags entry_text );
 use DW::Importer::Transform::Security qw( map_security );
 
-# importing entries leaks memory, so the worker process exits afterwards to reclaim it
-sub exit_after_job { 1 }
-
 sub run {
     my ( $class,  $ctx )  = @_;
     my ( $data,   $job )  = ( $ctx->data, $ctx->job );

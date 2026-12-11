@@ -6,13 +6,22 @@ jQuery(function($) {
         });
     }
 
-    var $inputs = $("#js-settings-panel input");
+    var $settings = $("#js-settings-panel");
+    var $form = $("#js-post-options");
+    var $inputs = $form.find("input");
     saveOriginalValues($inputs);
+
+    var $columns = $(".sortable-components > .inner");
+    // A rejected save replaces the form while rearrange mode is still open.
+    var originalPanels = $settings.data("originalPanels") || $columns.get().map(function(column) {
+        return $(column).children(".component");
+    });
+    $settings.data("originalPanels", originalPanels);
 
     var $cancel_button = $("<button class='secondary right'>Cancel</button>").click(function(e) {
         e.preventDefault();
 
-        $("#js-settings-panel").trigger( "settings.cancel" );
+        $form.trigger( "settings.cancel" );
     });
 
     $inputs
@@ -35,12 +44,12 @@ jQuery(function($) {
                     var post = $(this.form).serialize();
                     var sep = ( post == "" ) ? "" : "&";
                     var jqxhr = $.post( Site.siteroot + "/__rpc_entryoptions", post + sep + $.param(postPanels) )
-                        .success(function () {
+                        .done(function () {
                             stopEditing();
                             saveOriginalValues($inputs);
                         } )
-                        .error(function(response) {
-                            $("#js-settings-panel").html(response.responseText)
+                        .fail(function(response) {
+                            $settings.html(response.responseText)
                         });
 
                     $(this).throbber( jqxhr );
@@ -60,8 +69,12 @@ jQuery(function($) {
             })
         .end();
 
-    $("#js-settings-panel").bind( "settings.cancel", function() {
+    $form.on( "settings.cancel", function() {
         stopEditing();
+
+        $columns.each(function(index) {
+            $(this).prepend(originalPanels[index]);
+        });
 
         // restore to original
         $inputs.filter(":radio").each(function(i,val) {
@@ -83,7 +96,7 @@ jQuery(function($) {
             $(".ui-sortable").sortable( "disable" ).enableSelection();
         $(document.body).removeClass("screen-customize-mode");
 
-        $("#js-settings-panel").slideUp();
+        $settings.removeData("originalPanels").slideUp();
     }
 
     function startEditing() {
@@ -93,17 +106,16 @@ jQuery(function($) {
     }
 
     if ($(".sortable-column-text").length == 0) {
-        $.getScript(Site.siteroot + "/js/jquery/jquery.ui.mouse.min.js",
-            function() { $.getScript(Site.siteroot + "/js/jquery/jquery.ui.sortable.min.js",
-                setupSortable
-            ) }
+        // the combo handler ignores everything from "?v=" on, including the "_=" cache buster getScript adds
+        $.getScript(Site.siteroot + "/js/??jquery/jquery.ui.mouse.js,jquery/jquery.ui.sortable.js?v=",
+            setupSortable
         );
     }
 
     function setupSortable() {
         var $draginstructions = $("<div class='sortable-column-text'>drag and drop to rearrange</div>").disableSelection();
 
-        $(".sortable-components > .inner").sortable({
+        $columns.sortable({
           connectWith: ".sortable-components > .inner",
           placeholder: "panel callout",
           forcePlaceholderSize: true,

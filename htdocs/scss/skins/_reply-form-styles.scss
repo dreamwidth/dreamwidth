@@ -34,9 +34,10 @@
 }
 
 #qrformdiv {
-  // Consistent Foundation styles for most buttons
+  // Consistent Foundation styles for most buttons (the rich text editor's
+  // toolbar has its own)
   input[type="button"],
-  button:not(#lj_userpicselect),
+  button:not(#lj_userpicselect):not(.dw-editor-button):not(.dw-editor-dropdown-item),
   input[type="submit"]:not(#submitpost) {
     @include hack-normal-button;
     margin-bottom: 3px;

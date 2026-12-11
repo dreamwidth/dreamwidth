@@ -235,7 +235,7 @@ sub append_handler {
         );
 
         $rv->{state}       = 'bounced';
-        $rv->{addresslist} = "<strong>" . join( ', ', @emails ) . "</strong>";
+        $rv->{addresslist} = join( ', ', @emails );
         return DW::Template->render_template( 'support/append_request.tt', $rv );
     }
 

@@ -1,3 +1,5 @@
+.error.confirm_delete_all=Delete All requires confirmation. Reload the inbox with JavaScript enabled to try again, or use Delete Selected.
+
 .error.couldnt_retrieve_inbox="Couldn't retrieve inbox for [[user]]"
 
 .error.max_bookmarks=Maximum number of flagged items reached
@@ -16,7 +18,7 @@
 
 .menu.delete_all.btn=Delete All
 
-.menu.delete.btn=Delete
+.menu.delete.btn=Delete Selected
 
 .menu.entries_and_comments=Entries and Comments
 

@@ -1,0 +1,19 @@
+[package]
+name = "dw-css-cleaner"
+description = "Stylesheet cleaning service for Dreamwidth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+cssparser.workspace = true
+lightningcss.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+
+[lints]
+workspace = true

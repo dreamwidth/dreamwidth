@@ -54,7 +54,6 @@ my $reg = 'DW::Importer::Registry';
 
     package Test::Importer::Heavy;
     use base 'Test::Importer::Base';
-    sub exit_after_job { 1 }
 }
 
 my $enabled = 1;
@@ -383,20 +382,6 @@ foreach my $how (qw( ok fail temp_fail )) {
         run_job( $u, 'jt_first', $behave );
     }
     is_deeply( \@cache_at_start, [ 0, 0 ], 'each job starts with an empty cache' );
-}
-
-# jobs that leak memory ask for the process to exit, without exiting
-{
-    DW::Importer::Job->reset_exit_request;
-    my $u = temp_user();
-    setup($u);
-
-    run_job( $u, 'jt_first', sub { $_[1]->ok } );
-    ok( !DW::Importer::Job->exit_requested, 'an ordinary job leaves the process alone' );
-
-    run_job( $u, 'jt_heavy', sub { $_[1]->ok } );
-    ok( DW::Importer::Job->exit_requested, 'a heavy job asks for the process to exit afterwards' );
-    DW::Importer::Job->reset_exit_request;
 }
 
 # a job's own log is kept by the logger it was given

@@ -8,7 +8,6 @@
 
         var request = $.ajax({
             method: 'POST',
-            type: 'POST', // until we upgrade jquery ≥ 1.9
             url: $.endpoint($form.data('rpcEndpoint')),
             data: $form.serialize(),
             dataType: 'json',

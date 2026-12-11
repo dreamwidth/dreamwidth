@@ -15,6 +15,7 @@ package LJ::Setting;
 use strict;
 use warnings;
 use Carp qw(croak);
+use Scalar::Util qw(blessed);
 use LJ::ModuleLoader;
 
 # require all settings
@@ -153,7 +154,7 @@ sub error_map {
 
 # save all of the settings that were changed
 # $u: user whose settings we're changing
-# $post: reference to %POST hash
+# $post: a Hash::MultiValue or a reference to a legacy %POST hash
 # $all_settings: reference to array of all settings that are on this page
 # returns any errors and the post args for each setting
 sub save_all {
@@ -161,11 +162,14 @@ sub save_all {
     my ( $u, $post, $all_settings ) = @_;
     my %posted;    # class -> key -> value
     my %returns;
+    my $multivalue = blessed($post) && $post->isa('Hash::MultiValue');
 
-    while ( my ( $k, $v ) = each %$post ) {
+    foreach my $k ( keys %$post ) {
         my ( $class, $key ) = class_from_key($k);
         next unless $class;
-        $posted{$class}{$key} = $v;
+
+        # Settings expect repeated fields in the legacy NUL-separated form.
+        $posted{$class}{$key} = $multivalue ? join( "\0", $post->get_all($k) ) : $post->{$k};
     }
 
     foreach my $class (@$all_settings) {

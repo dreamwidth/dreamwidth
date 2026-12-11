@@ -45,7 +45,7 @@ sub EntryPage {
             $remote->view_priv_check( $u, $get->{viewall} );
     }
 
-    my ( $entry, $s2entry ) = EntryPage_entry( $u, $remote, $opts );
+    my ( $entry, $s2entry, $tag_map ) = EntryPage_entry( $u, $remote, $opts );
     return if $opts->{'suspendeduser'};
     return if $opts->{'suspendedentry'};
     return if $opts->{'readonlyremote'};
@@ -61,7 +61,8 @@ sub EntryPage {
     my $style_arg = LJ::viewing_style_args(%$get);
 
     # an id with the wrong anum is treated like a missing one
-    my $thread = $get->{thread} && $get->{thread} =~ /^\d+$/ ? $get->{thread} + 0 : 0;
+    my $thread         = $get->{thread} && $get->{thread} =~ /^\d+$/ ? $get->{thread} + 0 : 0;
+    my $require_thread = $thread        && !defined $get->{destination_thread};
     $thread = 0 if $thread % 256 != $entry->anum;
 
     $p->{'viewing_thread'}   = $thread ? 1 : 0;
@@ -149,7 +150,6 @@ sub EntryPage {
             $og .= qq{<meta property="article:author" content="$author_url"/>\n};
         }
 
-        my $tag_map = $entry->tag_map;
         if ($tag_map) {
             for my $tagname ( values %$tag_map ) {
                 $og .= qq{<meta property="article:tag" content="} . LJ::ehtml($tagname) . qq{"/>\n};
@@ -185,13 +185,14 @@ sub EntryPage {
     my %userpic;
     my %user;
     my $copts = {
-        'flat'       => $flat_mode,
-        'top-only'   => $top_only_mode,
-        'thread'     => $thread >> 8,
-        'page'       => $get->{'page'},
-        'view'       => $view_num,
-        'userpicref' => \%userpic,
-        'userref'    => \%user,
+        'flat'           => $flat_mode,
+        'top-only'       => $top_only_mode,
+        'thread'         => $thread >> 8,
+        'require_thread' => $require_thread,
+        'page'           => $get->{'page'},
+        'view'           => $view_num,
+        'userpicref'     => \%userpic,
+        'userref'        => \%user,
 
         # user object is cached from call just made in EntryPage_entry
         'up'         => LJ::load_user( $s2entry->{'poster'}->{'user'} ),
@@ -207,9 +208,17 @@ sub EntryPage {
     my $userlite_journal = UserLite($u);
 
     # Only load comments if commenting is enabled on the entry
+    my $comments_enabled = $p->{entry}->{comments}->{enabled};
     my @comments;
-    if ( $p->{'entry'}->{'comments'}->{'enabled'} ) {
+    if ($comments_enabled) {
         @comments = LJ::Talk::load_comments( $u, $remote, "L", $itemid, $copts );
+    }
+    if ( $require_thread
+        && ( !$comments_enabled || ( $copts->{out_error} // '' ) eq 'unavailable_thread' ) )
+    {
+        $opts->{comment_unavailable} = 1;
+        $opts->{handler_return}      = 404;
+        return;
     }
 
     my $tz_remote;
@@ -219,6 +228,7 @@ sub EntryPage {
     }
 
     my ( $last_talkid, $last_jid ) = LJ::get_lastcomment();
+    my $entry_logtime_unix = @comments ? $entry->logtime_unix : undef;
 
     my $convert_comments = sub {
         my ( $self, $destlist, $srclist, $depth ) = @_;
@@ -246,7 +256,7 @@ sub EntryPage {
             my $datetime = DateTime_unix( $com->{'datepost_unix'} );
             my $datetime_remote =
                 $tz_remote ? DateTime_tz( $com->{'datepost_unix'}, $tz_remote ) : undef;
-            my $seconds_since_entry = $com->{'datepost_unix'} - $entry->logtime_unix;
+            my $seconds_since_entry = $com->{'datepost_unix'} - $entry_logtime_unix;
             my $datetime_poster     = DateTime_tz( $com->{'datepost_unix'}, $pu );
 
             my $threadroot_url;
@@ -637,6 +647,8 @@ sub EntryPage_entry {
         return EntryPage_not_found( $u, $opts );
     }
 
+    $opts->{authorized_viewall} = $viewsome;
+
     my $style_args = LJ::viewing_style_args(%$get);
 
     my $userpic_position = S2::get_property_value( $opts->{ctx}, 'userpics_position' );
@@ -664,9 +676,10 @@ sub EntryPage_entry {
     my $subject = LJ::CleanHTML::quote_html( $entry->subject_html, $get->{nohtml} );
     my $event   = LJ::CleanHTML::quote_html( $entry->event_html,   $get->{nohtml} );
 
-    # load tags
+    # load tags; EntryPage uses them again for its OpenGraph tags
     my @taglist;
-    $event .= TagList( $entry->tag_map, $u, $itemid, $opts, \@taglist );
+    my $tag_map = $entry->tag_map;
+    $event .= TagList( $tag_map, $u, $itemid, $opts, \@taglist );
 
     if ( $entry->security eq "public" ) {
         $LJ::REQ_GLOBAL{'text_of_first_public_post'} = $event;
@@ -702,7 +715,7 @@ sub EntryPage_entry {
         }
     );
 
-    return ( $entry, $s2entry );
+    return ( $entry, $s2entry, $tag_map );
 }
 
 1;

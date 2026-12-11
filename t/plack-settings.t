@@ -51,6 +51,24 @@ my $display_url = '/manage/settings/?cat=display';
 test_psgi $app, sub {
     my $send   = shift;
     my $u      = temp_user();
+    my $cookie = settings_cookie($u);
+    my $field  = 'LJ__Setting__NavStrip_navstrip';
+
+    my $res = $send->( GET $display_url, Cookie => $cookie );
+    my ($form) = settings_form( $res->content, $display_url );
+    $send->(
+        POST $display_url,
+        Cookie => $cookie,
+        Content =>
+            [ lj_form_auth => $form->value('lj_form_auth'), $field => 1, $field => 2, $field => 4 ]
+    );
+    is( LJ::load_userid( $u->id, 1 )->prop('control_strip_display'),
+        7, 'all submitted Navigation Strip flags persist' );
+};
+
+test_psgi $app, sub {
+    my $send   = shift;
+    my $u      = temp_user();
     my $other  = temp_user();
     my $cookie = settings_cookie($u);
     my $field  = 'LJ__Setting__SiteScheme_sitescheme';

@@ -233,7 +233,7 @@ _create: function() {
         var TrackCheckbox = function (title, checked) {
             var uniqueid = "newentrytrack" + Unique.id();
             var $checkbox = $("<input></input>",
-                { "type": "checkbox", "id": uniqueid, "checked": checked });
+                { "type": "checkbox", "id": uniqueid }).prop("checked", checked);
             var $checkContainer = $("<div></div>")
                 .append( $checkbox, $("<label></label>", { "for": uniqueid }).html(title) )
                 .appendTo( $dlg );
@@ -264,7 +264,7 @@ _create: function() {
 
         $dlg.dialog({
             title: "Email me when",
-            dialogClass: "track-dialog",
+            classes: { "ui-dialog": "ui-corner-all track-dialog" },
             position: {
                 my: "center bottom",
                 at: "right top",
@@ -294,7 +294,7 @@ _create: function() {
 
 jQuery(function($){
     $("a.TrackButton").trackbutton();
-    $(document.body).delegate("*","updatedcontent.comment", function(e) {
+    $(document.body).on("updatedcontent.comment", "*", function(e) {
         e.stopPropagation();
         $("a.TrackButton",this).trackbutton();
     });

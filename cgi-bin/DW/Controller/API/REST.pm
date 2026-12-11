@@ -131,8 +131,17 @@ sub register_rest_controller {
         $path =~ s/{$param}/$TYPE_REGEX{$type}/;
 
     }
-    DW::Routing->register_api_rest_endpoint( '^' . $path . '$',
-        "_dispatcher", $info, version => $ver );
+
+    # routing refuses PUT unless a route asks for it
+    my %methods = ( GET => 1, POST => 1, HEAD => 1, DELETE => 1 );
+    $methods{PUT} = 1 if $info->{path}{methods}{put};
+
+    DW::Routing->register_api_rest_endpoint(
+        '^' . $path . '$',
+        "_dispatcher", $info,
+        version => $ver,
+        methods => \%methods
+    );
 }
 
 # A generic API method dispatcher, for use in registering API
@@ -230,7 +239,7 @@ sub _validate_param {
     my $p;
 
     if ( $ploc eq 'query' ) {
-        $p = $r->{get_args}{$param};
+        $p = $r->get_args->{$param};
     }
     elsif ( $ploc eq 'header' ) {
         $p = $r->header_in($param);

@@ -1,8 +1,9 @@
 # t/plack-talkpost.t
 #
 # Tests for comment posting previews through /talkpost_do: a preview reflects
-# the entry and parent as the commenter would see them, and the unscreen-parent
-# option follows the same permission check as the form control that offers it.
+# the entry and parent as the commenter would see them and cleans the comment as
+# publishing it would, and the unscreen-parent option follows the same permission
+# check as the form control that offers it.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -102,6 +103,37 @@ with_fake_memcache {
             );
         };
 
+        subtest 'reply redirects to the saved comment if its thread root is deleted' => sub {
+            my $root  = $public->t_enter_comment( u => $author );
+            my $child = $public->t_enter_comment( u => $author, parent => $root );
+            my $thread = $root->dtalkid;
+
+            my %options = ( viewing_thread => $thread, prop_editor => $author->comment_editor );
+            my $live    = $talkpost->( $author, $public, $child, %options );
+            is( $live->code, 303, 'reply to a visible thread redirects' );
+            like(
+                $live->header('Location'),
+                qr/[?&]thread=\Q$thread\E(?:&|#)/,
+                'keeps the live thread'
+            );
+
+            $root->delete;
+            my $res = $talkpost->( $author, $public, $child, %options );
+            is( $res->code, 303, 'reply to a surviving comment redirects' );
+            my ($target) = ( $res->header('Location') // '' ) =~ /[?&]view=(\d+)(?:&|#)/;
+            ok( $target && $public->visible_comment( $target, $author ),
+                'redirect targets the saved reply' );
+
+            $options{viewing_thread} = sprintf( '%03d', $public->anum );
+            $res = $talkpost->( $author, $public, $child, %options );
+            is( $res->code, 303, 'reply redirects even when the thread decodes to comment zero' );
+            ($target) = ( $res->header('Location') // '' ) =~ /[?&]view=(\d+)(?:&|#)/;
+            ok(
+                $target && $public->visible_comment( $target, $author ),
+                'zero comment number falls back to the saved reply'
+            );
+        };
+
         # 1. A preview reflects the entry and parent only when the commenter can
         #    read them.
         for my $viewer ( undef, $stranger ) {
@@ -132,6 +164,46 @@ with_fake_memcache {
         @unscreened = ();
         $talkpost->( $owner, $public, $screened, unscreen_parent => 1 );
         ok( scalar @unscreened, 'unscreen-parent option works with permission' );
+
+        # A reply sent back to be corrected still offers it.
+        my $res = $talkpost->( $owner, $public, $screened, body => '' );
+        like(
+            $res->content,
+            qr/name=['"]unscreen_parent['"]/,
+            'the reply form shown with errors offers to unscreen the parent'
+        );
+
+        # But not for a screened comment on some other entry: whoever can
+        # moderate this entry mustn't learn that one is screened.
+        my $elsewhere = $owner->t_post_fake_entry->t_enter_comment( u => $author, state => 'S' );
+        $res = $talkpost->( $owner, $public, $elsewhere, body => '' );
+        unlike(
+            $res->content,
+            qr/name=['"]unscreen_parent['"]/,
+            'no unscreen offer for a parent from another entry'
+        );
+
+        # 3. A preview strips what publishing would: an anonymous comment gets
+        #    no inline styles, while a user's keeps them.
+        my $styled    = '<p style="color: red">STYLED_TOKEN</p>';
+        my $published = $public->t_enter_comment( body => $styled, editor => 'rte1' )->body_html;
+        unlike( $published, qr/color/, 'a published anonymous comment has no inline style' );
+
+        for my $viewer ( undef, $stranger ) {
+            my $res = $talkpost->(
+                $viewer, $public, undef,
+                submitpreview => 1,
+                body          => $styled,
+                prop_editor   => 'rte1',
+            );
+            my ($shown) = $res->content =~ m!(<p[^>]*>STYLED_TOKEN</p>)!;
+            if ($viewer) {
+                like( $shown, qr/color/, "a user's preview keeps the inline style" );
+            }
+            else {
+                is( $shown, $published, 'an anonymous preview matches the published comment' );
+            }
+        }
     };
 };
 

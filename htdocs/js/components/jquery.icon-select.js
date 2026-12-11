@@ -5,10 +5,12 @@ var iconSelect = $("#prop_picture_keyword");
 function randomIcon() {
     if ( iconSelect.length === 0 ) return;
 
-    // take a random number, ignoring the "(default)" and "(random)" options
+    // take a random number, ignoring the "(default)" and "(random)" options;
+    // there is no "(random)" option when there's only one icon
+    var first = iconSelect.children('option#random').length ? 2 : 1;
     var randomnumber = Math.floor(
-        Math.random() * (iconSelect.prop("length") - 2)
-    ) + 2;
+        Math.random() * (iconSelect.prop("length") - first)
+    ) + first;
     iconSelect.prop("selectedIndex", randomnumber);
     iconSelect.change();
 }

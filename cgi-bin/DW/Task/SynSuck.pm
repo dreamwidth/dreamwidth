@@ -45,7 +45,7 @@ sub work {
     $log->info( sprintf( "SynSuck worker started for %s(%d).", $u->user, $u->id ) );
 
     my $row = $dbh->selectrow_hashref(
-        q{SELECT u.user, s.userid, s.synurl, s.lastmod, s.etag, s.numreaders, s.checknext
+q{SELECT u.user, s.userid, s.synurl, s.lastmod, s.etag, s.numreaders, s.checknext, s.fuzzy_token
           FROM user u, syndicated s
           WHERE u.userid = s.userid AND s.userid = ?},
         undef, $u->id

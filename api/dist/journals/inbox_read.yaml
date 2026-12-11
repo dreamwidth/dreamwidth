@@ -1,0 +1,101 @@
+paths:
+  /journals/{username}/inbox/items/{item_id}/read:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: item_id
+        description: An inbox item id.
+        required: true
+        schema:
+          type: integer
+    put:
+      description: Marks one inbox item read or unread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - is_read
+              properties:
+                is_read:
+                  type: boolean
+      responses:
+        "200":
+          description: The confirmed read state and the folder list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - is_read
+                properties:
+                  is_read:
+                    type: boolean
+                  folders:
+                    type: array
+                    description: Every folder, in display order.
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - title
+                      properties:
+                        id:
+                          type: string
+                        title:
+                          type: string
+                        parent:
+                          type: string
+                        unread_count:
+                          type: integer
+                          minimum: 0
+                        total_count:
+                          type: integer
+                          minimum: 0
+        "400":
+          description: Bad or missing request parameters.
+          content:
+            application/json:
+              schema: &a1
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: A description of the error encountered.
+                    example: "Bad format for username. Errors: String is too long: 77/25."
+                  success:
+                    type: number
+        "401":
+          description: Missing or invalid API key.
+          content:
+            application/json:
+              schema: *a1
+        "403":
+          description: The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema: *a1
+        "404":
+          description: Username specified does not exist.
+          content:
+            application/json:
+              schema: *a1
+        "410":
+          description: The item is no longer in the inbox.
+          content:
+            application/json:
+              schema: *a1
+        "500":
+          description: Server error, please try again later. If it persists, open a
+            support ticket.
+          content:
+            application/json:
+              schema: *a1

@@ -1,0 +1,53 @@
+/* htdocs/stc/entry-image-insert.css
+ *
+ * The entry form's insert-image dialog (a Foundation reveal modal), in both
+ * the advanced and simple layouts.
+ *
+ * Authors:
+ *     Mark Smith <mark@dreamwidth.org>
+ *
+ * Copyright (c) 2026 by Dreamwidth Studios, LLC.
+ *
+ * This program is free software; you may redistribute it and/or modify it under
+ * the same terms as Perl itself.  For a copy of the license, please reference
+ * 'perldoc perlartistic' or 'perldoc perlgpl'.
+ */
+
+#js-image-insert h2 {
+  margin-top: 0;
+}
+
+/* Help text under each field, tucked beneath the field's own margin. */
+#js-image-insert .image-insert-note {
+  display: block;
+  margin: -0.75rem 0 1rem;
+  font-style: italic;
+}
+
+/* Insert and Cancel sit side by side, not stacked full-width. */
+#js-image-insert .image-insert-actions .button {
+  width: auto;
+  margin: 0 0.5rem 0.75rem 0;
+}
+
+/* The optional settings. The base styles make summary a block, which loses its
+ * open/closed triangle. */
+#js-image-insert summary {
+  display: list-item;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+/* A normal-sized close, scoped to this dialog. box-shadow:none drops the
+ * default button's inset highlight, which showed as a bar along its top. */
+#js-image-insert .close-reveal-modal {
+  font-size: 1.5rem;
+  font-weight: normal;
+  color: inherit;
+  box-shadow: none;
+}
+
+#js-image-insert .close-reveal-modal:hover,
+#js-image-insert .close-reveal-modal:focus {
+  color: #008cba;
+}

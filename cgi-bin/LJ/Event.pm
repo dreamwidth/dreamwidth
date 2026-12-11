@@ -530,8 +530,11 @@ sub get_subscriptions {
 }
 
 # get the typemap for the subscriptions classes (class/instance method)
+# typemaps live for the whole process, so keep this one
+my $typemap;
+
 sub typemap {
-    return LJ::Typemap->new(
+    return $typemap ||= LJ::Typemap->new(
         table      => 'eventtypelist',
         classfield => 'class',
         idfield    => 'etypeid',

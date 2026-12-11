@@ -61,10 +61,9 @@ sub badge_image {
     croak 'need a DW::External::User'
         unless $u && ref $u eq 'DW::External::User';
 
-    # for lack of anything better, let's use the favicon
     return {
-        url    => "http://cdn.last.fm/flatness/favicon.2.ico",
-        width  => 16,
+        url    => "$LJ::IMGPREFIX/profile_icons/lastfm.gif",
+        width  => 18,
         height => 16,
     };
 }

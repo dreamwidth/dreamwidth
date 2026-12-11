@@ -22,6 +22,7 @@ use Carp qw(croak);
 use Log::Log4perl;
 my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
+use DW::Cache;
 use DW::Stats;
 use LJ::NotificationItem;
 use LJ::Event;
@@ -263,6 +264,16 @@ sub count {
 sub unread_count {
     my $self = shift;
 
+    # the site skin, nav menu and control strip all ask for this on one page
+    my $memo = DW::Cache->request->get( 'inbox_unread_count', $self->{uid} );
+    return $memo if defined $memo;
+
+    return DW::Cache->request->set( 'inbox_unread_count', $self->{uid}, $self->_unread_count );
+}
+
+sub _unread_count {
+    my $self = shift;
+
     # cached unread count
     my $unread = LJ::MemCache::get( $self->_unread_memkey );
 
@@ -379,22 +390,24 @@ sub _bookmark_memkey {
     return [ $userid, "inbox:bookmarks:${userid}" ];
 }
 
-# deletes an Event that is queued for this user
-# args: Queue ID to remove from queue
+# deletes Events that are queued for this user, with one DELETE
+# args: queue items to remove from queue
 sub delete_from_queue {
-    my ( $self, $qitem ) = @_;
+    my ( $self, @qitems ) = @_;
 
     croak "delete_from_queue is an object method"
         unless ( ref $self ) eq __PACKAGE__;
 
-    my $qid = $qitem->qid;
+    my @qids = map { $_->qid } @qitems;
 
-    croak "no queueid for queue item passed to delete_from_queue" unless int($qid);
+    croak "no queueid for queue item passed to delete_from_queue"
+        if !@qids || grep { !int($_) } @qids;
 
     my $u = $self->u
         or die "No user object";
 
-    $u->do( "DELETE FROM notifyqueue WHERE userid=? AND qid=?", undef, $u->id, $qid );
+    my $bind = join( ',', map { '?' } @qids );
+    $u->do( "DELETE FROM notifyqueue WHERE userid=? AND qid IN ($bind)", undef, $u->id, @qids );
     die $u->errstr if $u->err;
 
     # invalidate caches
@@ -411,6 +424,7 @@ sub expire_cache {
 
     LJ::MemCache::delete( $self->_memkey );
     LJ::MemCache::delete( $self->_unread_memkey );
+    DW::Cache->request->remove( 'inbox_unread_count', $self->{uid} );
 }
 
 # FIXME: make this faster
@@ -699,9 +713,14 @@ sub delete_all {
         push @ret, { qid => $item->qid };
     }
 
-    # Delete items
-    foreach my $item (@items) {
-        $item->delete;
+    # Delete items, 500 per DELETE, emptying each chunk's items once it is
+    # deleted; a folder can list an item twice (circle lists AddedToCircle
+    # and Birthday items again as encircled and birthday items)
+    my %seen;
+    my @delete = grep { !$seen{ $_->qid }++ } @items;
+    while ( my @chunk = splice( @delete, 0, 500 ) ) {
+        $self->delete_from_queue(@chunk);
+        %$_ = () foreach @chunk;
     }
 
     return @ret;
@@ -814,7 +833,7 @@ sub subset_unread_count {
 
     my %subset_events = map { "LJ::Event::" . $_ => 1 } @subset;
     my @events =
-        grep { $_->event && $subset_events{ $_->event->class } && $_->unread } $self->items;
+        grep { $_->unread && $_->event && $subset_events{ $_->event->class } } $self->items;
     return scalar @events;
 }
 
@@ -822,7 +841,7 @@ sub all_event_count {
     my $self = shift;
 
     my @events =
-        grep { $_->event && $_->event->class ne 'LJ::Event::UserMessageSent' && $_->unread }
+        grep { $_->unread && $_->event && $_->event->class ne 'LJ::Event::UserMessageSent' }
         $self->items;
     return scalar @events;
 }

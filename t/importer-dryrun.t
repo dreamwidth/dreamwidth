@@ -93,6 +93,7 @@ LJ::set_logprop( $u, $xposted->jitemid,
 
     package Test::IconUA;
     sub new { return bless {}, shift }
+    sub ssl_opts { }
 
     sub get {
         my ( $self, $url ) = @_;

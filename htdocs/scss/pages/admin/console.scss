@@ -8,8 +8,27 @@
     font-size: .925rem;
 }
 
+// Size the pre rather than the inline span inside it, so the line box
+// shrinks to match the smaller text.
+.console-result pre {
+    font-size: 0.9em;
+    line-height: 1.5;
+}
+
+// Separate the last result from the command form below it.
+.console-result:last-of-type {
+    margin-bottom: $table-margin-bottom * 2;
+}
+
 .console_text {
     font-weight: bold;
     overflow: visible;
-    font-size: 0.9em;
+
+    .console-error {
+        color: #ff0000;
+    }
+
+    .console-success {
+        color: #008800;
+    }
 }

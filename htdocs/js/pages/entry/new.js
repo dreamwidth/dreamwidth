@@ -47,7 +47,11 @@ var postForm = (function($) {
                 'preview',
                 'width=760,height=600,resizable=yes,status=yes,toolbar=no,location=no,menubar=no,scrollbars=yes'
             );
+            // form.submit() skips jQuery submit handlers, so have the date
+            // component fill in and enable the (otherwise disabled) date inputs
+            $(form).triggerHandler( "prepare-datetime" );
             form.submit();
+            $("#js-entrytime-autoupdate").triggerHandler("click");
 
             form.action = action;
             form.target = target;
@@ -105,8 +109,22 @@ var postForm = (function($) {
     }
 
     var initCurrents = function($form, moodpics) {
+        if ( ! moodpics ) return;
+
         var $moodSelect = $("#js-current-mood");
         var $customMood = $("#js-current-mood-other");
+        var $moodPreview = $form.find("#js-moodpreview");
+        var inlinePreview = $moodPreview.length > 0;
+
+        if ( ! inlinePreview ) {
+            $moodPreview = $("<div id='js-moodpreview' class='moodpreview'>"
+                + "<div class='moodpreview-text'></div>"
+                + "<div class='moodpreview-image'></div>"
+                + "</div>").insertAfter($moodSelect.closest(".columns"));
+        }
+
+        var $moodImage = $moodPreview.find(".moodpreview-image");
+        var $moodText = $moodPreview.find(".moodpreview-text");
 
         function _mood() {
             var selectedMood = $moodSelect.val();
@@ -114,26 +132,19 @@ var postForm = (function($) {
         }
 
         var updatePreview = function() {
-            if ( ! moodpics ) return;
-
-            $("#js-moodpreview .moodpreview-image").fadeOut("fast", function() {
-                var $this = $(this);
-                $this.empty();
-
-                $("#js-moodpreview")
-                    .removeClass("columns medium-4")
-                    .prev()
-                        .removeClass("medium-8");
-
+            $moodImage.fadeOut("fast", function() {
+                $moodImage.empty();
                 var mood = _mood();
-                if ( mood[1] !== "" ) {
-                    $this.append($("<img />",{ src: mood[1], width: mood[2], height: mood[3]}))
-                         .fadeIn();
+                var hasImage = mood[1] !== "";
 
-                    $("#js-moodpreview")
-                        .addClass("columns medium-4")
-                        .prev()
-                            .addClass("columns medium-8");
+                if ( ! inlinePreview ) {
+                    $moodPreview.toggleClass("columns medium-4", hasImage)
+                        .prev().toggleClass("medium-8", hasImage);
+                }
+
+                if ( hasImage ) {
+                    $moodImage.append($("<img />", { src: mood[1], width: mood[2], height: mood[3] }))
+                        .fadeIn();
                 }
             });
         }
@@ -144,26 +155,14 @@ var postForm = (function($) {
                 var mood = _mood();
                 customMoodText = mood[0];
             }
-            $("#js-moodpreview .moodpreview-text").text( customMoodText );
-
+            $moodText.text( customMoodText );
         }
 
-        // initialize...
-        if( moodpics ) {
-            $moodSelect
-                .change(updatePreview)
-                .change(updatePreviewText)
-                .closest(".columns")
-                    .after("<div id='js-moodpreview' class='moodpreview'>"
-                        + "<div class='moodpreview-text'></div>"
-                        + "<div class='moodpreview-image'></div>"
-                        + "</div>");
+        $moodSelect.change(updatePreview).change(updatePreviewText);
+        $customMood.change(updatePreviewText);
 
-            $customMood.change(updatePreviewText);
-
-            updatePreview();
-            updatePreviewText();
-        }
+        updatePreview();
+        updatePreviewText();
     };
 
     var initSecurity = function($form, security_options, opts) {
@@ -338,7 +337,7 @@ var postForm = (function($) {
 
         }
 
-        $form.bind( "journalselect", function(e, journal) {
+        $form.on( "journalselect", function(e, journal) {
             var anon = ! journal.name;
             if ( $security_select.length > 0 ) {
                 if ( anon ) {
@@ -383,11 +382,13 @@ var postForm = (function($) {
         });
     };
 
-    var initSlug = function($form, $dateElement) {
+    var initSlug = function($form, $dateElement, journalBases) {
         var $slug = $("#js-entry-slug");
-        var $slugBase = $("#js-slug-base");
+        if (!$slug.length) return;
 
-        var slug = $slug.val(), base_url = '';
+        var $preview = $("#js-slug-base");
+
+        var baseUrl = "";
 
         // Takes an input string and sluggifies it. If you update this, please
         // also update LJ::canonicalize_slug in cgi-bin/LJ/Web.pm.
@@ -401,33 +402,44 @@ var postForm = (function($) {
                     .toLowerCase();
         }
 
-        function updateSlugBase() {
-            var dval = $dateElement.val().replace(/-/g, '/');
+        function updateSlugPreview() {
+            var datePath = $dateElement.val().replace(/-/g, "/");
+            var slug = toSlug($slug.val());
 
-            $slugBase.text(base_url + "/" + dval + "/");
+            $preview.text(baseUrl + "/" + datePath + "/" + (slug ? slug + ".html" : ""));
         }
 
-        $slug.change(function(e) {
-            slug = toSlug($slug.val());
-            $slug.val(slug);
+        $slug.on("input", updateSlugPreview).on("change", function() {
+            $slug.val(toSlug($slug.val()));
 
-            updateSlugBase();
-            e.preventDefault();
+            updateSlugPreview();
         });
 
-        $dateElement.change(function(e) {
-            updateSlugBase();
+        $dateElement.on("change", updateSlugPreview);
+
+        $form.on("journalselect", function(evt, journal) {
+            var journalName = journal.name || "[journal]";
+            baseUrl = journalBases[journal.name] || (Site.user_domain
+                ? window.location.protocol + "//" + journalName.replace(/_/g, "-") + "." + Site.user_domain
+                : window.location.origin + "/~" + journalName);
+            updateSlugPreview();
         });
 
-        $form.bind('journalselect', function(evt, journal) {
-            base_url = 'http://' + (journal.name || "[journal]") + '.' + Site.user_domain;
-            updateSlugBase();
-        });
-
-        updateSlugBase();
+        updateSlugPreview();
     };
 
     var initTags = function($form) {
+        var $notice = $("#entry-tag-permission");
+        var $journal = $("#js-usejournal").filter("select");
+        if ( $notice.length && $journal.length ) {
+            $form.on("journalselect", function() {
+                var permission = $journal.find("option:selected").attr("data-tag-permission") || "";
+                $notice.attr("data-tag-permission", permission)
+                    .text(permission ? $notice.attr("data-" + permission) : "")
+                    .prop("hidden", !permission);
+            });
+        }
+
         $form.one("journalselect", function(e, journal) {
             var $taglist = $("#js-taglist");
             var canGetTags = hasRemote() && journal.name;
@@ -447,7 +459,7 @@ var postForm = (function($) {
             if ( canGetTags )
                 $taglist.tagBrowser({fallbackLink: "#js-taglist-link"});
 
-            $form.bind("journalselect", function(e, journal) {
+            $form.on("journalselect", function(e, journal) {
                 if ( journal.name ) {
                     $taglist.autocompletewithunknown( "populate",
                         Site.siteroot + "/__rpc_gettags?user=" + journal.name, journal.name );
@@ -561,7 +573,7 @@ var postForm = (function($) {
             var $inputs = $(".displaydate-component .inner").find("input[type=text], button");
             $inputs.prop("disabled", $(this).is(":checked"));
         });
-        $form.submit(function() {
+        $form.on("submit prepare-datetime", function() {
             if ( $("#js-entrytime-autoupdate").is(":checked") ) {
                 setTimeToNow();
 
@@ -581,7 +593,8 @@ var postForm = (function($) {
                 .find(".last-visible")
                     .removeClass("last-visible")
                 .end()
-                .find(".row:visible:last")
+                .find(".row:visible")
+                .last()
                     .addClass("last-visible");
         }
 
@@ -591,7 +604,7 @@ var postForm = (function($) {
         $crosspost.find("input[type=checkbox]").change(setLastVisible);
         setLastVisible();
 
-        $form.bind("journalselect", function(e, journal) {
+        $form.on("journalselect", function(e, journal) {
             if ( journal.name && journal.isremote )
                 $crosspost.crosspost("toggle", "community", ! journal.iscomm, true);
             else
@@ -600,7 +613,7 @@ var postForm = (function($) {
     };
 
     var initSticky = function($form) {
-        $form.bind("journalselect-full", function(e, journal) {
+        $form.on("journalselect-full", function(e, journal) {
             if ( journal.name && journal.isremote ) {
                 if ( journal.iscomm ) {
                     $(".components-columns .sticky-component:not(.inactive-component)").hide();
@@ -610,10 +623,10 @@ var postForm = (function($) {
 
                 $(".sticky-component")
                     .filter(":visible")
-                        .find("input").removeAttr("disabled")
+                        .find("input").prop("disabled", false)
                     .end().end()
                     .filter(":not(:visible)")
-                        .find("input").attr("disabled", "");
+                        .find("input").prop("disabled", true);
             }
         });
 
@@ -633,7 +646,7 @@ var postForm = (function($) {
         initCurrents(entryForm, formData.moodpics);
         initSecurity(entryForm, formData.security, { edit: formData.edit } );
         initJournal(entryForm);
-        initSlug(entryForm, $("#js-entrytime-date"));
+        initSlug(entryForm, $("#js-entrytime-date"), formData.journalBases);
         initTags(entryForm);
         initDate(entryForm, { edit: formData.edit });
         initCrosspost(entryForm);

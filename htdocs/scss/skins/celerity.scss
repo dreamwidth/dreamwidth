@@ -307,3 +307,16 @@ footer { border-top: 4px double $header-image-color;
     color: $pagination-link-current-font-color;
     
 }
+
+#inbox_folders {
+    .folders {
+        a {
+            color: #221;
+            
+            &.selected,
+            &:hover {
+                color: #221;
+            }
+        }
+    }
+}

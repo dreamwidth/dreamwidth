@@ -306,7 +306,8 @@ sub url {
 
     my $base_url = $self->ditemid;
 
-    if ( my $slug = $self->slug ) {
+    my $slug = $self->slug;
+    if ( defined $slug && length $slug > 0 ) {
         my $ymd = join( '/', split( '-', substr( $self->eventtime_mysql, 0, 10 ) ) );
         $base_url = $ymd . "/" . $slug;
     }
@@ -552,8 +553,7 @@ sub slug {
 
         my $db =
             $u->selectrow_array( q{SELECT slug FROM logslugs WHERE journalid = ? AND jitemid = ?},
-            undef, $jid, $self->{jitemid} )
-            || '';
+            undef, $jid, $self->{jitemid} ) // '';
         croak $u->errstr if $u->err;
 
         LJ::MemCache::set( [ $jid, "logslug:$jid:$self->{jitemid}" ], $db );
@@ -593,6 +593,56 @@ sub slug {
 
     $self->{_loaded_slug} = 1;
     return $self->{slug} = $slug;
+}
+
+# class method: load the slugs of many entries, possibly from several
+# journals, with one memcache round trip, instead of one per entry in slug.
+# Entries missing from memcache are loaded with one query per journal and
+# added to memcache; add, not set, so that a slug saved by another request
+# after the query is not overwritten.
+sub preload_slugs {
+    my ( $class, $entlist ) = @_;
+
+    my %seen;
+    my @need = grep { !$_->{_loaded_slug} && !$seen{$_}++ } @$entlist;
+    return unless @need;
+
+    my $memkey = sub {
+        my ( $jid, $jitemid ) = ( $_[0]->{u}->id, $_[0]->{jitemid} );
+        return [ $jid, "logslug:$jid:$jitemid" ];
+    };
+    my $mem = LJ::MemCache::get_multi( map { $memkey->($_) } @need ) || {};
+
+    my %miss;
+    foreach my $en (@need) {
+        my $mc = $mem->{ $memkey->($en)->[1] };
+        if ( defined $mc ) {
+            $en->{slug}         = $mc;
+            $en->{_loaded_slug} = 1;
+            next;
+        }
+        push @{ $miss{ $en->{u}->id } }, $en;
+    }
+
+    foreach my $entries ( values %miss ) {
+        my $u    = $entries->[0]{u};
+        my $in   = join( ',', map { '?' } @$entries );
+        my $sql  = "SELECT jitemid, slug FROM logslugs WHERE journalid = ? AND jitemid IN ($in)";
+        my $rows = eval {
+            $u->selectall_arrayref( $sql, undef, $u->id, map { $_->{jitemid} } @$entries );
+        };
+
+        # on a database error, leave these entries to slug, which reports it
+        next if !$rows || $u->err;
+
+        my %slugs = map { $_->[0] => $_->[1] } @$rows;
+        foreach my $en (@$entries) {
+            my $slug = $slugs{ $en->{jitemid} } // '';
+            LJ::MemCache::add( $memkey->($en), $slug );
+            $en->{slug}         = $slug;
+            $en->{_loaded_slug} = 1;
+        }
+    }
 }
 
 sub prop {
@@ -1068,10 +1118,11 @@ sub visible_to {
 
     if ( $self->security eq "usemask" ) {
 
-        # check if it's a community and they're a member
+        # community members can see members-only entries, and so can
+        # community administrators, as they can see private entries
         return 1
             if $self->journal->is_community
-            && $remote->member_of( $self->journal );
+            && ( $remote->member_of( $self->journal ) || $remote->can_manage( $self->journal ) );
 
         my $gmask   = $self->journal->trustmask($remote);
         my $allowed = ( int($gmask) & int( $self->{'allowmask'} ) );
@@ -1087,7 +1138,8 @@ sub visible_to {
 sub visible_comment {
     my ( $self, $dtalkid, $u ) = @_;
 
-    return undef unless ( $dtalkid // '' ) =~ /^\d+$/ && $dtalkid % 256 == $self->anum;
+    return undef
+        unless ( $dtalkid // '' ) =~ /^\d+$/ && $dtalkid >= 256 && $dtalkid % 256 == $self->anum;
 
     my $comment = LJ::Comment->new( $self->journal, dtalkid => $dtalkid );
     return undef unless $comment->valid;
@@ -1971,8 +2023,9 @@ sub get_log2_recent_user {
                     my $ju = LJ::load_userid( $item->{journalid} );
                     if ( $ju->is_community ) {
 
-                        # communities don't have masks towards users, so fake it
-                        $mask = $remote->member_of($ju) ? 1 : 0;
+                        # communities don't have masks towards users, so fake it;
+                        # administrators see members-only entries as members do
+                        $mask = ( $remote->member_of($ju) || $remote->can_manage($ju) ) ? 1 : 0;
                     }
                     else {
                         $mask = $ju->trustmask($remote);

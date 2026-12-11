@@ -41,6 +41,7 @@ my $host           = 'livejournal.com';
 
     package Test::NotFoundUA;
     sub new { return bless {}, shift }
+    sub ssl_opts { }
     sub get { return HTTP::Response->new( 404, 'Not Found' ) }
 }
 {
@@ -70,8 +71,6 @@ my @remote_events = (
         anum      => 7,
         subject   => 'first',
         event     => 'hello from <lj user="friend">',
-        security  => 'public',
-        allowmask => 0,
         eventtime => '2009-03-04 05:06:07',
         logtime   => '2009-03-04 05:06:08',
         props     => {},
@@ -81,8 +80,6 @@ my @remote_events = (
         anum      => 9,
         subject   => 'second',
         event     => 'more',
-        security  => 'public',
-        allowmask => 0,
         eventtime => '2009-03-05 05:06:07',
         logtime   => '2009-03-05 05:06:08',
         props     => {},
@@ -159,7 +156,6 @@ sub run_job {
         arg      => { userid => $u->id, import_data_id => 1 },
         funcname => $class
     );
-    DW::Importer::Job->reset_exit_request;
     $class->work($job);
     return $job;
 }
@@ -188,7 +184,6 @@ sub events {
     is( $job->{message}, 'XMLRPC failure: Server is busy', 'with the remote\'s message' );
     is( status_of('lj_entries'),  'queued', 'the item stays queued for the retry' );
     is( status_of('lj_comments'), 'init',   'comments keep waiting' );
-    ok( DW::Importer::Job->exit_requested, 'the entries worker asks to be replaced even so' );
     is_deeply( [ keys %{ DW::Worker::ContentImporter::Local::Entries->get_entry_map($u) } ],
         [], 'nothing was posted' );
 }
@@ -232,7 +227,6 @@ sub events {
 
     is( status_of('lj_entries'),  'succeeded', 'the item succeeded' );
     is( status_of('lj_comments'), 'ready',     'comments are ready to run' );
-    ok( DW::Importer::Job->exit_requested, 'the worker asks to be replaced' );
 
     my @events = grep { $_->{type} ne 'temp_fail' } events();
     is( scalar @events,     1,    'one notification, besides the retries' );

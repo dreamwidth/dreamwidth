@@ -76,6 +76,11 @@ test_psgi $app, sub {
     my ( $edit_location, $entry );
 
     subtest 'an old posting link opens simple mode, which posts the full entry' => sub {
+        my $native = $request->( GET '/entry/new' );
+        is( $native->code, 200, 'the native editor opens directly without a saved layout' );
+        ok( !simple_form( $native->content, 'http://localhost/entry/new' ),
+            'the native editor keeps its advanced default' );
+
         my $res = $request->( GET '/update.bml?subject=Simple+subject' );
         is( $res->code, 302, 'the retired posting page redirects' );
         my $location = URI->new( $res->header('Location') );
@@ -184,6 +189,37 @@ test_psgi $app, sub {
             'simple', 'switching back to the simple layout restores it' );
     };
 
+    subtest 'the saved simple layout applies to native entry links' => sub {
+        my @paths = ( '/entry/new', '/entry/' . $owner->user . '/new' );
+        push @paths, '/entry/' . $owner->user . '/' . $entry->ditemid . '/edit' if $entry;
+
+        for my $path (@paths) {
+            my $res = $request->( GET "$path?style=mine" );
+            is( $res->code, 303, "$path selects the saved layout" );
+            my $location = URI->new( $res->header('Location') // '' );
+            is( $location->path, $path, 'the selected layout keeps the same route' );
+            is_deeply(
+                { $location->query_form },
+                { mode => 'simple', style => 'mine' },
+                'the selected layout keeps the viewing style'
+            );
+            my $simple = "$path?mode=simple&style=mine";
+            $res = $request->( GET $simple );
+            my $form = simple_form( $res->content, "http://localhost$simple" );
+            ok( $form, 'the redirected route renders the simple form' ) or next;
+            is( { URI->new( $form->action )->query_form }->{mode},
+                'simple', 'the form submits in the same layout' );
+
+            my $advanced = "$path?mode=advanced";
+            $res = $request->( GET $advanced );
+            is( $res->code, 200, 'explicit advanced mode opens directly' );
+            ok(
+                !simple_form( $res->content, "http://localhost$advanced" ),
+                'explicit advanced mode overrides the saved choice'
+            );
+        }
+    };
+
     subtest 'updatepage beta users get the advanced layout before migration' => sub {
         my $tester = temp_user();
         $tester->update_self( { status => 'A' } );
@@ -252,6 +288,24 @@ test_psgi $app, sub {
         $res  = $request->( $form->click('action:delete') );
         is( $res->code,           200,   'deleting returns the success page' );
         is( latest_entry($owner), undef, 'the entry is gone' );
+    };
+
+    subtest 'an explicit advanced post keeps its layout on the success page' => sub {
+        my $url    = '/entry/new?mode=advanced';
+        my $res    = $request->( GET $url );
+        my ($form) = grep { ( $_->attr('id') // '' ) eq 'js-post-entry' }
+            HTML::Form->parse( $res->content, "http://localhost$url" );
+        ok( $form, 'the advanced form renders' ) or return;
+
+        $form->value( subject => 'Advanced override' );
+        $form->value( event   => 'Body of the advanced override' );
+        $form->value( editor  => 'html_raw0' );
+        $res = $request->( $form->click('action:post') );
+        is( $res->code, 200, 'posting returns the success page' );
+        my ($href) = $res->content =~ m{href="([^"]*/entry/[^"/]+/\d+/edit[^"]*)"};
+        like( $href // '', qr/\bmode=advanced\b/, 'the edit link keeps the explicit layout' );
+        is( LJ::load_userid( $owner->id, 1 )->entryform_layout,
+            'simple', 'posting does not rewrite the saved layout preference' );
     };
 };
 

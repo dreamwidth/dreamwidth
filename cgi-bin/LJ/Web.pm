@@ -26,7 +26,9 @@ use DW::Auth::Challenge;
 use DW::External::Site;
 use DW::Request;
 use DW::Formats;
+use DW::RichText;
 use LJ::Utils;
+use LJ::TextUtil;
 use LJ::Global::Constants;
 use LJ::Event;
 use LJ::Subscription::Pending;
@@ -118,20 +120,7 @@ sub date_to_view_links {
 # returns: The auto-linkified text.
 # </LJFUNC>
 sub auto_linkify {
-    my $str   = shift;
-    my $match = sub {
-        my $str = shift;
-        if ( $str =~ /^(.*?)(&(#39|quot|lt|gt)(;.*)?)$/ ) {
-            return "<a href='$1'>$1</a>$2";
-        }
-        else {
-            return "<a href='$str'>$str</a>";
-        }
-    };
-    $str =~ s!(https?://[^\s\'\"\<\>]+[a-zA-Z0-9_/&=\-])! $match->( $1 ); !ge
-        if defined $str;
-
-    return $str;
+    return LJ::auto_link_urls( $_[0], sub { "<a href='$_[0]'>$_[0]</a>" } );
 }
 
 # return 1 if URL is a safe stylesheet that S1/S2/etc can pull in.
@@ -704,7 +693,8 @@ sub create_qr_div {
     }
 
     # hashref with "selected" and "items" keys
-    my $editors = DW::Formats::select_items( preferred => $remote->prop('comment_editor'), );
+    my $editors =
+        DW::Formats::select_items( preferred => $remote->prop('comment_editor'), comment => 1 );
 
     # FIXME: This is incoherent on reading/network pages. (But it's only
     # noticeable when viewing the reading/network page of someone who wouldn't
@@ -725,7 +715,8 @@ sub create_qr_div {
             current_icon_kw => $userpic_kw,
             current_icon    => LJ::Userpic->new_from_keyword( $remote, $userpic_kw ),
 
-            editors => $editors,
+            editors    => $editors,
+            rte_config => DW::RichText::comment_config($remote),
 
             foundation_beta => !LJ::BetaFeatures->user_in_beta( $remote => "nos2foundation" ),
 
@@ -1219,7 +1210,7 @@ sub res_includes {
 
                 my $path;
                 my $mtime = _file_modtime( $key, $now );
-                if ( $key =~ m!^stc/fck/! || $LJ::FORCE_WSTAT{$key} ) {
+                if ( $LJ::FORCE_WSTAT{$key} ) {
                     $path = "w$key";    # wstc/ instead of stc/
                 }
                 else {
@@ -1283,6 +1274,15 @@ sub res_includes {
     }
 
     return $ret;
+}
+
+# The URL res_includes would use for one js/ or stc/ file, for a script that
+# loads the file itself, later.
+sub res_url {
+    my ($key) = @_;
+    my ( $dir, $path ) = $key =~ m!^(js|stc)/(.+)$! or die "Bogus reskey $key";
+    my $prefix = $dir eq 'js' ? $LJ::JSPREFIX : $LJ::STATPREFIX;
+    return "$prefix/??$path?v=" . ( _file_modtime( $key, time() ) // '' );
 }
 
 sub res_includes_head {
@@ -1422,9 +1422,6 @@ sub control_strip {
         web.controlstrip.select.friends.communities
         web.controlstrip.select.friends.feeds
         web.controlstrip.select.friends.journals
-        web.controlstrip.status.yourjournal
-        web.controlstrip.status.yournetworkpage
-        web.controlstrip.status.yourreadingpage
         web.controlstrip.userpic.alt
         web.controlstrip.userpic.title
     );
@@ -1511,80 +1508,23 @@ sub control_strip {
                 . "'>$ml{'web.controlstrip.links.queue'}</a>";
         }
     }
-    my $journal_display = $journal->ljuser_display;
-    my %statustext      = (
-        'yourjournal'            => $ml{'web.controlstrip.status.yourjournal'},
-        'yourfriendspage'        => $ml{'web.controlstrip.status.yourreadingpage'},
-        'yourfriendsfriendspage' => $ml{'web.controlstrip.status.yournetworkpage'},
-        'personal' =>
-            LJ::Lang::ml( 'web.controlstrip.status.personal', { 'user' => $journal_display } ),
-        'personalfriendspage' => LJ::Lang::ml(
-            'web.controlstrip.status.personalreadingpage',
-            { 'user' => $journal_display }
-        ),
-        'personalfriendsfriendspage' => LJ::Lang::ml(
-            'web.controlstrip.status.personalnetworkpage',
-            { 'user' => $journal_display }
-        ),
-        'community' =>
-            LJ::Lang::ml( 'web.controlstrip.status.community', { 'user' => $journal_display } ),
-        'syn'   => LJ::Lang::ml( 'web.controlstrip.status.syn',   { 'user' => $journal_display } ),
-        'other' => LJ::Lang::ml( 'web.controlstrip.status.other', { 'user' => $journal_display } ),
-        'mutualtrust' =>
-            LJ::Lang::ml( 'web.controlstrip.status.mutualtrust', { 'user' => $journal_display } ),
-        'mutualtrust_mutualwatch' => LJ::Lang::ml(
-            'web.controlstrip.status.mutualtrust_mutualwatch',
-            { 'user' => $journal_display }
-        ),
-        'mutualtrust_watch' => LJ::Lang::ml(
-            'web.controlstrip.status.mutualtrust_watch',
-            { 'user' => $journal_display }
-        ),
-        'mutualtrust_watchedby' => LJ::Lang::ml(
-            'web.controlstrip.status.mutualtrust_watchedby',
-            { 'user' => $journal_display }
-        ),
-        'mutualwatch' =>
-            LJ::Lang::ml( 'web.controlstrip.status.mutualwatch', { 'user' => $journal_display } ),
-        'trust_mutualwatch' => LJ::Lang::ml(
-            'web.controlstrip.status.trust_mutualwatch',
-            { 'user' => $journal_display }
-        ),
-        'trust_watch' =>
-            LJ::Lang::ml( 'web.controlstrip.status.trust_watch', { 'user' => $journal_display } ),
-        'trust_watchedby' => LJ::Lang::ml(
-            'web.controlstrip.status.trust_watchedby',
-            { 'user' => $journal_display }
-        ),
-        'trustedby_mutualwatch' => LJ::Lang::ml(
-            'web.controlstrip.status.trustedby_mutualwatch',
-            { 'user' => $journal_display }
-        ),
-        'trustedby_watch' => LJ::Lang::ml(
-            'web.controlstrip.status.trustedby_watch',
-            { 'user' => $journal_display }
-        ),
-        'trustedby_watchedby' => LJ::Lang::ml(
-            'web.controlstrip.status.trustedby_watchedby',
-            { 'user' => $journal_display }
-        ),
-        'maintainer' =>
-            LJ::Lang::ml( 'web.controlstrip.status.maintainer', { 'user' => $journal_display } ),
-        'memberwatcher' =>
-            LJ::Lang::ml( 'web.controlstrip.status.memberwatcher', { 'user' => $journal_display } ),
-        'watcher' =>
-            LJ::Lang::ml( 'web.controlstrip.status.watcher', { 'user' => $journal_display } ),
-        'member' =>
-            LJ::Lang::ml( 'web.controlstrip.status.member', { 'user' => $journal_display } ),
-        'trusted' =>
-            LJ::Lang::ml( 'web.controlstrip.status.trusted', { 'user' => $journal_display } ),
-        'watched' =>
-            LJ::Lang::ml( 'web.controlstrip.status.watched', { 'user' => $journal_display } ),
-        'trusted_by' =>
-            LJ::Lang::ml( 'web.controlstrip.status.trustedby', { 'user' => $journal_display } ),
-        'watched_by' =>
-            LJ::Lang::ml( 'web.controlstrip.status.watchedby', { 'user' => $journal_display } ),
+
+    # Only one status line is shown, so look up just that string. Most status
+    # names match their string suffix; these are the exceptions.
+    my %statuscode = (
+        yourfriendspage            => 'yourreadingpage',
+        yourfriendsfriendspage     => 'yournetworkpage',
+        personalfriendspage        => 'personalreadingpage',
+        personalfriendsfriendspage => 'personalnetworkpage',
+        trusted_by                 => 'trustedby',
+        watched_by                 => 'watchedby',
     );
+    my $statustext = sub {
+        my ($status) = @_;
+        my $code = 'web.controlstrip.status.' . ( $statuscode{$status} // $status );
+        return LJ::Lang::ml($code) if $status =~ /^your/;
+        return LJ::Lang::ml( $code, { user => $journal->ljuser_display } );
+    };
 
     # Vars for controlstrip.tt
     my $template_args = {
@@ -1672,13 +1612,13 @@ sub control_strip {
 
         if ( $remote->equals($journal) ) {
             if ( $view_is->("read") ) {
-                $template_args->{'statustext'} = $statustext{'yourfriendspage'};
+                $template_args->{'statustext'} = $statustext->('yourfriendspage');
             }
             elsif ( $view_is->("network") ) {
-                $template_args->{'statustext'} = $statustext{'yourfriendsfriendspage'};
+                $template_args->{'statustext'} = $statustext->('yourfriendsfriendspage');
             }
             else {
-                $template_args->{'statustext'} = $statustext{'yourjournal'};
+                $template_args->{'statustext'} = $statustext->('yourjournal');
             }
 
             if ( $view_is->("read") || $view_is->("network") ) {
@@ -1755,74 +1695,74 @@ sub control_strip {
             my $mutual_watch = $watched && $watched_by ? 1 : 0;
 
             if ( $mutual_trust && $mutual_watch ) {
-                $template_args->{'statustext'} = $statustext{mutualtrust_mutualwatch};
+                $template_args->{'statustext'} = $statustext->('mutualtrust_mutualwatch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $mutual_trust && $watched ) {
-                $template_args->{'statustext'} = $statustext{mutualtrust_watch};
+                $template_args->{'statustext'} = $statustext->('mutualtrust_watch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $mutual_trust && $watched_by ) {
-                $template_args->{'statustext'} = $statustext{mutualtrust_watchedby};
+                $template_args->{'statustext'} = $statustext->('mutualtrust_watchedby');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted && $mutual_watch ) {
-                $template_args->{'statustext'} = $statustext{trust_mutualwatch};
+                $template_args->{'statustext'} = $statustext->('trust_mutualwatch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted_by && $mutual_watch ) {
-                $template_args->{'statustext'} = $statustext{trustedby_mutualwatch};
+                $template_args->{'statustext'} = $statustext->('trustedby_mutualwatch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ($mutual_trust) {
-                $template_args->{'statustext'} = $statustext{mutualtrust};
+                $template_args->{'statustext'} = $statustext->('mutualtrust');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ($mutual_watch) {
-                $template_args->{'statustext'} = $statustext{mutualwatch};
+                $template_args->{'statustext'} = $statustext->('mutualwatch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted && $watched ) {
-                $template_args->{'statustext'} = $statustext{trust_watch};
+                $template_args->{'statustext'} = $statustext->('trust_watch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted && $watched_by ) {
-                $template_args->{'statustext'} = $statustext{trust_watchedby};
+                $template_args->{'statustext'} = $statustext->('trust_watchedby');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted_by && $watched ) {
-                $template_args->{'statustext'} = $statustext{trustedby_watch};
+                $template_args->{'statustext'} = $statustext->('trustedby_watch');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ( $trusted_by && $watched_by ) {
-                $template_args->{'statustext'} = $statustext{trustedby_watchedby};
+                $template_args->{'statustext'} = $statustext->('trustedby_watchedby');
                 push( @$actionlinks, $links{add_friend} );
             }
             elsif ($trusted) {
-                $template_args->{'statustext'} = $statustext{trusted};
+                $template_args->{'statustext'} = $statustext->('trusted');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ($trusted_by) {
-                $template_args->{'statustext'} = $statustext{trusted_by};
+                $template_args->{'statustext'} = $statustext->('trusted_by');
                 push( @$actionlinks, $links{add_friend} );
             }
             elsif ($watched) {
-                $template_args->{'statustext'} = $statustext{watched};
+                $template_args->{'statustext'} = $statustext->('watched');
                 push( @$actionlinks, $links{edit_friend} );
             }
             elsif ($watched_by) {
-                $template_args->{'statustext'} = $statustext{watched_by};
+                $template_args->{'statustext'} = $statustext->('watched_by');
                 push( @$actionlinks, $links{add_friend} );
             }
             else {
                 if ( $view_is->("read") ) {
-                    $template_args->{'statustext'} = $statustext{'personalfriendspage'};
+                    $template_args->{'statustext'} = $statustext->('personalfriendspage');
                 }
                 elsif ( $view_is->("network") ) {
-                    $template_args->{'statustext'} = $statustext{'personalfriendsfriendspage'};
+                    $template_args->{'statustext'} = $statustext->('personalfriendsfriendspage');
                 }
                 else {
-                    $template_args->{'statustext'} = $statustext{'personal'};
+                    $template_args->{'statustext'} = $statustext->('personal');
                 }
                 push( @$actionlinks, $links{'add_friend'} );
             }
@@ -1844,7 +1784,7 @@ sub control_strip {
             }
 
             if ( $remote->can_manage_other($journal) ) {
-                $template_args->{'statustext'} = "$statustext{maintainer}";
+                $template_args->{'statustext'} = $statustext->('maintainer');
                 push( @$actionlinks, $links{post_to_community} )
                     if $haspostingaccess;
 
@@ -1861,7 +1801,7 @@ sub control_strip {
 
             }
             elsif ( $watching && $memberof ) {
-                $template_args->{'statustext'} = $statustext{memberwatcher};
+                $template_args->{'statustext'} = $statustext->('memberwatcher');
                 push( @$actionlinks, $links{post_to_community} )
                     if $haspostingaccess;
                 push( @$actionlinks, $links{leave_community} );
@@ -1869,7 +1809,7 @@ sub control_strip {
 
             }
             elsif ($watching) {
-                $template_args->{'statustext'} = $statustext{watcher};
+                $template_args->{'statustext'} = $statustext->('watcher');
                 push( @$actionlinks, $links{post_to_community} )
                     if $haspostingaccess;
                 push( @$actionlinks,
@@ -1881,7 +1821,7 @@ sub control_strip {
 
             }
             elsif ($memberof) {
-                $template_args->{'statustext'} = $statustext{member};
+                $template_args->{'statustext'} = $statustext->('member');
                 push( @$actionlinks, $links{post_to_community} )
                     if $haspostingaccess;
                 push( @$actionlinks,
@@ -1890,7 +1830,7 @@ sub control_strip {
 
             }
             else {
-                $template_args->{'statustext'} = $statustext{community};
+                $template_args->{'statustext'} = $statustext->('community');
                 push( @$actionlinks, $links{post_to_community} )
                     if $haspostingaccess;
                 push( @$actionlinks,
@@ -1901,7 +1841,7 @@ sub control_strip {
             }
         }
         elsif ( $journal->is_syndicated ) {
-            $template_args->{'statustext'} = $statustext{syn};
+            $template_args->{'statustext'} = $statustext->('syn');
             if ( $remote && !$remote->watches($journal) ) {
                 push( @$actionlinks, $links{add_friend} );
             }
@@ -1911,7 +1851,7 @@ sub control_strip {
             push( @$actionlinks, $links{syndicated_list} );
         }
         else {
-            $template_args->{'statustext'} = $statustext{other};
+            $template_args->{'statustext'} = $statustext->('other');
         }
 
     }
@@ -1926,23 +1866,23 @@ sub control_strip {
 
         if ( $journal->is_personal || $journal->is_identity ) {
             if ( $view_is->("read") ) {
-                $template_args->{'statustext'} = $statustext{'personalfriendspage'};
+                $template_args->{'statustext'} = $statustext->('personalfriendspage');
             }
             elsif ( $view_is->("network") ) {
-                $template_args->{'statustext'} = $statustext{'personalfriendsfriendspage'};
+                $template_args->{'statustext'} = $statustext->('personalfriendsfriendspage');
             }
             else {
-                $template_args->{'statustext'} = $statustext{'personal'};
+                $template_args->{'statustext'} = $statustext->('personal');
             }
         }
         elsif ( $journal->is_community ) {
-            $template_args->{'statustext'} = $statustext{'community'};
+            $template_args->{'statustext'} = $statustext->('community');
         }
         elsif ( $journal->is_syndicated ) {
-            $template_args->{'statustext'} = $statustext{'syn'};
+            $template_args->{'statustext'} = $statustext->('syn');
         }
         else {
-            $template_args->{'statustext'} = $statustext{'other'};
+            $template_args->{'statustext'} = $statustext->('other');
         }
 
         push( @$actionlinks, $links{'login'} ) unless $show_login_form;
@@ -2046,42 +1986,6 @@ jQuery(function(jQ){
     }
 })
 </script>};
-
-    return $ret;
-}
-
-# For the Rich Text Editor
-# Set JS variables for use by the RTE
-sub rte_js_vars {
-    my ($remote) = @_;
-
-    my $ret = '';
-
-    # The JS var canmakepoll is used by fckplugin.js to change the behaviour
-    # of the poll button in the RTE.
-    # Also remove any RTE buttons that have been set to disabled.
-    my $canmakepoll = "true";
-    $canmakepoll = "false" if ( $remote && !$remote->can_create_polls );
-    $ret .= "<script type='text/javascript'>\n";
-    $ret .= "    var RTEdisabled = new Array();\n";
-    my $rte_disabled = $LJ::DISABLED{rte_buttons} || {};
-    foreach my $key ( keys %$rte_disabled ) {
-        $ret .= "    RTEdisabled['$key'] = true;" if $rte_disabled->{$key};
-    }
-
-    $ret .= qq^
-        var canmakepoll = $canmakepoll;
-
-        function removeDisabled(ToolbarSet) {
-            for (var i=0; i<ToolbarSet.length; i++) {
-                for (var j=0; j<ToolbarSet[i].length; j++) {
-                    if (RTEdisabled[ToolbarSet[i][j]] == true) ToolbarSet[i].splice(j,1);
-                }
-            }
-        }
-
-        var SiteConfig = new Object();
-    </script>^;
 
     return $ret;
 }
@@ -2391,6 +2295,7 @@ sub canonicalize_slug {
     $str =~ s/-+/-/g;
     $str =~ s/^-|-$//g;
     $str = LJ::text_trim( $str, 255, 100 );
+    $str =~ s/-$//;
 
     return $str;
 }

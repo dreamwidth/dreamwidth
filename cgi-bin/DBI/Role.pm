@@ -284,6 +284,12 @@ sub get_dbh_conn {
     }
     $dsn .= ";mysql_connect_timeout=$timeout" if $timeout;
 
+    # Every table is latin1 and holds raw UTF-8 and gzip bytes, so the
+    # connection must be latin1 too or the server would convert them. Set it
+    # explicitly so it doesn't depend on what the client library or server
+    # happens to default to. DBD::mysql re-runs this on reconnect.
+    $dsn .= ";mysql_init_command=SET NAMES latin1";
+
     my $loop  = 1;
     my $tries = $DBI::Role::HAVE_HIRES ? 8 : 2;
     while ($loop) {
@@ -377,7 +383,14 @@ sub connection_bad {
 
     # MySQL 8.0+ uses SHOW REPLICA STATUS, earlier versions don't
     my $ss = eval {
-        my ($version) = $dbh->selectrow_array("SELECT VERSION()");
+
+        # a connection's server version can't change, so only ask once per
+        # handle, unless the driver may silently reconnect it to another server
+        my $version =
+            $dbh->{mysql_auto_reconnect}
+            ? ( $dbh->selectrow_array("SELECT VERSION()") )[0]
+            : ( $dbh->{private_dbirole_version} //=
+                ( $dbh->selectrow_array("SELECT VERSION()") )[0] );
         my $is_mysql8plus = $version =~ /^8\./ || $version =~ /^(\d+)/ && $1 >= 8;
         $dbh->selectrow_hashref( $is_mysql8plus ? "SHOW REPLICA STATUS" : "SHOW SLAVE STATUS" );
     };

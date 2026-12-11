@@ -252,22 +252,25 @@ sub faqbrowse_handler {
 
     }
 
-    my $dbh;
     my $categoryname;
     my @cleanfaqs;
     my $qterm = $GET->{'q'};
     $vars->{q} = $qterm ? "&q=" . LJ::eurl($qterm) : "";
 
+    # log these faq views, all in one write
+    if ( @faqs && $remote && LJ::is_enabled('faquses') ) {
+        my $dbh = LJ::get_db_writer();
+        $dbh->do(
+            "REPLACE INTO faquses (faqid, userid, dateview) VALUES "
+                . join( ', ', ('(?, ?, NOW())') x @faqs ),
+            undef,
+            map { ( $_->faqid, $remote->{'userid'} ) } @faqs
+        );
+    }
+
     foreach my $f (@faqs) {
         my $cleanf;
         my $faqid = $f->faqid;    # Used throughout, including in interpolations
-        $dbh ||= LJ::get_db_writer();
-
-        # log this faq view
-        if ( $remote && LJ::is_enabled('faquses') ) {
-            $dbh->do( "REPLACE INTO faquses (faqid, userid, dateview) " . "VALUES (?, ?, NOW())",
-                undef, $faqid, $remote->{'userid'} );
-        }
 
         my $summary = $f->summary_raw;
         my $answer  = $f->answer_raw;

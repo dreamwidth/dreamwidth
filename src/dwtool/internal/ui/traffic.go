@@ -23,7 +23,7 @@ type trafficState struct {
 	originalWeights []int // snapshot for diff display
 	tgCursor        int   // selected target group
 	step            trafficStep
-	prevView        view  // where to return on cancel
+	prevView        view // where to return on cancel
 	loading         bool
 	err             error
 }

@@ -7,8 +7,8 @@
     <li>[% dw.ml(
         'widget.accountstatistics.entries2',
         {
-            num_raw   => remote.number_of_posts,
-            num_comma => commafy( remote.number_of_posts )
+            num_raw   => number_of_posts,
+            num_comma => commafy( number_of_posts )
         }
         ) %]</li>
     <li>[% dw.ml(
@@ -18,10 +18,10 @@
     <li>[% dw.ml(
         'widget.accountstatistics.comments2',
         {
-            num_received_raw   => remote.num_comments_received,
-            num_received_comma => commafy( remote.num_comments_received ),
-            num_posted_raw     => remote.num_comments_posted,
-            num_posted_comma   => commafy( remote.num_comments_posted )
+            num_received_raw   => num_comments_received,
+            num_received_comma => commafy( num_comments_received ),
+            num_posted_raw     => num_comments_posted,
+            num_posted_comma   => commafy( num_comments_posted )
         }
         ) %]</li>
     <li>[% dw.ml(

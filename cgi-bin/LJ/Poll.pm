@@ -1027,6 +1027,25 @@ sub render {
         }
     }
 
+    # Vote counts for every question with items, from one query: one row per
+    # question and distinct answer. Group on the exact bytes so answers that
+    # the column's collation treats as equal are still counted apart.
+    my %tally;    # pollqid => [ [ value, number of voters ], ... ]
+    if ( $mode eq "results" ) {
+        my @qids = map { $_->pollqid } grep { $_->type ne "text" } @qs;
+        if (@qids) {
+            my $in = join( ',', map { '?' } @qids );
+            $sth =
+                $self->journal->prepare( "SELECT pollqid, MIN(value), COUNT(*) FROM pollresult2 "
+                    . "WHERE pollid=? AND journalid=? AND pollqid IN ($in) "
+                    . "GROUP BY pollqid, CAST(value AS BINARY)" );
+            $sth->execute( $pollid, $self->journalid, @qids );
+            while ( my ( $pqid, $val, $votes ) = $sth->fetchrow_array ) {
+                push @{ $tally{$pqid} }, [ $val, $votes ];
+            }
+        }
+    }
+
     my $results_table = "";
     ## go through all questions, adding to buffer to return
     foreach my $q (@qs) {
@@ -1120,19 +1139,17 @@ sub render {
                     "<br />" . LJ::Lang::ml( 'poll.useranswer', { "answer" => $preval{$qid} } );
             }
             elsif ( $q->type ne "text" ) {
-                ### but, if this is a non-text item, and we're showing results, need to load the answers:
-                $sth = $self->journal->prepare(
-                    "SELECT value FROM pollresult2 WHERE pollid=? AND pollqid=? AND journalid=?");
-                $sth->execute( $pollid, $qid, $self->journalid );
-                while ( my ($val) = $sth->fetchrow_array ) {
-                    $usersvoted++;
+                ### but, if this is a non-text item, and we're showing results, count the answers:
+                foreach my $answer ( @{ $tally{$qid} || [] } ) {
+                    my ( $val, $votes ) = @$answer;
+                    $usersvoted += $votes;
                     if ( $q->type eq "check" ) {
                         foreach ( split( /,/, $val ) ) {
-                            $itvotes{$_}++;
+                            $itvotes{$_} += $votes;
                         }
                     }
                     else {
-                        $itvotes{$val}++;
+                        $itvotes{$val} += $votes;
                     }
                 }
 

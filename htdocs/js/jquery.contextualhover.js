@@ -101,7 +101,7 @@ _create: function() {
             }
 
             trigger.ajaxtip({
-                tooltipClass: "ContextualPopup",
+                classes: { "ui-tooltip": "ui-corner-all ContextualPopup" },
                 loadingContent: "<img src='" + $.throbber.src + "' alt='Loading' />",
 
                 // called after the popup is opened
@@ -225,7 +225,8 @@ _renderPopup: function() {
                         '</div>';
     }
 
-    var username = data.display_username;
+    // identity display names can contain markup characters, and some identities have none
+    var username = $( "<div>" ).text( data.display_username || data.username ).html();
     var rel_strings = {
         member: "You are a member of " + username,
         watching: "You have subscribed to " + username,
@@ -404,7 +405,7 @@ _changeRelation: function($link) {
 
 jQuery(document).ready(function($){
     $(document).contextualhoversetup();
-    $(document.body).delegate( "*", "updatedcontent.entry.poll.comment", function(e) {
+    $(document.body).on( "updatedcontent.entry.poll.comment", "*", function(e) {
         e.stopPropagation();
         $(this).contextualhoversetup();
     });

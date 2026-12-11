@@ -17,6 +17,7 @@ on:
         - content-importer
         - content-importer-lite
         - content-importer-verify
+        - css-cleaner
         - directory-meta
         - distribute-invites
         - dw-change-poster-id
@@ -125,6 +126,15 @@ jobs:
           task-definition: ".github/workflows/tasks/worker-content-importer-verify-service.json"
           container-name: ${{ env.CONTAINER_NAME }}
           image: "${{ env.IMAGE_BASE }}@${{ github.event.inputs.tag }}"
+
+      - name: (css-cleaner) Render Amazon ECS task definition
+        if: github.event.inputs.service == 'css-cleaner'
+        id: render-worker-container-css-cleaner
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ".github/workflows/tasks/worker-css-cleaner-service.json"
+          container-name: ${{ env.CONTAINER_NAME }}
+          image: "ghcr.io/dreamwidth/dw-css-cleaner@${{ github.event.inputs.tag }}"
 
       - name: (directory-meta) Render Amazon ECS task definition
         if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == 'directory-meta'
@@ -489,6 +499,14 @@ jobs:
           task-definition: ${{ steps.render-worker-container-content-importer-verify.outputs.task-definition }}
           cluster: ${{ env.ECS_CLUSTER }}
           service: "worker-content-importer-verify-service"
+
+      - name: (css-cleaner) Deploy to Amazon ECS service
+        if: github.event.inputs.service == 'css-cleaner'
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition: ${{ steps.render-worker-container-css-cleaner.outputs.task-definition }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          service: "worker-css-cleaner-service"
 
       - name: (directory-meta) Deploy to Amazon ECS service
         if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == 'directory-meta'

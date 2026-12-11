@@ -13,25 +13,13 @@ the same terms as Perl itself.  For a copy of the license, please reference
 'perldoc perlartistic' or 'perldoc perlgpl'.
 %]
 [%- sections.title = '.title' | ml -%]
-[%- dw.need_res( 'stc/simple-form.css') -%]
+[%- CALL dw.active_resource_group( "foundation" ) -%]
+[%- dw.need_res( { group => "foundation" }
+    "stc/css/pages/admin/importer-history.css"
+) -%]
 [%- USE date -%]
 
-<form method="GET" class="simple-form">
-<fieldset>
-    [%- form.textbox(
-        label = dw.ml( "Username" )
-        id = "user"
-        name = "user"
-    ) -%]
-</fieldset>
-<fieldset class="submit">
-    [% form.submit(
-        value = dw.ml( ".form.submit" )
-    ) -%]
-</fieldset>
-</form>
-
-[%- IF result -%]
+[%- BLOCK action_result -%]
     [%- IF result.error -%]
     <div class="alert-box alert radius">
         [%- IF result.error == 'badaction' -%]
@@ -76,25 +64,67 @@ the same terms as Perl itself.  For a copy of the license, please reference
     [%- END -%]
 [%- END -%]
 
+[%- BLOCK pager -%]
+    [%- IF page.newer || page.older -%]
+    <nav class="importer-pager">
+        [%- IF page.newer -%]
+        <a href="[% site.root %]/admin/importer/history/?user=[% u.user | uri %]&amp;after=[% page.ids.first | uri %]">[% '.pager.newer' | ml %]</a>
+        [%- END -%]
+        [%- IF page.older -%]
+        <a class="importer-pager-older" href="[% site.root %]/admin/importer/history/?user=[% u.user | uri %]&amp;before=[% page.ids.last | uri %]">[% '.pager.older' | ml %]</a>
+        [%- END -%]
+    </nav>
+    [%- END -%]
+[%- END -%]
+
+<div class="importer-history">
+
+<form method="GET" action="[% site.root %]/admin/importer/history/" class="importer-search">
+    [%- form.textbox(
+        label = dw.ml( "Username" )
+        id = "user"
+        name = "user"
+    ) -%]
+    [%- form.submit(
+        value = dw.ml( ".form.submit" )
+        class = "button"
+    ) -%]
+</form>
+
+[%- IF result && !result_in_run -%]
+    [%- PROCESS action_result -%]
+[%- END -%]
+
 [%- IF username -%]
 <h2>[% username %]</h2>
 [%- END -%]
 
+[%- IF page.missing.defined -%]
+[%- missing_html = page.missing FILTER html -%]
+<div class="alert-box secondary radius">[% '.notfound' | ml( id = missing_html ) %]</div>
+[%- END -%]
+
 [%- IF imports && imports.size > 0 -%]
+[%- PROCESS pager -%]
 [%- FOREACH import = imports -%]
+<section class="importer-run" id="import-[% import.id | html %]">
 <h3>[% '.import.heading' | ml( id = import.id ) %]</h3>
+[%- IF result && result_in_run && result.import_data_id == import.id -%]
+    [%- PROCESS action_result -%]
+[%- END -%]
 <p>
-    [%- IF import.source %][% '.import.source' | ml( source = import.source ) %][% END -%]
+    [%- source_html = import.source FILTER html -%]
+    [%- IF import.source %][% '.import.source' | ml( source = source_html ) %][% END -%]
     [%- IF import.created %] [% '.import.created' | ml( created = date.format( import.created ) ) %][% END -%]
 </p>
 
 [%- UNLESS import.queue_complete -%]
-<p class="alert-box warning radius">[% '.queue.incomplete' | ml %]</p>
+<p class="alert-box radius">[% '.queue.incomplete' | ml %]</p>
 [%- END -%]
 
 <div class="import-actions">
 [%- IF import.can_cancel -%]
-    <form method="POST" style="display: inline">
+    <form method="POST" action="[% site.root %]/admin/importer/history/#import-[% import.id | html %]">
         [% dw.form_auth %]
         <input type="hidden" name="user" value="[% u.user | html %]" />
         <input type="hidden" name="import_data_id" value="[% import.id %]" />
@@ -113,7 +143,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
         [%- END -%]
     </span>
 [%- ELSE -%]
-    <form method="POST" style="display: inline">
+    <form method="POST" action="[% site.root %]/admin/importer/history/#import-[% import.id | html %]">
         [% dw.form_auth %]
         <input type="hidden" name="user" value="[% u.user | html %]" />
         <input type="hidden" name="import_data_id" value="[% import.id %]" />
@@ -123,7 +153,17 @@ the same terms as Perl itself.  For a copy of the license, please reference
 [%- END -%]
 </div>
 
-<table class="table">
+<div class="importer-table-scroll">
+<table class="table importer-items">
+<colgroup>
+    <col class="importer-col-item" />
+    <col class="importer-col-status" />
+    <col class="importer-col-created" />
+    <col class="importer-col-lasttouch" />
+    <col class="importer-col-job" />
+    <col class="importer-col-logs" />
+    <col class="importer-col-action" />
+</colgroup>
 <thead><tr>
     <th>[% '.col.item' | ml %]</th>
     <th>[% '.col.status' | ml %]</th>
@@ -136,7 +176,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
 <tbody>
 [%- FOREACH item = import.items -%]
     <tr>
-        <td>[% item.name %]</td>
+        <td>[% item.name | html %]</td>
         <td>[% item.status %]</td>
         <td>[% date.format( item.created ) %]</td>
         <td>[% item.last_touch ? date.format( item.last_touch ) : "-" %]</td>
@@ -164,7 +204,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
         </td>
         <td>
         [%- UNLESS import.retry_refusal -%]
-            <form method="POST">
+            <form method="POST" action="[% site.root %]/admin/importer/history/#import-[% import.id | html %]">
                 [% dw.form_auth %]
                 <input type="hidden" name="user" value="[% u.user | html %]" />
                 <input type="hidden" name="import_data_id" value="[% import.id %]" />
@@ -178,6 +218,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
 [%- END -%]
 </tbody>
 </table>
+</div>
 
 [%- IF import.other_logs.size -%]
 <p>[% '.logs.other' | ml %]
@@ -186,8 +227,12 @@ the same terms as Perl itself.  For a copy of the license, please reference
 [%- END -%]
 </p>
 [%- END -%]
+</section>
 
 [%- END -%]
+[%- PROCESS pager -%]
 [%- ELSIF username -%]
     <p>[% '.empty' | ml %]</p>
 [%- END -%]
+
+</div>

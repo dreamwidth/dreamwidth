@@ -400,6 +400,20 @@ function Page::print() {
 
 function print_stylesheet () {
 var string medium_media_query = generate_medium_media_query();
+var string small_media_query = generate_small_media_query();
+
+var string mobile_responsive_indent_css = "";
+if ($*comment_indent_style == "responsive") {
+    $mobile_responsive_indent_css = """
+    .comment-thread.comment-depth-indent-desktop {
+        margin-left: 0;
+    }
+
+    .comment-thread.comment-depth-indent-mobile:not(.comment-depth-1) {
+        margin-left: min(10px, 70px / max(1, var(--comment-indent-limit-mobile) - 1));
+    }
+""";
+}
 
 var string header_background = generate_background_css ($*image_background_header_url, $*image_background_header_repeat, $*image_background_header_position, $*color_header_background);
 var string header_secondary_background = generate_background_css ($*image_background_header_secondary_url, "no-repeat", "center left", new Color);
@@ -1193,6 +1207,59 @@ ul.comment-interaction-links li.cmt_hide::after {
 #footer #site-branding:after {
     content: ".";
     padding-right: 2px;
+}
+
+@media $small_media_query {
+    #canvas,
+    #header-canvas,
+    #content,
+    .page-top,
+    .navigation,
+    .page-top .inner {
+        margin-inline: 0;
+    }
+
+    #header-canvas,
+    #content,
+    .page-top {
+        padding-inline: 8px;
+    }
+
+    .comment-wrapper {
+        min-width: 0;
+    }
+
+    .comment-thread > .dwexpcomment[style*="margin-left:"] {
+        margin-left: min(calc((var(--comment-depth) - 1) * 25px), 50px, 20%) !important;
+    }
+
+    $mobile_responsive_indent_css
+
+    #content .module {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .entry .header,
+    .comment .header,
+    .entry .metadata,
+    .comment .metadata {
+        overflow-wrap: break-word;
+    }
+
+    .entry-content,
+    .comment-content,
+    .module-content {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .entry .contents > .inner,
+    .comment .contents > .inner,
+    .module-content {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
 }
 
 """;

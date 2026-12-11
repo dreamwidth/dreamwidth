@@ -19,6 +19,7 @@ package DW::Worker::ContentImporter::Local::Userpics;
 use strict;
 use Carp qw/ croak /;
 use Digest::MD5;
+use DW::Importer::Proxy;
 
 =head1 NAME
 
@@ -127,6 +128,7 @@ sub import_userpic {
         max_size => LJ::Userpic->max_allowed_bytes($u) + 1024,
         timeout  => 20,
     ) or croak 'unable to create useragent';
+    DW::Importer::Proxy->install($ua);
 
     my $identifier = $upic->{keywords}->[0] || $upic->{id};
 

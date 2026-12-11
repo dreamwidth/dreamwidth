@@ -1,0 +1,22 @@
+type: object
+required: [id, type, created_at, is_read, title]
+properties:
+  id:
+    type: string
+  type:
+    type: string
+  created_at:
+    type: integer
+    description: Unix time in seconds.
+  is_read:
+    type: boolean
+  title:
+    type: string
+  summary:
+    type: string
+  url:
+    type: string
+  actor:
+    type: string
+  journal:
+    type: string

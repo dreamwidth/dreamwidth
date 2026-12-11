@@ -113,10 +113,18 @@ sub highscores_handler {
             total_pages => $total_pages,
         };
 
+        my @shown_rows = @rows[ $first .. $shown ];
+        my $us         = LJ::load_userids( map { $_->{userid} } @shown_rows );
+
         my $count = 0;
-        foreach my $row ( @rows[ $first .. $shown ] ) {
+        foreach my $row (@shown_rows) {
             my $userid = $row->{'userid'};
-            my $user   = LJ::load_user( $row->{'user'} );
+
+            # load by name, as before, if the account by id is missing or
+            # no longer has the listed name
+            my $user = $us->{$userid};
+            $user = LJ::load_user( $row->{'user'} )
+                unless $user && $user->user eq $row->{'user'};
             next if $user->is_expunged;
             $count++;
             my $ljname = $user->ljuser_display;

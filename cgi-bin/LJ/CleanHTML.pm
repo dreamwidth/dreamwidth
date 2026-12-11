@@ -14,6 +14,7 @@
 package LJ::CleanHTML;
 use strict;
 
+use Encode qw(decode);
 use URI;
 use HTMLCleaner;
 use LJ::CSS::Cleaner;
@@ -41,6 +42,7 @@ sub mangle_email_address {
 #        'mode' => 'allow',
 #        'deny' => [qw(marquee)],
 #        'remove' => [qw()],
+#        'nonesting' => [qw(big)], # drop these tags (and their end tags) when one is already open
 #        'maximgwidth' => 100,
 #        'maximgheight' => 100,
 #        'keepcomments' => 1,
@@ -122,7 +124,6 @@ sub clean {
     my $auto_links  = !( $extractlinks || $opts->{noautolinks} );
 
     $auto_links  = 0 if $formatting ne 'html';
-    $cut         = 0 if $nodwtags;
     $at_mentions = 0 if $nodwtags;
 
     my $blocked_links =
@@ -138,6 +139,7 @@ sub clean {
     my $errref               = $opts->{errref};
     my $verbose_err = $opts->{verbose_err};                           # Verbose parse errors
     my @unclosed_tags;
+    my $textarea_opening;
 
     # for ajax cut tag parsing
     my $cut_retrieve = $opts->{cut_retrieve} || 0;
@@ -163,6 +165,12 @@ sub clean {
     }
 
     $action{'script'} = "eat";
+
+    # Tags that can't be nested: a second <big> inside an open <big> is dropped,
+    # since stacked <big> tags grow the text without limit. %nested_dropped
+    # counts the dropped ones so their end tags are dropped too.
+    my %nonesting = map { $_ => 1 } @{ $opts->{nonesting} || [] };
+    my %nested_dropped;
 
     # if removing sizes, remove heading tags
     if ($remove_sizes) {
@@ -203,8 +211,12 @@ sub clean {
         $addbreaks = 0;
     }
 
-    # Create the HTML parser we'll use to navigate the text from here on out:
-    my $p = HTML::TokeParser->new($data);
+    # Create the HTML parser we'll use to navigate the text from here on out.
+    # It numbers the tokens it hands out (1, 2, 3 ... in source order), so we can
+    # say exactly which token a report or a lookup is about.
+    my $start = "'S',tagname,attr,attrseq,text,token0";
+    $start .= ",offset" if $verbose_err;
+    my $p = LJ::CleanHTML::NumberedTokens->new( $data, start => $start );
 
     # Set up state variables:
     my @canonical_urls;    # extracted links
@@ -256,7 +268,7 @@ sub clean {
 
     };
 
-    my $htmlcleaner = HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url );
+    my $htmlcleaner;    # built on first use; only meta and link tags need it
 
     my $eating_ljuser_span = 0;     # bool, if we're eating an ljuser span
     my $ljuser_text_node   = "";    # the last text node we saw while eating ljuser tags
@@ -274,6 +286,51 @@ sub clean {
         input  => 1,
         select => 1,
         option => 1,
+    };
+
+    # The opening tag of an element whose contents we're discarding has just
+    # been read. Skip to the first close tag for it, as get_tag always did (not
+    # counting nesting: a block ends at the first matching close). If there is no
+    # close tag at all after it, the element was never really closed: drop only the
+    # opening tag, so the text after it still renders -- as text, through the
+    # normal path, never as live markup. Returns true if a close was found.
+    #
+    # Whether a close exists is worked out once, for the whole text: record the
+    # last close tag of each kind, and an opener numbered after it has none. (Looking
+    # ahead from every opener instead is quadratic when there are many unclosed
+    # ones, and this runs on every entry and comment.)
+    my %last_close;
+    my $find_closes = sub {
+        my %eaten = map { $_ => 1 } grep { $action{$_} eq 'eat' } keys %action;
+        $eaten{iframe} = 1;
+
+        my $n    = 0;
+        my $scan = LJ::CleanHTML::NumberedTokens->new($data);
+        while ( my $t = $scan->get_token ) {
+            $n++;
+            next unless $t->[0] eq 'E';
+            my $ttag = lc $t->[1];
+            $last_close{$ttag} = $n if $eaten{$ttag};
+        }
+        return 1;
+    };
+    my $closes_known = 0;
+
+    my $eat_block = sub {
+        my ($tag) = @_;
+        my $opener = $p->{dw_token_number};
+
+        $closes_known ||= $find_closes->();
+        if ( $opener > ( $last_close{$tag} || 0 ) ) {
+            $opts->{dropped_hook}->($opener) if $opts->{dropped_hook};
+            return 0;
+        }
+
+        while ( my $next = $p->get_token ) {
+            next unless $next->[0] eq 'E' && lc $next->[1] eq $tag;
+            return 1;
+        }
+        return 0;
     };
 
     my $start_capture = sub {
@@ -450,9 +507,9 @@ TOKEN:
             }
 
             # do some quick checking to see if this is an email address/URL, and if so, just
-            # escape it and ignore it
+            # escape it and ignore it. token0 is the original tag name without attributes.
             if ( $tag =~ m!(?:\@|://)! ) {
-                $newdata .= LJ::ehtml("<$tag>");
+                $newdata .= LJ::ehtml("<$token->[5]>");
                 next;
             }
 
@@ -484,9 +541,18 @@ TOKEN:
             $tag =~ s!/.+$!!;
 
             if ( defined $action{$tag} and $action{$tag} eq "eat" ) {
-                $p->unget_token($token);
-                $p->get_tag("/$tag");
+                $eat_block->($tag);
                 next;
+            }
+
+            if ( $nonesting{$tag} ) {
+                if ( $opencount{$tag} ) {
+                    $nested_dropped{$tag}++;
+                    next TOKEN;
+                }
+
+                # nothing of this tag is open any more, so no dropped end tags are pending
+                $nested_dropped{$tag} = 0;
             }
 
             # force this specific instance of the tag to be allowed (for conditional)
@@ -505,7 +571,7 @@ TOKEN:
                         if ( !$attr->{'/'} ) {
                             ## if not autoclosed tag (<iframe />),
                             ## then skip everything till the closing tag
-                            $p->get_tag("/iframe");
+                            $eat_block->("iframe");
                         }
                         next TOKEN;
                     }
@@ -515,16 +581,18 @@ TOKEN:
                 }
             }
 
-            # try to call HTMLCleaner's element-specific cleaner on this open tag
+            # try to call HTMLCleaner's element-specific cleaner on this open tag;
+            # the cleaner is built outside the eval, so a failure there still
+            # aborts clean
+            my $cleantag = $tag;
+            $cleantag =~ s/^.*://s;
+            $cleantag =~ s/[^\w]//g;
+            my $code = HTMLCleaner->can("CLEAN_$cleantag");
+            $htmlcleaner //= HTMLCleaner->new( valid_stylesheet => \&LJ::valid_stylesheet_url )
+                if $code;
             my $clean_res = eval {
-                my $cleantag = $tag;
-                $cleantag =~ s/^.*://s;
-                $cleantag =~ s/[^\w]//g;
-                no strict 'subs';
-                my $meth = "CLEAN_$cleantag";
-                my $seq  = $token->[3];               # attribute names, listref
-                my $code = $htmlcleaner->can($meth)
-                    or return 1;
+                return 1 unless $code;
+                my $seq = $token->[3];    # attribute names, listref
                 return $code->( $htmlcleaner, $seq, $attr );
             };
             next if !$@ && !$clean_res;
@@ -1057,8 +1125,14 @@ TOKEN:
                             # and only deal with non-self-closing tags
                             # which are not in a table
                             # (but we still want to close <table>; that's not yet inside the table)
-                            push @tagstack, $tag
-                                if !$slashclose && ( $tag eq "table" || !@tablescope );
+                            if ( !$slashclose
+                                && ( $tag eq 'table' || !@tablescope || $tag eq 'textarea' ) )
+                            {
+                                my $opening = [$tag];
+                                push @$opening, $token->[6], length $token->[4] if $verbose_err;
+                                push @tagstack, $opening if $tag eq 'table' || !@tablescope;
+                                $textarea_opening = $opening if $tag eq 'textarea';
+                            }
                         }
                         else { $newdata .= "&gt;"; }
                     }
@@ -1114,6 +1188,12 @@ TOKEN:
             # user conversion once we've exited a blockquote.
             if ( $disable_user_conversion && $tag eq 'blockquote' ) {
                 $disable_user_conversion = 0;
+            }
+
+            # this closes a nested tag that we dropped, so drop it too
+            if ( $nested_dropped{$tag} ) {
+                $nested_dropped{$tag}--;
+                next TOKEN;
             }
 
             my $allow;
@@ -1173,12 +1253,13 @@ TOKEN:
                     if ( $allow && !( $opts->{'noearlyclose'} && !$opencount{$tag} ) ) {
 
                         unless (@tablescope) {
-                            my $close;
-                            while ( ( $close = pop @tagstack ) && $close ne $tag ) {
+                            while ( my $opening = pop @tagstack ) {
+                                my ($close) = @$opening;
+                                last if $close eq $tag;
                                 $opencount{$close}--;
                                 next if $close =~ $slashclose_tags;
                                 $newdata .= "</$close>";
-                                push @unclosed_tags, "$close"
+                                push @unclosed_tags, $opening
                                     unless $close eq 'p' || $close eq 'li';
                             }
                         }
@@ -1186,7 +1267,7 @@ TOKEN:
                         # open table
                         if ( $tag eq 'table' ) {
                             pop @tablescope;
-                            pop @tagstack if $tagstack[-1] eq 'table';
+                            pop @tagstack if @tagstack && $tagstack[-1][0] eq 'table';
 
                             # closing tag within current table
                         }
@@ -1217,7 +1298,7 @@ TOKEN:
                 }
 
                 if ( defined $action{$tag}
-                    and $action{$tag} eq "conditional" && $tagstack[-1] eq $tag )
+                    and $action{$tag} eq "conditional" && @tagstack && $tagstack[-1][0] eq $tag )
                 {
                     $newdata .= "</$tag>";
                     pop @tagstack;
@@ -1235,19 +1316,22 @@ TOKEN:
             $newdata .= $token->[1];
         }
         elsif ( $type eq "T" ) {
-            my %url      = ();
-            my $urlcount = 0;
-
             if (@eatuntil) {
+                $opts->{text_hook}->( $token->[1], { raw => 1 }, $p->{dw_token_number} )
+                    if $opts->{text_hook};
                 push @capture, $token if $capturing_during_eat;
                 next TOKEN;
             }
 
             if ($eatall) {
+                $opts->{text_hook}->( $token->[1], { raw => 1 }, $p->{dw_token_number} )
+                    if $opts->{text_hook};
                 next TOKEN;
             }
 
             if ($eating_ljuser_span) {
+                $opts->{text_hook}->( $token->[1], { raw => 1 }, $p->{dw_token_number} )
+                    if $opts->{text_hook};
                 $ljuser_text_node = $token->[1];
                 next TOKEN;
             }
@@ -1262,56 +1346,29 @@ TOKEN:
                 && !$opencount{'textarea'}
                 && !$opencount{'lj-raw'};
 
-            # Stash any URLs that should be auto-linked, and insert temporary
-            # placeholders that can survive the next few escaping steps. We'll
-            # restore the URLs later as links.
-            if ( $auto_format && $auto_links && !$opencount{'a'} ) {
-                my $match = sub {
-                    my $str = shift;
-                    if ( $str =~ /^(.*?)(&(#39|quot|lt|gt)(;.*)?)$/ ) {
-                        $url{ ++$urlcount } = $1;
-                        return "&url$urlcount;$1&urlend;$2";
-                    }
-                    else {
-                        $url{ ++$urlcount } = $str;
-                        return "&url$urlcount;$str&urlend;";
-                    }
-                };
-                $token->[1] =~ s!(https?://[^\s\'\"\<\>]+[a-zA-Z0-9_/&=\-])! $match->( $1 ); !ge;
-            }
+            # Don't mangle code spans, code blocks, things that act like code
+            # blocks, or things we KNOW have foreign @mentions in em.
+            my $convert_mentions =
+                   $at_mentions
+                && !$disable_user_conversion
+                && !$opencount{'code'}
+                && !$opencount{'pre'}
+                && !$opencount{'textarea'}
+                && !$opencount{'lj-raw'};
 
-            # escape tags in text tokens.  shouldn't belong here!
-            # especially because the parser returns things it's
-            # confused about (broken, ill-formed HTML) as text.
-            $token->[1] =~ s/</&lt;/g;
-            $token->[1] =~ s/>/&gt;/g;
+            my $text_ctx = {
+                auto_format      => $auto_format,
+                auto_links       => $auto_links,
+                in_link          => $opencount{'a'},
+                convert_mentions => $convert_mentions,
+                usertag_opts     => {%$usertag_opts},
+            };
 
-            # auto-format some stuff!
-            if ($auto_format) {
+            # casual_to_explicit watches the cleaner's own view of each text token
+            $opts->{text_hook}->( $token->[1], $text_ctx, $p->{dw_token_number} )
+                if $opts->{text_hook};
 
-                # Add linebreaks
-                $token->[1] =~ s/\r?\n/<br \/>/g;
-                if ( !$opencount{'a'} ) {
-
-                    # Restore any auto-linked URLs as real HTML links
-                    $token->[1] =~ s/&url(\d+);(.*?)&urlend;/<a href=\"$url{$1}\">$2<\/a>/g;
-                }
-            }
-
-            # convert user mentions, if we're in an appropriate context
-            if ($at_mentions) {
-
-                # Don't mangle code spans, code blocks, things that act like
-                # code blocks, or things we KNOW have foreign @mentions in em.
-                if (   !$disable_user_conversion
-                    && !$opencount{'code'}
-                    && !$opencount{'pre'}
-                    && !$opencount{'textarea'}
-                    && !$opencount{'lj-raw'} )
-                {
-                    convert_user_mentions( \$token->[1], $usertag_opts );
-                }
-            }
+            $token->[1] = format_text_token( $token->[1], $text_ctx );
 
             $newdata .= $token->[1];
         }
@@ -1356,7 +1413,7 @@ TOKEN:
     # if we have a textarea open, we *MUST* close it first
     if ( $opencount{textarea} ) {
         $newdata .= "</textarea>";
-        push @unclosed_tags, "textarea";
+        push @unclosed_tags, $textarea_opening || ['textarea'];
     }
     $opencount{textarea} = 0;
 
@@ -1364,12 +1421,13 @@ TOKEN:
     # don't close tags that don't need a closing tag -- otherwise,
     # we output the closing tags in the wrong place (eg, a </td>
     # after the <table> was closed) causing unnecessary problems
-    foreach my $tag ( reverse @tagstack ) {
+    foreach my $opening ( reverse @tagstack ) {
+        my ($tag) = @$opening;
         next if $tag =~ $slashclose_tags;
         if ( $opencount{$tag} ) {
             $newdata .= "</$tag>";
             $opencount{$tag}--;
-            push @unclosed_tags, $tag unless $tag eq 'p' || $tag eq 'li';
+            push @unclosed_tags, $opening unless $tag eq 'p' || $tag eq 'li';
         }
     }
 
@@ -1384,6 +1442,12 @@ TOKEN:
     # extra-paranoid check
     1 while $newdata =~ s/<script\b//ig;
 
+    # Never replace a fatal parse error with this one: callers may accept unclosed tags.
+    if ( $verbose_err && !$$verbose_err && @unclosed_tags ) {
+        my $tag_str = join ', ', map { _unclosed_tag_context( $data, $_ ) } @unclosed_tags;
+        $$verbose_err = { error => '.error.markup.unclosed', opts => { tags => $tag_str } };
+    }
+
     $$data = $newdata;
     $$data .= $extra_text if $extra_text;    # invalid markup error
 
@@ -1397,14 +1461,75 @@ qq{<div style="color: #000; font: 12px Verdana, Arial, Sans-Serif; background-co
         $$data = $msg . $$data;
     }
 
-    # only add verbose errors for unclosed tags if we don't have another verbose error set
-    # otherwise, the tags error will overwrite more important errors like irreparable markup
-    if ( $verbose_err && ref($verbose_err) eq 'SCALAR' && scalar(@unclosed_tags) > 0 ) {
-        my $tag_str = "&lt;" . join( "&gt;, &lt;", @unclosed_tags ) . "&gt;";
-        $$verbose_err = { error => ".error.markup.unclosed", opts => { tags => $tag_str } };
+    return 0;
+}
+
+sub _unclosed_tag_context {
+    my ( $source, $opening ) = @_;
+    my ( $tag, $start, $length ) = @$opening;
+    return LJ::ehtml("<$tag>") unless defined $start;
+
+    my $limit  = 80;
+    my $octets = !utf8::is_utf8($$source);
+    my $span   = $octets ? $limit * 4 : $limit;
+    my $left   = $start > $span ? $start - $span : 0;
+    my $right  = $start + $length;
+    my $total  = length $$source;
+
+    # Align byte slices to UTF-8 character boundaries before decoding so valid
+    # multibyte characters are never split into replacement characters.
+    if ($octets) {
+        $left++ while $left < $start && ( ord( substr( $$source, $left, 1 ) ) & 0xC0 ) == 0x80;
     }
 
-    return 0;
+    my $before = substr( $$source, $left,  $start - $left );
+    my $opener = substr( $$source, $start, $length );
+    my $after_end = $right + $span;
+    $after_end = $total if $after_end > $total;
+    if ( $octets && $after_end < $total ) {
+        $after_end--
+            while $after_end > $right
+            && ( ord( substr( $$source, $after_end, 1 ) ) & 0xC0 ) == 0x80;
+    }
+    my $after = substr( $$source, $right, $after_end - $right );
+
+    if ($octets) {
+        $_ = decode( 'UTF-8', $_ ) for ( $before, $opener, $after );
+    }
+
+    my $omitted_before = $left > 0;
+    if ( length($before) > $limit ) {
+        $before         = substr( $before, -$limit );
+        $omitted_before = 1;
+    }
+    my $opener_truncated = length($opener) > $limit;
+    $opener = substr( $opener, 0, $limit ) if $opener_truncated;
+
+    my $omitted_after = $after_end < $total;
+    if ( length($after) > $limit ) {
+        $after         = substr( $after, 0, $limit );
+        $omitted_after = 1;
+    }
+
+    if ( $before =~ s/\A.*?\S+\s+(?=(?:\S+\s+){6}\S+\s*\z)//s ) {
+        $omitted_before = 1;
+    }
+    if ( $after =~ s/(\A\s*(?:\S+\s+){6}\S+)\s+\S.*\z/$1/s ) {
+        $omitted_after = 1;
+    }
+
+    for ( $before, $opener, $after ) {
+        s/\s+/ /g;
+        $_ = LJ::ehtml($_);
+        utf8::encode($_) if $octets;
+    }
+    $before =~ s/\A //;
+    $after  =~ s/ \z//;
+    $before = "... $before" if $omitted_before;
+    $opener .= '...'  if $opener_truncated;
+    $after  .= ' ...' if $omitted_after;
+
+    return "<q>$before<strong>$opener</strong>$after</q>";
 }
 
 # takes a reference to HTML and a base URL, and modifies HTML in place to use absolute URLs from the given base
@@ -1559,8 +1684,11 @@ sub ExpandLJURL {
     return "$LJ::SITEROOT/$uri";
 }
 
+# Subjects may contain strikeout (s, del). clean() closes any allowed tag left
+# open and drops stray closing tags, so misclosed markup cannot spill out of the
+# permalink anchor that archive views (e.g. month view) wrap around a subject.
 my $subject_eat    = [qw[ head title style layer iframe applet object xml param base ]];
-my $subject_allow  = [qw[a b i u em strong cite]];
+my $subject_allow  = [qw[a b i u em strong cite s del]];
 my $subject_remove = [qw[bgsound embed object caption link font noscript]];
 
 sub clean_subject {
@@ -1737,6 +1865,8 @@ sub clean_event {
             ditemid                 => $opts->{ditemid},
             errref                  => $opts->{errref},
             verbose_err             => $opts->{verbose_err},
+            text_hook               => $opts->{text_hook},
+            dropped_hook            => $opts->{dropped_hook},
         }
     );
 }
@@ -1780,39 +1910,36 @@ sub get_okay_comment_tags {
 # ref: scalarref of text to clean, gets cleaned in-place
 # opts:  either a hashref of opts:
 #         - preformatted:  if true, don't insert breaks and auto-linkify
-#         - anon_comment:  don't linkify things, and prevent <a> tags
+#         - anon_comment:  don't linkify things, prevent <a> tags, and don't let <big> nest
 #       or, opts can just be a boolean scalar, which implies the performatted tag
+# The format a comment's body is in. Takes clean_comment's editor, preformatted,
+# is_imported and datepost options.
+sub comment_format {
+    my ($opts) = @_;
+
+    # Formatting is specified with the `editor` prop, if present...
+    return $opts->{editor} if $opts->{editor};
+
+    # ...and if not, here's how we guess.
+    # Differences from entries: No magic !markdown, no syndicated content.
+    return 'html_raw0' if $opts->{preformatted};
+
+    # LJ et al don't have @mentions
+    return 'html_casual0' if $opts->{is_imported};
+
+    # Before @mentions were rolled out
+    return 'html_casual0' if $opts->{datepost} && $opts->{datepost} lt '2019-05';
+
+    return 'html_casual1';
+}
+
 sub clean_comment {
     my ( $ref, $opts ) = @_;
     return 0 unless defined $$ref;
 
     $opts = { preformatted => $opts } unless ref $opts;
 
-    # Formatting is specified with the `editor` prop, if present...
-    my $formatting = $opts->{editor};
-
-    # ...and if not, here's how we guess.
-    # Differences from entries: No magic !markdown, no syndicated content.
-    if ( !$formatting ) {
-        if ( $opts->{preformatted} ) {
-            $formatting = 'html_raw0';
-        }
-        elsif ( $opts->{is_imported} ) {
-
-            # LJ et al don't have @mentions
-            $formatting = 'html_casual0';
-        }
-        elsif ( $opts->{datepost} && $opts->{datepost} lt '2019-05' ) {
-
-            # Before @mentions were rolled out
-            $formatting = 'html_casual0';
-        }
-        else {
-            $formatting = 'html_casual1';
-        }
-    }
-
-    my %formatting_args = formatting_args($formatting);
+    my %formatting_args = formatting_args( comment_format($opts) );
 
     return clean(
         $ref,
@@ -1831,6 +1958,7 @@ sub clean_comment {
             textonly           => $opts->{textonly} ? 1 : 0,
             remove_positioning => 1,
             remove_abs_sizes   => $opts->{anon_comment},
+            nonesting          => $opts->{anon_comment} ? [qw( big )] : [],
         }
     );
 }
@@ -1954,6 +2082,16 @@ my %markup_formats = (
         at_mentions => 1,
         noautolinks => 1,
     },
+
+    # The rich text editor serializes to explicit HTML: paragraphs, line
+    # breaks, links, and user tags are all literal markup, so it cleans
+    # exactly like raw HTML.
+    rte1 => {
+        formatting  => 'html',
+        addbreaks   => 0,
+        at_mentions => 0,
+        noautolinks => 1,
+    },
 );
 
 # Return a group of arguments to pass to clean() based on the requested format
@@ -1966,36 +2104,206 @@ sub formatting_args {
     return %$args;
 }
 
+# Format one text token the way the cleaner does. Shared by clean() and
+# casual_to_explicit() so the rules live in one place.
+# Args: the token's text, and a hashref of:
+# - auto_format: add linebreaks and auto-link URLs (we're in html-with-auto-
+#   linebreaks and not in a context that needs to stay raw)
+# - auto_links: allow auto-linking (when auto_format is on)
+# - in_link: we're inside an <a>, so no auto-links
+# - convert_mentions: convert @mentions to users
+# - usertag_opts: passed through to the user conversion
+# - as_tags: write mentions as <user> source tags rather than rendered HTML
+# Returns the formatted text.
+sub format_text_token {
+    my ( $text, $ctx ) = @_;
+
+    my %url      = ();
+    my $urlcount = 0;
+
+    # Stash any URLs that should be auto-linked, and insert temporary
+    # placeholders that can survive the next few escaping steps. We'll
+    # restore the URLs later as links.
+    if ( $ctx->{auto_format} && $ctx->{auto_links} && !$ctx->{in_link} ) {
+        my $placeholder = sub {
+            $url{ ++$urlcount } = $_[0];
+            return "&url$urlcount;$_[0]&urlend;";
+        };
+        $text = LJ::auto_link_urls( $text, $placeholder );
+    }
+
+    # escape tags in text tokens.  shouldn't belong here!
+    # especially because the parser returns things it's
+    # confused about (broken, ill-formed HTML) as text.
+    $text =~ s/</&lt;/g;
+    $text =~ s/>/&gt;/g;
+
+    # auto-format some stuff!
+    if ( $ctx->{auto_format} ) {
+
+        # Add linebreaks
+        $text =~ s/\r?\n/<br \/>/g;
+        if ( !$ctx->{in_link} ) {
+
+            # Restore any auto-linked URLs as real HTML links
+            $text =~ s/&url(\d+);(.*?)&urlend;/<a href=\"$url{$1}\">$2<\/a>/g;
+        }
+    }
+
+    # convert user mentions, if we're in an appropriate context
+    convert_user_mentions( \$text, { %{ $ctx->{usertag_opts} || {} }, as_tags => $ctx->{as_tags} } )
+        if $ctx->{convert_mentions};
+
+    return $text;
+}
+
+# <LJFUNC>
+# name: LJ::CleanHTML::casual_to_explicit
+# class: text
+# des: Rewrite casual HTML (and the retired rte0 format, which the cleaner
+#      treats as casual HTML) as explicit HTML that renders identically when
+#      cleaned as raw HTML (or rte1): the line breaks, auto-links and @mentions
+#      the cleaner would have added become real markup.
+# info: Rather than track open tags a second time, this runs the real cleaner
+#      over a copy of the text with a text_hook that reports, for each text
+#      token, the context the cleaner itself was in (inside a table, a link,
+#      code, an eaten embed, ...). The same text is then tokenized again and each
+#      text token is formatted with format_text_token, exactly as clean() does,
+#      using the recorded context; everything else is kept as written. Text the
+#      cleaner never reached (after it gave up on malformed input) is kept as
+#      written too.
+# args: text, format
+# des-text: The source text.
+# des-format: The format it is written in: rte0 (the default), html_casual1 or
+#             html_casual0 (which differ in whether @mentions are converted).
+# returns: The explicit source text.
+# </LJFUNC>
+sub casual_to_explicit {
+    my ( $text, $format ) = @_;
+    return $text unless defined $text && length $text;
+
+    # clean() starts by doing this, so tokenize the same thing it does
+    $text = LJ::strip_request_auth($text);
+
+    my ( @seen, %dropped );
+    my $copy = $text;
+    clean_event(
+        \$copy,
+        {
+            editor       => ( $format || 'rte0' ),
+            text_hook    => sub { push @seen, [@_] },
+            dropped_hook => sub { $dropped{ $_[0] } = 1 },
+        }
+    );
+
+    # What the cleaner reported, by token number.
+    my %context = map { $_->[2] => $_->[1] } @seen;
+
+    my $p = HTML::TokeParser->new( \$text );
+    my @tokens;
+    while ( my $t = $p->get_token ) { push @tokens, $t }
+
+    # The parser closes an element left open (<script>, <style>) with a
+    # synthetic end tag that has no source text. An opener whose close is
+    # synthetic was never closed, and is left out just like one the cleaner
+    # discarded: otherwise the text after it would be hidden again by whatever
+    # closes it later.
+    my %open;
+    foreach my $i ( 0 .. $#tokens ) {
+        my ( $type, $tag ) = @{ $tokens[$i] };
+        next unless $type eq 'S' || $type eq 'E';
+        $tag = lc $tag;
+        if ( $type eq 'S' ) {
+            push @{ $open{$tag} }, $i + 1 unless $tokens[$i][4] =~ m{/>$};
+        }
+        elsif ( $tokens[$i][2] eq '' ) {
+            my $opener = pop @{ $open{$tag} || [] };
+            $dropped{$opener} = 1 if $opener;
+        }
+        else {
+            pop @{ $open{$tag} } if $open{$tag} && @{ $open{$tag} };
+        }
+    }
+
+    my $out = '';
+    my $n   = 0;
+
+    foreach my $token (@tokens) {
+        my $type = $token->[0];
+        $n++;
+
+        if ( $type eq 'T' ) {
+
+            # Tokens the cleaner consumed some other way (get_text and friends)
+            # never reached the hook; they stay as written.
+            my $ctx = $context{$n};
+
+            $out .=
+                $ctx && !$ctx->{raw}
+                ? format_text_token( $token->[1], { %$ctx, as_tags => 1 } )
+                : $token->[1];
+        }
+        elsif ( $type eq 'S' ) {
+
+            # An opener the cleaner threw away (an iframe that never closes) is
+            # left out, so the text it would have swallowed is plain text.
+            $out .= $token->[4] unless $dropped{$n};
+        }
+        elsif ( $type eq 'E' ) {
+            $out .= $token->[2];
+        }
+        else {
+            # comments, declarations, processing instructions: as written
+            $out .= $type eq 'PI' ? $token->[2] : $token->[1];
+        }
+    }
+
+    return $out;
+}
+
 sub convert_user_mentions {
     my ( $ref, $opts ) = @_;
 
+    # With as_tags, write <user> source tags instead of rendering them: the
+    # cleaner turns those into exactly the same output (see user_link_html).
+    my $link = $opts->{as_tags}
+        ? sub {
+        my ( $user, $site ) = @_;
+        my $tag = qq{<user name="$user"};
+        $tag .= qq{ site="$site"} if length $site && $site ne $LJ::DOMAIN;
+        return "$tag>";
+        }
+        : sub { return user_link_html( $_[0], $_[1], $opts ) };
+
     my $usertag = sub {
         my ( $orig, $user, $site ) = ( $_[0], $_[1], $_[2] || $LJ::DOMAIN );
+
+        # A fediverse handle is text, not two separate user mentions.
+        return $orig if index( $orig, '@', 1 ) >= 0;
 
         # atproto sites use FQDNs as usernames, so if the final segment of $site
         # refers to one, the rest of $site is actually a part of the username.
         my ( $atuser, $atsitename ) = split /\.([^.]+)$/, ( $orig =~ tr/@//dr );
         if ($atsitename) {
             my $atsite = DW::External::Site->get_site( site => $atsitename );
-            return user_link_html( $atuser, $atsitename, $opts )
+            return $link->( $atuser, $atsitename )
                 if $atsite && $atsite->servicetype eq "atproto";
         }
-        return user_link_html( $user, $site, $opts );
+        return $link->( $user, $site );
     };
 
-    # First pass is just to look for an edge case where an unescaped
-    # username that needs to be converted is the first item in the string.
-    $$ref =~ s!^(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?)(?=$|\W)!$usertag->($1, $2, $3)!mge;
+    # Consume a complete fediverse handle so neither component is converted.
+    my $mention = qr/(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?(?:\@[\w\-\.]+)?)/;
 
-    # Second pass is to look for all other occurrences of unescaped usernames.
+    # A negative lookbehind also matches at the start of the string.
     # If we find an escaped username, remove the escape sequence and continue.
     # We also have to look for (and explicitly ignore) Markdown-supported escape
     # sequences here, to avoid parsing edge cases like '\\@foo' incorrectly
     # (note that's two user-supplied backslashes).  That's why the (\\.) case is
     # actually (\\.) and not (\\\@).
-    $$ref =~ s!(\\.)|(?<=[^\w/])(\@([\w\-]+)(?:\.([\w\-\.]*[\w\-]))?)(?=$|\W)!
+    $$ref =~ s{(\\.)|(?<![\w/])$mention(?=$|\W)}{
         defined($1) ? ( $1 eq '\@' ? '@' : $1 ) : $usertag->($2, $3, $4)
-        !mge;
+        }mge;
 }
 
 # Keys available in opts hashref:
@@ -2070,5 +2378,26 @@ sub legacy_markdown {
     my ($ref) = @_;
     return $$ref =~ s/^\s*!markdown\s*\r?\n//is;
 }
+
+# An HTML::TokeParser that numbers the tokens it returns (1, 2, 3 ... in source
+# order, however they were read: get_token, or get_text/get_tag reading ahead and
+# handing one back), for casual_to_explicit.
+package LJ::CleanHTML::NumberedTokens;
+use parent -norequire, 'HTML::TokeParser';
+
+sub get_token {
+    my $self  = shift;
+    my $token = $self->SUPER::get_token(@_);
+    $self->{dw_token_number} = ++$self->{dw_tokens_read} if $token;
+    return $token;
+}
+
+sub unget_token {
+    my $self = shift;
+    $self->{dw_tokens_read} -= scalar @_;
+    return $self->SUPER::unget_token(@_);
+}
+
+package LJ::CleanHTML;
 
 1;

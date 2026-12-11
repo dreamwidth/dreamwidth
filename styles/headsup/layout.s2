@@ -221,21 +221,56 @@ if ($image_foreground_url != "" and $*image_foreground_header_position == "inlin
 function print_stylesheet () {
 var string medium_media_query = generate_medium_media_query();
 
-var string header_background_height;
+    var bool inline_header_image = $*image_foreground_header_url != "" and $*image_foreground_header_position == "inline";
+    var string header_background_height;
+    var string header_background_min_height;
     if ($*image_background_header_height > 0) {
-        $header_background_height = """
-            height: """ + $*image_background_header_height + """px;""";
+        if ( $inline_header_image or ($*image_foreground_header_url != "" and
+            ($*image_foreground_header_position == "before" or $*image_foreground_header_position == "after")) ) {
+            $header_background_min_height = """
+                height: auto;
+                min-height: """ + $*image_background_header_height + """px;""";
+        } else {
+            $header_background_height = """
+                height: """ + $*image_background_header_height + """px;""";
+        }
     }
 
-var string headerimage_area_height;
-    if ($*image_foreground_header_height > 0) {
-        $headerimage_area_height = """
-            min-height: """ + $*image_foreground_header_height + """px;""";
+    var string headerimage_ratio;
+    if ($*image_foreground_header_width > 0 and $*image_foreground_header_height > 0) {
+        $headerimage_ratio = """
+            height: auto;
+            aspect-ratio: $*image_foreground_header_width / $*image_foreground_header_height;""";
     }
-    var string header_margintop;
-    if ($*image_foreground_header_height > 0 and $*image_foreground_header_position == "inline" ) {
-        $header_margintop = """
-            margin-top: -""" + $*image_foreground_header_height + """px;""";
+    var string inline_header_css;
+    if ($inline_header_image) {
+        $inline_header_css = """
+#header > .inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+}
+
+#header > .inner > .header-image,
+#header > .inner > .page-header {
+    grid-area: 1 / 1;
+}
+
+#header > .inner > .header-image > img {
+    vertical-align: top;
+}
+""";
+    }
+
+    # A user's own banner is usually wider than a phone. Built-in theme art is left cropped.
+    var string header_banner_css;
+    if ( $*image_background_header_height > 0 and $*image_background_header_repeat == "no-repeat" and
+        ($*image_background_header_url->starts_with("http://") or $*image_background_header_url->starts_with("https://")) ) {
+        $header_banner_css = """
+    #header {
+        background-size: contain;
+    }
+""";
     }
 
 var string userpic_css = "";
@@ -345,6 +380,7 @@ body {
 #canvas {
     position: relative;
     width: $*content_size;
+    max-width: 100%;
     margin-left:auto;
     margin-right:auto;
     }
@@ -375,12 +411,14 @@ body {
 #header {
     padding:0;
     overflow:hidden;
-    $headerimage_area_height
+    $header_background_min_height
     }
 
 #header .page-header {
-$header_background_height
-$header_margintop }
+    $header_background_height
+    }
+
+$inline_header_css
 
 .page-header {
     padding: .5em 1em;
@@ -389,8 +427,12 @@ $header_margintop }
 .header-image {
     padding-left: -1em;
     padding-top: -0.5em;
-    $headerimage_area_height
     text-align: $*image_foreground_header_alignment;
+    }
+
+#header .header-image > img {
+    max-width: 100%;
+    $headerimage_ratio
     }
 
 h1#title a {
@@ -692,6 +734,40 @@ $navlinks_css
 #footer {
     text-align: center;
     }
+
+@media only screen and (max-width: 45em) {
+    body {
+        margin-inline: 0;
+    }
+
+    #canvas {
+        width: auto;
+        margin-inline: 8px;
+    }
+
+    $header_banner_css
+
+    .entry .header, .comment .header {
+        margin-inline: 0;
+        overflow-wrap: break-word;
+    }
+
+    .entry-content, .comment-content, .module-content {
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow-wrap: break-word;
+    }
+
+    /* No overlap with the footer here: the scrolling box below would cut it off. */
+    .entry .metadata.bottom-metadata {
+        margin-bottom: 0;
+    }
+
+    .entry .contents > .inner, .comment .contents > .inner, .module-content {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+}
 
     """;
 }

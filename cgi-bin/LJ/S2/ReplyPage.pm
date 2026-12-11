@@ -29,8 +29,24 @@ sub ReplyPage {
     my ( $entry, $s2entry ) = EntryPage_entry( $u, $remote, $opts );
     return if $opts->{'suspendeduser'};
 
-    # reply page of suspended entry cannot be accessed by anyone, even entry poster
-    if ( $entry && $entry->is_suspended ) {
+    return unless $entry;
+    return if $opts->{'handler_return'} || $opts->{'redir'} || $opts->{internal_redir};
+
+    my $replytoid = $get->{replyto} || 0;
+    my $editid    = $get->{edit}    || 0;
+    my $parentcomment;
+    if ( $replytoid && !$editid ) {
+        $parentcomment = $entry->visible_comment( $replytoid, $remote );
+        unless ($parentcomment) {
+            $opts->{comment_unavailable} = 1;
+            $opts->{handler_return}      = 404;
+            return;
+        }
+    }
+
+    # An unavailable target has already been handled. Replying to a
+    # suspended entry is disabled even for the entry poster.
+    if ( $entry->is_suspended ) {
         $opts->{suspendedentry} = 1;
         return;
     }
@@ -47,12 +63,7 @@ sub ReplyPage {
         return;
     }
 
-    return if $opts->{'handler_return'};
-    return if $opts->{'redir'};
-    return if $opts->{internal_redir};
-
-    my $ditemid   = $entry->ditemid;
-    my $replytoid = $get->{replyto} ? $get->{replyto} : 0;
+    my $ditemid = $entry->ditemid;
 
     # canonical link to the entry or comment thread
     $p->{head_content} .= LJ::canonical_link( $entry->url, $replytoid );
@@ -81,9 +92,7 @@ sub ReplyPage {
 
     # setup the replying item
     my $replyto = $s2entry;
-    my $editid  = $get->{edit} ? $get->{edit} : 0;
     my $parpost;
-    my $parentcomment;
 
     my $comment;
     my %comment_values;
@@ -120,11 +129,17 @@ sub ReplyPage {
         $comment_values{prop_opt_preformatted} = $comment->prop('opt_preformatted');
         $comment_values{prop_admin_post}       = $comment->admin_post;
         $comment_values{prop_picture_keyword}  = $comment->userpic_kw;
-        $comment_values{prop_editor}           = $comment->prop('editor');
+
+        # The format it renders in, even if no editor prop records one.
+        $comment_values{prop_editor} = $comment->editor_format;
+        $comment_values{editreason}  = $comment->edit_reason;
     }
 
     if ($replytoid) {
-        my $re_talkid = int( $replytoid >> 8 );
+        $parentcomment ||= $entry->visible_comment( $replytoid, $remote );
+        return LJ::S2::EntryPage_not_found( $u, $opts ) unless $parentcomment;
+
+        my $re_talkid = $parentcomment->jtalkid;
         my $dtalkid   = $re_talkid * 256 + $entry->anum;
 
         # FIXME: Why are we loading the comment manually when we do LJ::Comment->new below
@@ -139,9 +154,7 @@ sub ReplyPage {
             $parpost = $db->selectrow_hashref($sql);
             last if $parpost;
         }
-        my $parentcomment = LJ::Comment->new( $u, jtalkid => $re_talkid );
-        return LJ::S2::EntryPage_not_found( $u, $opts )
-            unless $parpost && $entry->visible_comment( $replytoid, $remote );
+        return LJ::S2::EntryPage_not_found( $u, $opts ) unless $parpost;
 
         if ( $parpost->{'state'} eq 'F' ) {
 
@@ -278,8 +291,15 @@ sub ReplyForm__print {
     my $parent  = $parpost ? $parpost->{'jtalkid'} : 0;
 
     my $post_vars = DW::Request->get->post_args;
-    $post_vars = $form->{_values}
-        unless keys %$post_vars;    # _values only gets populated when editing comment. -NF
+    my $foreign_draft;
+    if ( keys %$post_vars ) {
+
+        # Quick reply's "more options" posts here, but so can another site.
+        $foreign_draft = !LJ::check_form_auth( $post_vars->{lj_form_auth} );
+    }
+    else {
+        $post_vars = $form->{_values};    # _values only gets populated when editing comment. -NF
+    }
 
     my $do_captcha =
         LJ::Talk::Post::require_captcha_test( $remote, $u, $post_vars->{body}, $form->{'_entry'} );
@@ -298,6 +318,7 @@ sub ReplyForm__print {
                 'form'                    => $post_vars,
                 'do_captcha'              => $do_captcha,
                 'captcha_journal_setting' => $captcha_journal_setting,
+                'foreign_draft'           => $foreign_draft,
             }
         )
     );

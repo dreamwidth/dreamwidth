@@ -3,6 +3,8 @@
  * Foundation form defaults that the shared entry scripts bring with them,
  * and point the old field rules at the shared form's field IDs. */
 
+@import "foundation/base";
+
 .simple-mode-switch {
     font-size: 13px;
     margin: 0 0 .5em;
@@ -24,9 +26,10 @@
         padding: 1px 2px;
         font-size: 13px;
         line-height: normal;
-        color: #000;
-        background-color: #fff;
-        border: 1px solid #a9a9a9;
+        /* The site scheme's field colors (set in skins/_skin-colors.scss). */
+        color: var(--dw-editor-fg, #000);
+        background-color: var(--dw-editor-bg, #fff);
+        border: 1px solid var(--dw-editor-border, #a9a9a9);
         border-radius: 0;
         box-shadow: none;
         transition: none;
@@ -150,6 +153,9 @@
         line-height: 1.5em;
         .block-icon-controls { display: inline-block; }
         select { float: none; }
+        /* stc/entry.css floats #randomicon, putting it ahead of the menu.
+         * The smaller size keeps both buttons on the menu's line. */
+        input[type="button"] { float: none; font-size: 12px; }
     }
 
     #infobox {
@@ -167,6 +173,10 @@
 
     #compose-entry ul li a { font-size: 12px; }
 
+    /* The page zeroes list indents, which would leave these bullets hanging
+     * outside the panel. */
+    .crosspost-component ul { list-style: none; }
+
     #htmltools {
         #linebreaks label { font-weight: normal; font-size: 13px; }
         #linebreaks img { vertical-align: middle; }
@@ -181,7 +191,18 @@
         border: none;
         font-size: medium;
         font-family: monospace;
+
+        /* The entry box can be dragged wider into the available margin. */
+        margin-right: 0;
+        max-width: 100%;
+        @media #{$medium-up} {
+            max-width: none;
+            max-width: var(--entry-editor-available-width, none);
+        }
     }
+
+    /* The rich text box is the entry body too: not the form's 13px. */
+    .dw-editor .ProseMirror { font-size: medium; }
 
     #draftstatus {
         display: block;
@@ -201,8 +222,9 @@
         min-height: 0;
         padding: 0 2px;
         font-size: 13px;
-        background: #fff;
-        border: 1px solid #a9a9a9;
+        color: var(--dw-editor-fg, #000);
+        background: var(--dw-editor-bg, #fff);
+        border: 1px solid var(--dw-editor-border, #a9a9a9);
         input.autocomplete-input {
             height: 18px;
             margin: 0;
@@ -212,8 +234,34 @@
         .autocomplete-list { margin: 0; }
     }
 
-    #js-current-mood { width: 30%; }
-    #js-current-mood-other { width: 14%; }
+    span.inputgroup-left.mood-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+
+        #js-current-mood { width: 30%; }
+        #js-current-mood-other { width: 14%; }
+
+        .moodpreview {
+            display: flex;
+            align-items: center;
+            gap: .3em;
+            max-width: 100%;
+            line-height: normal;
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
+
+        .moodpreview-image {
+            min-width: 0;
+
+            img {
+                max-width: 100%;
+                height: auto;
+            }
+        }
+    }
+
     #current-location,
     #current-music { width: 63%; }
     #age_restriction { width: 48%; }
@@ -242,6 +290,18 @@
             width: 100%;
             margin-bottom: .5em;
             padding: .4em;
+        }
+    }
+}
+
+/* The frame follows an entry box dragged wider. It holds the rich editor too,
+ * so this needs the same containment support as the editor's own rules, or
+ * wide content in an entry would stretch it. */
+@supports (contain: inline-size) {
+    @media #{$medium-up} {
+        #updateForm #draft-container {
+            width: fit-content;
+            min-width: 100%;
         }
     }
 }

@@ -84,6 +84,9 @@ pkill starman; bash .devcontainer/start.sh
 - Requests flow through `cgi-bin/Plack/Middleware/DW/`, `DW::Routing`,
   `DW::Controller::*`, and `DW::Template`. Template Toolkit views live in
   `views/`; static files live in `htdocs/`. See `doc/PLACK.md`.
+- Front-end CSS and JavaScript must work in the browsers listed in
+  `doc/BROWSER-SUPPORT.md`, which goes back to 2017-era engines such as
+  Waterfox Classic. Read it before adding newer CSS or JavaScript features.
 - Template Toolkit does not escape output for you. Every `[% value %]` that can
   hold user data needs `| html`, `| url`, or `| js` as appropriate.
 - In devcontainers, `LJ::Global::Defaults` intentionally sets `$LJ::DOMAIN`,

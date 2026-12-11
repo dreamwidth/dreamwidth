@@ -40,6 +40,8 @@ subtest 'spec' => sub {
                 /journals/{username}/entries /journals/{username}/entries/{entry_id}
                 /journals/{username}/accesslists /journals/{username}/accesslists/{accesslistid}
                 /journals/{username}/tags /journals/{username}/xpostaccounts
+                /journals/{username}/inbox /journals/{username}/inbox/items/{item_id}
+                /journals/{username}/inbox/items/{item_id}/read
                 )
         ],
         'spec lists every registered path'

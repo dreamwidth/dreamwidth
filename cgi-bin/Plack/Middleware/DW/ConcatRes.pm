@@ -75,10 +75,8 @@ sub call {
         'Last-Modified'  => time2str($mtime),
     );
 
-    # Support HEAD requests
-    my $response_body = $env->{REQUEST_METHOD} eq 'HEAD' ? '' : $body;
-
-    return [ 200, \@headers, [$response_body] ];
+    # The outer Head middleware strips the body after compression and length calculation.
+    return [ 200, \@headers, [$body] ];
 }
 
 sub _404 {
