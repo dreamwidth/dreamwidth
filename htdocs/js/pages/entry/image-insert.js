@@ -18,6 +18,9 @@
         var align = document.getElementById("entry-image-align");
         var hspace = document.getElementById("entry-image-hspace");
         var vspace = document.getElementById("entry-image-vspace");
+        var href = document.getElementById("entry-image-link");
+        var target = document.getElementById("entry-image-target");
+        var targetOther = document.getElementById("entry-image-target-other");
         var sizes = window.DWEditor &&
             DWEditor.imageSizeFields(width, height, width.getAttribute("data-invalid-text"));
         if (!sizes) {
@@ -34,11 +37,22 @@
         var code = function () { return !!(window.DWSyntax && DWSyntax.isActive()); };
         var close = function () { $modal.foundation("reveal", "close"); };
 
+        // The free text field is only for a target that isn't in the list.
+        var showTargetOther = function () {
+            $(targetOther).closest(".columns").toggle(target.value === "other");
+        };
+        $(target).on("change", showTargetOther);
+
         var fill = function (values) {
             url.value = values.src || "";
             alt.value = values.alt || "";
             hspace.value = values.hspace || "";
             vspace.value = values.vspace || "";
+            href.value = values.href || "";
+            var listed = ["", "_blank", "_self", "_parent", "_top"].indexOf(values.target || "") !== -1;
+            target.value = listed ? values.target || "" : "other";
+            targetOther.value = listed ? "" : values.target;
+            showTargetOther();
             // An image can already hold an alignment that isn't in the list
             // ("absmiddle", "center"); list it so saving doesn't drop it.
             $(align).find("[data-image-align-other]").remove();
@@ -98,7 +112,9 @@
             if (window.DWConvert && DWConvert.busy()) { close(); return; }
             var values = {
                 src: src, alt: alt.value, width: width.value.trim(), height: height.value.trim(),
-                align: align.value, hspace: hspace.value.trim(), vspace: vspace.value.trim()
+                align: align.value, hspace: hspace.value.trim(), vspace: vspace.value.trim(),
+                href: href.value.trim(),
+                target: target.value === "other" ? targetOther.value.trim() : target.value
             };
             if (editing) {
                 editing.apply(values);
@@ -118,6 +134,9 @@
             };
             var markup = '<img src="' + escape(src) + '"' +
                 ["alt", "width", "height", "align", "hspace", "vspace"].map(attr).join("") + ">";
+            if (values.href) {
+                markup = '<a href="' + escape(values.href) + '"' + attr("target") + ">" + markup + "</a>";
+            }
             if (code()) {
                 DWSyntax.insert(markup);
                 close();
@@ -129,7 +148,7 @@
             close();
         });
         $modal.on("keydown", function (event) {
-            if (event.key === "Enter" && [url, alt, width, height, hspace, vspace].indexOf(event.target) !== -1) {
+            if (event.key === "Enter" && [url, alt, width, height, hspace, vspace, href, targetOther].indexOf(event.target) !== -1) {
                 event.preventDefault();
                 $modal.find("[data-image-insert-confirm]").click();
             }

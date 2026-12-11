@@ -133,11 +133,31 @@
 
 .rte.image.hspace=Horizontal spacing (pixels)
 
+.rte.image.link=Link URL (optional)
+
 .rte.image.size.hint=Optional. Leave one or both blank to size them automatically.
 
 .rte.image.size.invalid=Enter a whole number of pixels, or leave it blank.
 
 .rte.image.space.hint=Optional. Blank space left and right of the image, and above and below it.
+
+.rte.image.target=Open link in
+
+.rte.image.target.blank=New window or tab (_blank)
+
+.rte.image.target.default=Default
+
+.rte.image.target.hint=Only applies when there is a link URL.
+
+.rte.image.target.name=Target name
+
+.rte.image.target.other=Other
+
+.rte.image.target.parent=Parent frame (_parent)
+
+.rte.image.target.self=Same window or tab (_self)
+
+.rte.image.target.top=Full window, out of any frames (_top)
 
 .rte.image.title=Add image
 

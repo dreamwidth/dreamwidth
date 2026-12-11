@@ -202,6 +202,28 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                         <small class="image-insert-note" id="entry-image-space-note">[% dw.ml('.rte.image.space.hint') %]</small>
                     </div>
                 </div>
+                <div class="row">
+                    <div class="columns">
+                        <label for="entry-image-link">[% dw.ml('.rte.image.link') %]</label>
+                        <input id="entry-image-link" type="text" inputmode="url">
+                    </div>
+                    <div class="columns">
+                        <label for="entry-image-target">[% dw.ml('.rte.image.target') %]</label>
+                        <select id="entry-image-target" aria-describedby="entry-image-target-note">
+                            <option value="">[% dw.ml('.rte.image.target.default') %]</option>
+                            <option value="_blank">[% dw.ml('.rte.image.target.blank') %]</option>
+                            <option value="_self">[% dw.ml('.rte.image.target.self') %]</option>
+                            <option value="_parent">[% dw.ml('.rte.image.target.parent') %]</option>
+                            <option value="_top">[% dw.ml('.rte.image.target.top') %]</option>
+                            <option value="other">[% dw.ml('.rte.image.target.other') %]</option>
+                        </select>
+                        <small class="image-insert-note" id="entry-image-target-note">[% dw.ml('.rte.image.target.hint') %]</small>
+                    </div>
+                    <div class="columns">
+                        <label for="entry-image-target-other">[% dw.ml('.rte.image.target.name') %]</label>
+                        <input id="entry-image-target-other" type="text">
+                    </div>
+                </div>
                 <div class="row"><div class="columns image-insert-actions">
                     <button type="button" class="button" data-image-insert-confirm data-edit-text="[% dw.ml('.image.save') | html %]">[% dw.ml('.image.insert') %]</button>
                     <button type="button" class="button secondary" data-image-insert-cancel>[% dw.ml('.image.cancel') %]</button>
