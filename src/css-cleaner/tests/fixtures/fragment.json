@@ -1,0 +1,310 @@
+{
+    "about": [
+        "Fragment check cases, run against the Perl cleaners by t/css-fragment-compat.t and against the service's port by tests/fragment.rs.",
+        "Input is `css` (ASCII) or `css_hex` (any bytes). A case with no `reason` is accepted byte for byte; otherwise the result is `diagnostic`.",
+        "These apply to LJ::CSS::Cleaner, and to CSS::Cleaner too unless `plain` gives its result. `no_result` marks input on which the Perl cleaner dies."
+    ],
+    "cases": [
+        { "name": "empty", "css": "" },
+        { "name": "only whitespace", "css": " \t\r\n " },
+        { "name": "color", "css": "#d1c192" },
+        { "name": "color without a hash", "css": "ccc" },
+        { "name": "font stack", "css": "Verdana, Helvetica, \"Times New Roman\", sans-serif" },
+        { "name": "selector", "css": ".entry .entry-title a:hover, .entry > .contents + p" },
+        { "name": "declaration without a rule", "css": "margin: 0 5px !important" },
+        { "name": "unclosed rule", "css": "div.special {" },
+        { "name": "stray closing brace", "css": "} p { margin: 0 }" },
+        { "name": "unclosed quoted string", "css": "content: \"&raquo; " },
+        { "name": "unclosed comment", "css": "/* header colors" },
+        { "name": "trailing backslash", "css": "content: \"a\\" },
+        { "name": "escaped quote", "css": "content: \"say \\\"hi\\\"\"" },
+        { "name": "irregular whitespace", "css": "\r\n\tcolor\t:\r\n  red ;\n\n" },
+        { "name": "media query", "css": "@media screen and (max-width: 600px) { p { margin: 0 } }" },
+        { "name": "font face", "css": "@font-face { font-family: Example; src: url(/fonts/example.woff) }" },
+        { "name": "web address", "css": "a { background: url(\"http://example.com/images/bg.png\") }" },
+        { "name": "S2 parser flush marker", "css": "p { margin: 0 }<!-- -->" },
+        {
+            "name": "color template",
+            "css": "%%new%% div.special {border: 1px dotted %%background%%; font-size: 120%; color: %%foreground%%}"
+        },
+        {
+            "name": "shipped color template over several lines",
+            "css": "%%new%% .entry .userpic img {\n    background-color: %%background%%;\n}\n%%new%% .entry .userpic a { color: %%foreground%% }"
+        },
+        { "name": "word containing a whole-word phrase", "css": ".parenthesis, .windows, .thistle { margin: 0 }" },
+        { "name": "data: with nothing after it", "css": "content: \"data:\"" },
+
+        {
+            "name": "legacy selector",
+            "css": ".comment-bake-cookie { display: none }",
+            "plain": { "reason": "scripting", "diagnostic": "/* suspect CSS: potential scripting: cookie */" }
+        },
+        {
+            "name": "legacy selector in another case",
+            "css": ".Comment-Bake-Cookie { display: none }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: cookie */"
+        },
+        {
+            "name": "legacy selector beside another match",
+            "css": ".comment-bake-cookie, .cookie-recipe { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: cookie */"
+        },
+
+        {
+            "name": "font named Parent",
+            "css": "FONT-FAMILY: Parent",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: parent */"
+        },
+        {
+            "name": "comment about this",
+            "css": "/* this */ p { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: this */"
+        },
+        {
+            "name": "image named window",
+            "css": "a { background: url(images/Window.png) }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: window */"
+        },
+        {
+            "name": "medieval contains eval",
+            "css": ".medieval { color: maroon }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: eval */"
+        },
+        {
+            "name": "comment about behavior",
+            "css": "/* hover behavior */",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: behavior */"
+        },
+        {
+            "name": "British behaviour",
+            "css": "/* hover behaviour */",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: behaviour */"
+        },
+        {
+            "name": "expression class",
+            "css": "p.expression { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: expression */"
+        },
+        {
+            "name": "javascript tutorial class",
+            "css": ".javascript-tutorial { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: javascript */"
+        },
+        {
+            "name": "jscript highlight class",
+            "css": ".lang-jscript { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: jscript */"
+        },
+        {
+            "name": "livescript highlight class",
+            "css": ".lang-livescript { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: livescript */"
+        },
+        {
+            "name": "vbscript highlight class",
+            "css": ".lang-vbscript { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: vbscript */"
+        },
+        {
+            "name": "class named after moz-binding",
+            "css": ".moz-binding-notes { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: moz-binding */"
+        },
+        {
+            "name": "label starting with data:",
+            "css": "content: \"data: 5 items\"",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: data: */"
+        },
+        {
+            "name": "the earliest phrase is named",
+            "css": ".window-pane .medieval { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: window */"
+        },
+
+        {
+            "name": "import",
+            "css": "@import url(base.css);",
+            "reason": "import_rule",
+            "diagnostic": "/* suspect CSS: import rule */"
+        },
+        {
+            "name": "import keeps its case",
+            "css": "@Import \"base.css\";",
+            "reason": "import_rule",
+            "diagnostic": "/* suspect CSS: Import rule */"
+        },
+        {
+            "name": "import after a space",
+            "css": "@ import \"base.css\";",
+            "reason": "import_rule",
+            "diagnostic": "/* suspect CSS: import rule */"
+        },
+        {
+            "name": "charset",
+            "css": "@CHARSET \"utf-8\";",
+            "reason": "charset_rule",
+            "diagnostic": "/* suspect CSS: CHARSET rule */"
+        },
+
+        {
+            "name": "escaped quotation mark character",
+            "css": "q::before { content: \"\\201C\" }",
+            "reason": "backslash_hex",
+            "diagnostic": "/* suspect CSS: backslash hex */"
+        },
+        {
+            "name": "backslash hex ends phrase checking",
+            "css": "q::before { content: \"\\201C\" } p { font-family: Parent }",
+            "reason": "backslash_hex",
+            "diagnostic": "/* suspect CSS: backslash hex */"
+        },
+
+        {
+            "name": "markup in a string",
+            "css": "content: \"<br>\"",
+            "reason": "html_open_tag",
+            "diagnostic": "/* suspect CSS: start HTML tag? */"
+        },
+        {
+            "name": "less-than sign before a word",
+            "css": "content: \"a < b\"",
+            "reason": "html_open_tag",
+            "diagnostic": "/* suspect CSS: start HTML tag? */"
+        },
+        {
+            "name": "slash after a less-than sign",
+            "css": "content: \"</ \"",
+            "reason": "html_close_tag",
+            "diagnostic": "/* suspect CSS: close HTML tag */"
+        },
+        {
+            "name": "comment after a less-than sign",
+            "css": "content: \"a < /* note */ b\"",
+            "reason": "html_close_tag",
+            "diagnostic": "/* suspect CSS: close HTML tag */"
+        },
+        {
+            "name": "a later finding replaces an earlier one",
+            "css": "@import url(base.css);\np::after { content: \"< b\" }",
+            "reason": "html_open_tag",
+            "diagnostic": "/* suspect CSS: start HTML tag? */"
+        },
+        {
+            "name": "nothing after two slashes is rechecked",
+            "css": "a { background: url(http://example.com/a.png) } p::after { content: \"< b\" }"
+        },
+        {
+            "name": "the earlier finding stands past two slashes",
+            "css": "@import url(http://example.com/base.css);\np::after { content: \"< b\" }",
+            "reason": "import_rule",
+            "diagnostic": "/* suspect CSS: import rule */"
+        },
+        {
+            "name": "two slashes inside a comment are removed with it",
+            "css": "/* http://example.com/ */ p::after { content: \"< b\" }",
+            "reason": "html_open_tag",
+            "diagnostic": "/* suspect CSS: start HTML tag? */"
+        },
+        {
+            "name": "two slashes inside an HTML comment are removed with it",
+            "css": "<!-- http://example.com/ --> p::after { content: \"< b\" }",
+            "reason": "html_open_tag",
+            "diagnostic": "/* suspect CSS: start HTML tag? */"
+        },
+
+        { "name": "decimal entity past one byte", "css": "content: \"&#8594;\"" },
+        { "name": "hex entity past one byte", "css": "content: \"&#x2192;\"" },
+        { "name": "decimal entity joins a word", "css": ".window&#95;pane { margin: 0 }" },
+        { "name": "zero-padded entity without a semicolon", "css": ".window&#000095pane { margin: 0 }" },
+        { "name": "hex entity joins a word", "css": ".window&#x5F;pane { margin: 0 }" },
+        { "name": "hex entity with a second x", "css": ".window&#xx5F;pane { margin: 0 }" },
+        { "name": "hex entity with a 0x", "css": ".window&#x0x5F;pane { margin: 0 }" },
+        { "name": "hex entity with underscores", "css": ".window&#x_5_F;pane { margin: 0 }" },
+        {
+            "name": "hex number stops at two underscores",
+            "css": "content: \"&#x7__F;\"",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "hex entity with no digits",
+            "css": "content: \"&#xqq;\"",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "capital X entity",
+            "css": "content: \"&#X2192;\"",
+            "reason": "irregular_entity",
+            "diagnostic": "/* suspect CSS: found irregular &# */"
+        },
+        {
+            "name": "number sign after an ampersand",
+            "css": "content: \"&# of posts\"",
+            "reason": "irregular_entity",
+            "diagnostic": "/* suspect CSS: found irregular &# */"
+        },
+        { "name": "entity out of range", "css": "content: \"&#99999999999999999999;\"", "no_result": true },
+        { "name": "hex entity out of range", "css": "content: \"&#xFFFFFFFFFFFFFFFFFF;\"", "no_result": true },
+
+        {
+            "name": "NUL",
+            "css": "p { margin: 0 }\u0000",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "form feed",
+            "css": "p {\f margin: 0 }",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "vertical tab",
+            "css": "p {\u000b margin: 0 }",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "control character written as an entity",
+            "css": "content: \"&#27;\"",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        {
+            "name": "control characters are checked first",
+            "css": "@import url(base.css);\u0001",
+            "reason": "low_bytes",
+            "diagnostic": "/* suspect CSS: low bytes */"
+        },
+        { "name": "delete character", "css": "content: \"\u007f\"" },
+
+        { "name": "UTF-8 byte order mark", "css_hex": "efbbbf70207b206d617267696e3a2030207d" },
+        { "name": "UTF-8 text", "css_hex": "636f6e74656e743a2022636166c3a920e2869222" },
+        { "name": "bytes which are not UTF-8", "css_hex": "636f6e74656e743a2022fffec022" },
+        { "name": "Latin-1 byte written as an entity", "css": "content: \"&#233;&#160;\"" },
+        { "name": "non-breaking space byte is not a space", "css_hex": "636f6e74656e743a20223ca06222" },
+        {
+            "name": "accented byte is not part of a word",
+            "css_hex": "2e636166e974686973207b206d617267696e3a2030207d",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: this */"
+        }
+    ]
+}

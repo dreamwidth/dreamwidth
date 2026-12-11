@@ -314,6 +314,49 @@ fn rejects_duplicate_profile_names() {
 }
 
 #[test]
+fn a_fragment_profile_holds_only_its_choice_of_check() {
+    let rules = format!(r#"{{"at_rules": [], {URLS}}}"#);
+    let good = format!(
+        r#"{{"schema": 1, "defaults": {{"stylesheet": "p", "fragment": "f"}},
+            "profiles": {{"p": {rules}, "f": {{"fragment": {{"compat": "lj"}}}}}}}}"#
+    );
+    let profiles = ProfileSet::parse(good.as_bytes()).unwrap();
+    assert_eq!(profiles.default_fragment().unwrap().name(), "f");
+    assert!(profiles.get("f").is_none());
+    assert!(profiles.get_fragment("p").is_none());
+
+    for (from, to) in [
+        (r#""compat": "lj""#, r#""compat": "other""#),
+        (r#""compat": "lj""#, ""),
+        (r#""compat": "lj""#, r#""compat": "lj", "compat": "lj""#),
+        (r#""compat": "lj""#, r#""compat": "lj", "extra": 1"#),
+        (r#"{"compat": "lj"}"#, "null"),
+        (r#"{"compat": "lj"}"#, r#"["lj"]"#),
+        (r#""f": {"fragment""#, r#""f": {"at_rules": [], "fragment""#),
+        (
+            r#""f": {"fragment""#,
+            r#""f": {"properties": {}, "fragment""#,
+        ),
+        (
+            r#""f": {"fragment""#,
+            r#""f": {"fragment": {"compat": "lj"}, "fragment""#,
+        ),
+        (r#""fragment": "f""#, r#""fragment": "p""#),
+        (r#""fragment": "f""#, r#""fragment": "q""#),
+        (r#""fragment": "f""#, r#""fragment": null"#),
+        (r#""stylesheet": "p""#, r#""stylesheet": "f""#),
+        (
+            r#""stylesheet": "p""#,
+            r#""stylesheet": "p", "declarations": "f""#,
+        ),
+    ] {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good);
+        assert!(ProfileSet::parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_revision_follows_the_rules_and_not_how_they_are_written() {
     let revision = |rules: &str| parse(rules).default_stylesheet().revision().to_string();
 

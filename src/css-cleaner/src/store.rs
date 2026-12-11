@@ -62,15 +62,24 @@ pub fn open(path: PathBuf) -> Result<(Arc<Store>, Watcher), String> {
 
 /// Names each profile with its revision, for the log.
 pub fn describe(profiles: &ProfileSet) -> String {
-    let list: Vec<String> = profiles
+    let parsed = profiles
         .iter()
-        .map(|profile| format!("{} ({})", profile.name(), profile.revision()))
+        .map(|profile| (profile.name(), profile.revision()));
+    let fragments = profiles
+        .fragments()
+        .map(|profile| (profile.name(), profile.revision()));
+    let list: Vec<String> = parsed
+        .chain(fragments)
+        .map(|(name, revision)| format!("{name} ({revision})"))
         .collect();
     format!(
-        "default stylesheet {}, declarations {}; {}",
+        "default stylesheet {}, declarations {}, fragment {}; {}",
         profiles.default_stylesheet().name(),
         profiles
             .default_declarations()
+            .map_or("(none)", |profile| profile.name()),
+        profiles
+            .default_fragment()
             .map_or("(none)", |profile| profile.name()),
         list.join(", ")
     )

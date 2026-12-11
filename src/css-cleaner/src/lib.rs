@@ -1,6 +1,7 @@
 // src/css-cleaner/src/lib.rs
 //
-// Stylesheet and declaration list parsing and cleaning for dw-css-cleaner. No I/O.
+// Stylesheet and declaration list parsing and cleaning for dw-css-cleaner. The
+// fragment check, which parses nothing, is in fragment.rs. No I/O.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -11,6 +12,7 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+mod fragment;
 mod profile;
 
 use std::borrow::Cow;
@@ -26,7 +28,12 @@ use lightningcss::stylesheet::{ParserOptions, StyleAttribute, StyleSheet};
 use lightningcss::targets::{Features, Targets};
 use lightningcss::traits::ToCss;
 
-pub use profile::{is_profile_name, AtRule, Profile, ProfileError, ProfileSet, ENGINE_REVISION};
+pub use fragment::{
+    check as check_fragment, Compat, EntityOutOfRange, Rejection, FRAGMENT_ENGINE_REVISION,
+};
+pub use profile::{
+    is_profile_name, AtRule, FragmentProfile, Profile, ProfileError, ProfileSet, ENGINE_REVISION,
+};
 
 #[derive(Debug)]
 pub enum CleanError {

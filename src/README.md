@@ -87,14 +87,19 @@ be able to read the file and any replacement (mode 0644, for example).
   `defaults.declarations` or returns `400` if that default is absent. The
   response is raw CSS. Callers embedding it in HTML must escape it for that
   context.
+- `POST /v1/css/fragment` takes any piece of CSS and [checks it without parsing
+  it](#fragment-check). Without an explicit profile, it uses `defaults.fragment`
+  or returns `400` if that default is absent.
 
-Both routes accept UTF-8, remove a leading BOM and replace malformed bytes.
-The caller decides how much CSS to send. Use `?profile=NAME` to select a
-profile explicitly. An unknown name returns `404`. An empty or malformed
-name, or multiple `profile` parameters, returns `400`.
+The stylesheet and declaration routes accept UTF-8, remove a leading BOM and
+replace malformed bytes. The caller decides how much CSS to send. On every route,
+use `?profile=NAME` to select a profile explicitly. An unknown name returns
+`404`. An empty or malformed name, multiple `profile` parameters, or a profile of
+the wrong [kind](#profiles) for the route returns `400`.
 
-Success is `200`, `Content-Type: text/css; charset=utf-8` and these headers. An
-empty body is a success: nothing was kept. Any other status is a failure.
+Success on those two routes is `200`, `Content-Type: text/css; charset=utf-8` and
+these headers. An empty body is a success: nothing was kept. Any other status is a
+failure.
 
 | Header | Value |
 | --- | --- |
@@ -102,16 +107,61 @@ empty body is a success: nothing was kept. Any other status is a failure.
 | `X-DW-CSS-Profile-Revision` | its revision |
 | `X-DW-CSS-Policy-Revision` | the same revision, which the Perl client reads |
 
-A revision is the engine revision (the filtering code and the pinned parser), the
-profile name and a SHA-256 of the profile's normalized rules. Reordering a file or
-editing another profile does not change it.
+A revision is the engine revision, the profile name and a SHA-256 of the
+profile's normalized rules. Reordering a file or editing another profile does not
+change it. The engine revision covers the filtering code and the pinned parser,
+or for a fragment profile only the fragment check.
+
+### Fragment check
+
+For CSS which need not be a stylesheet, such as an S2 property value or a color
+template with placeholders. It does what the Perl cleaner does: accept the whole
+input as written, or replace all of it with a comment saying why. It parses
+nothing, rewrites no URLs and is not a complete safety policy. The site does not
+call it yet.
+
+Success is `200` and `Content-Type: application/octet-stream`, with the three
+headers above and:
+
+| Header | Value |
+| --- | --- |
+| `X-DW-CSS-Fragment-Result` | `pass` or `reject`. Only this says which; the body does not |
+| `X-DW-CSS-Reject-Reason` | on `reject` only: `low_bytes`, `html_open_tag`, `html_close_tag`, `backslash_hex`, `import_rule`, `charset_rule`, `irregular_entity` or `scripting` |
+
+On `pass` the body is the request body, byte for byte: nothing is decoded, and a
+BOM or malformed UTF-8 stays. On `reject` it is the Perl cleaner's comment, such
+as `/* suspect CSS: import rule */`. Any other status is a failure.
+Rechecking an existing diagnostic can return the same bytes with a Rust
+`reject` verdict. Perl's rollout metrics classify identical input and output
+as a pass.
+
+A profile picks the Perl cleaner to match: `lj` is `LJ::CSS::Cleaner`, which
+overlooks `comment-bake-cookie`, and `plain` is `CSS::Cleaner`. The shipped
+default `fragment` is `lj`; `fragment-plain` is `plain`.
+
+Both are tested against the [same cases](css-cleaner/tests/fixtures/fragment.json)
+(`t/css-fragment-compat.t` and `cargo test`). They match the Perl cleaners on byte
+strings, with these exceptions:
+
+- Spaces, word characters and letter case are ASCII only. Perl uses Unicode rules
+  for a string of characters, and for the whole of a byte string once a numeric
+  entity in it names a character above 255. Results can differ either way for
+  such input; here such a character is neither a space nor part of a word. How far
+  they differ has not been measured.
+- A numeric entity above `0x7FFFFFFFFFFFFFFF` returns `422`. The Perl cleaner dies
+  on one.
+- The Perl cleaner's `rule_handler` option, which nothing uses, is not provided.
 
 ### Profiles
 
 ```json
 {
     "schema": 1,
-    "defaults": { "stylesheet": "extcss", "declarations": "style-attribute" },
+    "defaults": {
+        "stylesheet": "extcss",
+        "declarations": "style-attribute",
+        "fragment": "fragment"
+    },
     "profiles": {
         "extcss": {
             "at_rules": ["media", "supports"],
@@ -122,17 +172,25 @@ editing another profile does not change it.
             "at_rules": [],
             "urls": { "schemes": ["http", "https"], "allow_without_scheme": true },
             "properties": { "exclude": ["position"] }
-        }
+        },
+        "fragment": { "fragment": { "compat": "lj" } }
     }
 }
 ```
 
-`schema` is 1. `defaults.stylesheet` is required and `defaults.declarations`
-is optional. Both name profiles in the file. Profile names are unique lowercase
+A profile is one of two kinds: rules for the stylesheet and declaration routes
+(`at_rules`, `urls`, `properties`), or a [fragment check](#fragment-check)
+(`fragment` alone, with `compat` set to `lj` or `plain`).
+
+`schema` is 1. `defaults.stylesheet` is required; `defaults.declarations` and
+`defaults.fragment` are optional. Each names a profile in the file of the kind its
+route uses. Profile names are unique lowercase
 slugs (`[a-z0-9][a-z0-9-]*`). See
 [`css-cleaner/profiles.json`](css-cleaner/profiles.json) for the shipped file.
 Unknown fields are errors. If releases share a profile file, deploy binaries
 that understand a new field before adding it to the file.
+
+In a profile of rules:
 
 - `at_rules` (required): the at-rules to keep, from `media`, `supports`,
   `container`, `layer`, `scope`, `starting-style`, `nest`, `keyframes`,
@@ -315,14 +373,11 @@ strings, comments, names and URLs:
 - No reading page, username or friend color is involved. A template is compared
   whenever a context is built with one, whether or not custom colors are on.
 
-This shows how the service handles the CSS a template becomes. It does not make it
-able to replace the Perl cleaning of the template itself: placeholders are not CSS,
-the service has no route which keeps them, and cleaning when the context is built
-has to return a template. Replacing that cleaning is not designed yet. The
-alternatives are a service mode which preserves placeholders, or relying on
-cleaning at render time, where what a reading page prints is already compared as
-part of a `css_s2_final_buffer`. The same question is open for `css_s2_property`
-values which are not stylesheets.
+This shows how the service handles the CSS a template becomes. The setup-time
+cleaner needs to return a template with its placeholders intact. The
+[fragment check](#fragment-check) preserves those placeholders and lets us
+compare the setup-time pass directly, including on `css_s2_property` values
+that cannot be parsed as stylesheets. The site still cleans those values in Perl.
 
 ### `style` attributes
 
@@ -510,3 +565,7 @@ When the filtering code, the Lightning CSS pin or the
 shipped default profile, update `SHIPPED_DEFAULT_REVISION` in
 `css-cleaner/tests/profiles.rs` and `$DEFAULT_REVISION` in
 `../cgi-bin/DW/CSSCleaner.pm` together.
+
+When the fragment check changes, or `CSS::Cleaner` or `LJ::CSS::Cleaner` does,
+change the other to match and update `FRAGMENT_ENGINE_REVISION` in
+`css-cleaner/src/fragment.rs`.

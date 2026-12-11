@@ -2,7 +2,8 @@
     "schema": 1,
     "defaults": {
         "stylesheet": "extcss",
-        "declarations": "declarations"
+        "declarations": "declarations",
+        "fragment": "fragment"
     },
     "profiles": {
         "extcss": {
@@ -33,6 +34,16 @@
             "urls": {
                 "schemes": ["http", "https"],
                 "allow_without_scheme": true
+            }
+        },
+        "fragment": {
+            "fragment": {
+                "compat": "lj"
+            }
+        },
+        "fragment-plain": {
+            "fragment": {
+                "compat": "plain"
             }
         }
     }
