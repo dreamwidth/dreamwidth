@@ -12,6 +12,7 @@ use crate::stylesheet::ParserOptions;
 use crate::targets::{should_compile, Targets};
 use crate::traits::{Parse, ParseWithOptions, ToCss};
 use crate::values::ident::{DashedIdent, Ident};
+use crate::values::length::serialize_dimension;
 use crate::values::number::{CSSInteger, CSSNumber};
 use crate::values::string::CowArcStr;
 use crate::values::{length::Length, ratio::Ratio, resolution::Resolution};
@@ -1708,6 +1709,11 @@ impl<'i> ToCss for MediaFeatureValue<'i> {
         } else {
           dest.write_char('0')
         }
+      }
+      // Without browser targets, keep the unit older browsers recognize here.
+      // The shared resolution printer still uses x for image-set().
+      MediaFeatureValue::Resolution(Resolution::Dppx(value)) if dest.targets.current.browsers.is_none() => {
+        serialize_dimension(*value, "dppx", dest)
       }
       MediaFeatureValue::Resolution(res) => res.to_css(dest),
       MediaFeatureValue::Ratio(ratio) => ratio.to_css(dest),

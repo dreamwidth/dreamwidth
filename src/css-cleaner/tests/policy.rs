@@ -211,6 +211,19 @@ fn recovery_keeps_valid_declarations_in_a_keyframe() {
 }
 
 #[test]
+fn prints_compatible_resolution_units_in_media_queries_and_image_sets() {
+    let output = clean(
+        "@media (min-resolution: 1dppx) { p { color: green } }\n\
+         p { background-image: image-set(url(https://example.test/a.png) 2x) }",
+    );
+    assert!(output.contains("min-resolution: 1dppx"), "{output}");
+    assert!(
+        output.contains("image-set(") && output.contains(" 2x)"),
+        "{output}"
+    );
+}
+
+#[test]
 fn does_not_rewrite_into_newer_syntax() {
     let output = clean(
         r#"

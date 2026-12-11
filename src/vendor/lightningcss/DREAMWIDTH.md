@@ -1,10 +1,9 @@
 # Lightning CSS, patched
 
 A copy of the [Lightning CSS](https://github.com/parcel-bundler/lightningcss)
-crate with local error-recovery fixes, used by `dw-css-cleaner` through the `[patch.crates-io]`
-entry in [`src/Cargo.toml`](../../Cargo.toml). It is third-party code under the
-Mozilla Public License 2.0 ([`LICENSE`](LICENSE)), not the license of the rest of
-Dreamwidth.
+crate with local compatibility fixes, used by `dw-css-cleaner` through the
+`[patch.crates-io]` entry in [`src/Cargo.toml`](../../Cargo.toml). It is
+third-party code under the Mozilla Public License 2.0 ([`LICENSE`](LICENSE)).
 
 ## Where it came from
 
@@ -45,6 +44,10 @@ still collected and reported as before.
 `KeyframeListParser` in `src/rules/keyframes.rs`. This lets keyframe declarations
 use the existing recovery behavior in `DeclarationBlock::parse`, so one
 malformed declaration can be skipped without discarding the keyframe.
+
+In `src/media_query.rs`, media features use `dppx` when no browser targets
+are set. Waterfox Classic ignores `x` in this context. The shared resolution
+printer still writes `x` in `image-set()`, where older Safari expects it.
 
 ## Changing it
 

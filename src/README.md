@@ -176,8 +176,8 @@ service.
   whole rule. Values assembled through custom-property substitution are outside
   this check.
 - No browser targets are set and nothing is prefixed. The printer is told to
-  keep the older forms of media ranges (`min-width`), colors with alpha
-  (`rgba()`) and gradient stops, since it otherwise writes newer syntax.
+  keep older forms of media ranges (`min-width`), media resolutions (`dppx`),
+  colors with alpha (`rgba()`) and gradient stops. Image sets still use `x`.
 - Output is reserialized, not minified. Comments are dropped (except `/*!` ones
   at the top) and some values are written differently.
 - It does not look for script-capable properties or functions such as
@@ -197,13 +197,6 @@ testing:
 - Values assembled through custom-property substitution are not checked.
 
 Shadow calls (`rust_primary_pct` 0) serve only Perl output.
-
-### Known limitations
-
-One limitation remains in the printer:
-
-- The `dppx` resolution unit is written as `x`, which browsers older than about
-  2018 (Safari: 2022) don't read. Only setting browser targets avoids this.
 
 ### Rolling it out
 

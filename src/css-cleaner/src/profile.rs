@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 /// Identifies what this build does with a given set of rules. Change it whenever
 /// the filtering code, the pinned Lightning CSS version or the patch to it (`dw.N`)
 /// changes. It is part of every profile revision.
-pub const ENGINE_REVISION: &str = "css-3+lightningcss-1.0.0-alpha.72+dw.2";
+pub const ENGINE_REVISION: &str = "css-3+lightningcss-1.0.0-alpha.72+dw.3";
 
 const SCHEMA: u32 = 1;
 

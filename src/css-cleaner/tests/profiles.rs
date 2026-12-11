@@ -16,7 +16,7 @@ use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet};
 
 // The Perl client expects this revision; t/css-cleaner-service.t reads it here.
 const SHIPPED_DEFAULT_REVISION: &str =
-    "css-3+lightningcss-1.0.0-alpha.72+dw.2+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
+    "css-3+lightningcss-1.0.0-alpha.72+dw.3+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
 
 const URLS: &str = r#""urls": {"schemes": ["http", "https"], "allow_without_scheme": true}"#;
 
