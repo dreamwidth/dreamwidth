@@ -1861,16 +1861,18 @@ export function importHTML(schema, html, opts) {
     return PMDOMParser.fromSchema(schema).parse(tpl.content);
 }
 
-// Pasted HTML with its styled <div> and <center> blocks shaped as importHTML
-// would shape them, for the schema to read as it does a saved entry: such a
-// block keeps its style rather than being flattened to paragraphs. Only those
-// blocks are touched, so the rest of the clipboard reads as it always has.
+// Pasted HTML with its <div> and <center> blocks that carry a style or
+// alignment shaped as importHTML would shape them, for the schema to read as it
+// does a saved entry: such a block keeps its style rather than being flattened
+// to paragraphs. Only those blocks are touched, so the rest of the clipboard reads as it always has.
 // Returns the markup as it came when there are none.
 export function importPastedHTML(html) {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
     const styled = Array.from(tpl.content.children).filter(
-        (el) => /^(?:div|center)$/.test(el.localName) && el.attributes.length
+        (el) =>
+            /^(?:div|center)$/.test(el.localName) &&
+            (el.hasAttribute("style") || el.hasAttribute("align"))
     );
     if (!styled.length) return html;
     styled.forEach((el) => {

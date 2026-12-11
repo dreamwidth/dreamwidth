@@ -16118,7 +16118,7 @@ var DWEditor = (() => {
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
     const styled = Array.from(tpl.content.children).filter(
-      (el) => /^(?:div|center)$/.test(el.localName) && el.attributes.length
+      (el) => /^(?:div|center)$/.test(el.localName) && (el.hasAttribute("style") || el.hasAttribute("align"))
     );
     if (!styled.length) return html;
     styled.forEach((el) => {

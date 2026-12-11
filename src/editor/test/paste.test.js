@@ -57,3 +57,8 @@ test("only styled blocks are reshaped", () => {
     const bold = '<p style="font-weight: bold">hello</p>';
     assert.equal(importPastedHTML(bold), bold);
 });
+
+test("a div with only an id or class is left as pasted", () => {
+    const html = '<div id="message" class="note">hello</div>';
+    assert.equal(importPastedHTML(html), html);
+});
