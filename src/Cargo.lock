@@ -401,12 +401,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "cssparser",
+ "dw-fetch",
  "lightningcss",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tower",
+ "url",
 ]
 
 [[package]]

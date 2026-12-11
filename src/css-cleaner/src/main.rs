@@ -1,7 +1,8 @@
 // src/css-cleaner/src/main.rs
 //
 // HTTP front end for the dw-css-cleaner library. Meant for private callers on a
-// trusted network: it has no authentication, and it never fetches anything.
+// trusted network: it has no authentication. Only the route in fetch.rs fetches
+// anything.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -12,6 +13,7 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+mod fetch;
 mod store;
 
 use std::path::PathBuf;
@@ -27,7 +29,9 @@ use dw_css_cleaner::{
     check_fragment, clean_declarations, clean_stylesheet, is_profile_name, CheckError, CleanError,
     Input, Profile, ProfileSet, ENGINE_REVISION,
 };
+use dw_fetch::Fetcher;
 
+use fetch::Origin;
 use store::Store;
 
 const BIND_VARIABLE: &str = "DW_CSS_CLEANER_BIND";
@@ -56,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         store::describe(&store.snapshot())
     );
     watcher.spawn()?;
+    let fetcher = Fetcher::new()?;
 
     let bind = std::env::var(BIND_VARIABLE).unwrap_or_else(|_| DEFAULT_BIND.to_string());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -63,18 +68,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "dw-css-cleaner {ENGINE_REVISION} listening on {}",
         listener.local_addr()?
     );
-    axum::serve(listener, router(store)).await?;
+    axum::serve(listener, router(store, fetcher)).await?;
     Ok(())
 }
 
-fn router(store: Arc<Store>) -> Router {
+fn router(store: Arc<Store>, origin: impl Origin) -> Router {
+    let fetching = fetch::routes(store.clone(), origin);
     Router::new()
         .route("/v1/css/stylesheet", post(stylesheet))
         .route("/v1/css/declarations", post(declarations))
         .route("/v1/css/fragment", post(fragment))
-        // The caller decides how much CSS to accept; it caps what it fetches.
-        .layer(DefaultBodyLimit::disable())
         .with_state(store)
+        .merge(fetching)
+        // The caller decides how much CSS to accept, or to have fetched.
+        .layer(DefaultBodyLimit::disable())
 }
 
 /// The profile the query asks for, or the route's configured default. A request
@@ -201,7 +208,7 @@ async fn fragment(
 async fn respond(
     profile: Result<Arc<Profile>, StatusCode>,
     source: Bytes,
-    clean: fn(&[u8], &Profile) -> Result<String, CleanError>,
+    clean: impl FnOnce(&[u8], &Profile) -> Result<String, CleanError> + Send + 'static,
 ) -> Response {
     let profile = match profile {
         Ok(profile) => profile,
@@ -244,10 +251,10 @@ mod tests {
     use tower::ServiceExt;
 
     /// A profiles file in a directory of its own, removed when dropped.
-    struct ProfilesFile(PathBuf);
+    pub(crate) struct ProfilesFile(pub(crate) PathBuf);
 
     impl ProfilesFile {
-        fn new(test: &str, contents: &str) -> Self {
+        pub(crate) fn new(test: &str, contents: &str) -> Self {
             let directory =
                 std::env::temp_dir().join(format!("dw-css-cleaner-{}-{test}", std::process::id()));
             std::fs::create_dir_all(&directory).unwrap();
@@ -256,7 +263,7 @@ mod tests {
             file
         }
 
-        fn write(&self, contents: &str) {
+        pub(crate) fn write(&self, contents: &str) {
             std::fs::write(&self.0, contents).unwrap();
         }
 
@@ -277,7 +284,7 @@ mod tests {
         }
     }
 
-    fn two_profiles(second_schemes: &str) -> String {
+    pub(crate) fn two_profiles(second_schemes: &str) -> String {
         format!(
             r#"{{"schema": 1, "defaults": {{"stylesheet": "one"}}, "profiles": {{
                 "one": {{"at_rules": [], "urls": {{"schemes": ["https"],
@@ -304,7 +311,7 @@ mod tests {
         post_to(store, &format!("/v1/css/declarations{query}"), css).await
     }
 
-    async fn post_to(
+    pub(crate) async fn post_to(
         store: &Arc<Store>,
         uri: &str,
         css: impl AsRef<[u8]>,
@@ -312,7 +319,11 @@ mod tests {
         let request = Request::post(uri)
             .body(Body::from(css.as_ref().to_vec()))
             .unwrap();
-        let response = router(store.clone()).oneshot(request).await.unwrap();
+        let origin = Fetcher::new().unwrap();
+        let response = router(store.clone(), origin)
+            .oneshot(request)
+            .await
+            .unwrap();
         let status = response.status();
         let headers = response.headers().clone();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();

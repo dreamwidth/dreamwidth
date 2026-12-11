@@ -1,7 +1,8 @@
 // src/css-cleaner/src/lib.rs
 //
 // Stylesheet and declaration list parsing and cleaning for dw-css-cleaner. The
-// fragment check, which parses nothing, is in fragment.rs. No I/O.
+// fragment check, which parses nothing, is in fragment.rs, and the resolving of a
+// fetched stylesheet's URLs in resolve.rs. No I/O.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -14,6 +15,7 @@
 
 mod fragment;
 mod profile;
+mod resolve;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -34,6 +36,7 @@ pub use fragment::{
 pub use profile::{
     is_profile_name, AtRule, FragmentProfile, Profile, ProfileError, ProfileSet, ENGINE_REVISION,
 };
+pub use resolve::resolve_urls;
 
 #[derive(Debug)]
 pub enum CleanError {
@@ -336,16 +339,22 @@ fn block_allowed(parser: &mut Parser<'_, '_>, strings: StringContext, profile: &
 /// Applies the profile's schemes, and its choice for URLs without one (relative,
 /// protocol relative, or fragment).
 fn url_allowed(url: &str, profile: &Profile) -> bool {
-    // Browsers trim surrounding controls and spaces, and remove tabs and
-    // newlines anywhere, before they read the scheme.
-    let url: String = url
-        .trim_matches(|c: char| c <= ' ')
+    match scheme_of(&as_browsers_read(url)) {
+        Some(scheme) => profile.allows_scheme(scheme),
+        None => profile.allows_urls_without_scheme(),
+    }
+}
+
+/// Browsers trim surrounding controls and spaces, and remove tabs and newlines
+/// anywhere, before they read a URL.
+fn as_browsers_read(url: &str) -> String {
+    url.trim_matches(|c: char| c <= ' ')
         .chars()
         .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
-        .collect();
+        .collect()
+}
 
-    match url.split_once(':') {
-        Some((scheme, _)) if profile::is_scheme(scheme) => profile.allows_scheme(scheme),
-        _ => profile.allows_urls_without_scheme(),
-    }
+fn scheme_of(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once(':')?;
+    profile::is_scheme(scheme).then_some(scheme)
 }

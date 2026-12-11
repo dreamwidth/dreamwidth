@@ -5,7 +5,7 @@ COPY src/Cargo.toml src/Cargo.lock ./
 COPY src/css-cleaner/ css-cleaner/
 COPY src/fetch/ fetch/
 COPY src/vendor/ vendor/
-RUN cargo test --locked -p dw-css-cleaner \
+RUN cargo test --locked -p dw-css-cleaner -p dw-fetch \
     && cargo build --locked --release -p dw-css-cleaner
 
 FROM debian:bookworm-slim

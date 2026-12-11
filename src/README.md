@@ -33,7 +33,8 @@ cargo run --release -p dw-css-cleaner
 
 It listens on `127.0.0.1:8190`; set `DW_CSS_CLEANER_BIND` (`host:port`) to change
 that. It has no authentication, so only bind it where trusted callers alone can
-reach it. It fetches nothing and needs no secrets.
+reach it. It needs no secrets. Only the [fetch route](#fetching-a-stylesheet)
+makes outbound requests.
 
 What it keeps is set by a [profiles file](#profiles). It reads
 `css-cleaner/profiles.json` relative to the working directory; set
@@ -56,7 +57,8 @@ using `repositoryCredentials` in the container definition.
 
 Use the digest-qualified reference as the `image` in the ECS container
 definition. The image listens on port `8190` for requests from the private
-network.
+network. The [fetch route](#fetching-a-stylesheet) also needs DNS and outbound
+HTTP and HTTPS from the container.
 
 To build the same image locally, run from the repository root:
 
@@ -91,6 +93,9 @@ be able to read the file and any replacement (mode 0644, for example).
 - `POST /v1/css/fragment` takes any piece of CSS and [checks it without parsing
   it](#fragment-check). Without an explicit profile, it uses `defaults.fragment`
   or returns `400` if that default is absent.
+- `POST /v1/css/stylesheet/fetch` takes the URL of a stylesheet, [fetches
+  it](#fetching-a-stylesheet) and cleans it. It selects a profile as
+  `/v1/css/stylesheet` does.
 
 The stylesheet and declaration routes accept UTF-8, remove a leading BOM and
 replace malformed bytes. The caller decides how much CSS to send. On every route,
@@ -112,6 +117,68 @@ A revision is the engine revision, the profile name and a SHA-256 of the
 profile's normalized rules. Reordering a file or editing another profile does not
 change it. The engine revision covers the filtering code and the pinned parser,
 or for a fragment profile only the fragment check.
+
+### Fetching a stylesheet
+
+A private route, like the others: it will fetch whatever public URL its caller
+names. The site does not call it; `/extcss` still fetches in Perl.
+
+The request body is JSON, whatever its `Content-Type`. Other fields are ignored.
+
+```json
+{ "url": "https://example.com/style.css", "timeout_ms": 2000, "max_bytes": 307200 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `url` (required) | an `http` or `https` URL with no username or password |
+| `timeout_ms` | time for the whole fetch, redirects included; 2000 if absent |
+| `max_bytes` | largest stylesheet to accept from the origin; 307200 (300 KiB) if absent |
+
+Up to 7 redirects are followed. The profile is chosen before the fetch starts, so
+a reload while waiting does not change it.
+
+Relative URLs are resolved against the final URL, after redirects, and the result
+is then cleaned exactly as if it had been posted to `/v1/css/stylesheet`.
+Resolving reads CSS tokens and covers `url()`, and strings in `url()`, `src()`,
+`image()` and `image-set()`; `type()` and `integrity()` strings are not URLs.
+Only the relative URLs are rewritten. These are left as written: URLs with a
+scheme, `#fragment` URLs (they refer to the document using the stylesheet, and
+the profile's `allow_without_scheme` still applies), empty URLs, and the name in
+`@namespace`. Resolving a URL does not fetch it.
+
+Success is the stylesheet route's response with these headers too:
+
+| Header | Value |
+| --- | --- |
+| `X-DW-CSS-Origin-URL` | the final URL, without a fragment |
+| `X-DW-CSS-Origin-Status` | the origin's 2xx status |
+| `X-DW-CSS-Origin-Pragma` | the origin's `Pragma`, if it sent one |
+
+Nothing is cached. Without a fetched stylesheet the body is empty, and
+`X-DW-CSS-Fetch-Error` says why:
+
+| Status | `X-DW-CSS-Fetch-Error` |
+| --- | --- |
+| `400` | `invalid_request` (not the JSON above), `invalid_url`, `unsupported_scheme`, `credentials_in_url` |
+| `502` | `address_not_allowed`, `resolve`, `transport` (including TLS), `status` (with `X-DW-CSS-Origin-Status`), `invalid_redirect`, `too_many_redirects`, `unsupported_encoding`, `body_too_large`; or `invalid_url`, `unsupported_scheme` or `credentials_in_url` for a redirect |
+| `504` | `timeout` |
+
+A bad or unknown profile gets the usual `400` or `404`, with no such header, and
+nothing is fetched. The service's log gives the kind of failure, not the URL.
+
+The fetch is `dw-fetch` (`fetch/`), not the proxy's Perl user agent, and differs
+from it:
+
+- HTTPS certificates are verified, against Mozilla's roots built into the binary.
+- Only public addresses are connected to, and proxy settings in the environment
+  are ignored. No cookies or caller headers are sent.
+- A stylesheet over `max_bytes` is an error. Perl cleans what it had read.
+- Relative URLs use the final URL, where Perl uses the one asked for, and
+  `#fragment` URLs stay local.
+- The caller chooses the timeout; `$LJ::CSS_FETCH_TIMEOUT` is not read.
+- The Perl `css_cleaner_transform` hook (HTTPS and proxy URL rewriting) is not
+  applied to the output.
 
 ### Fragment check
 
