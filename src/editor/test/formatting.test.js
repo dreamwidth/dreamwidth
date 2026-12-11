@@ -611,6 +611,9 @@ test("pasted align attribute keeps its alignment as text-align", () => {
     // An inline text-align wins; an unknown value is dropped.
     assert.match(out('<p align="right" style="text-align:left">a</p>'), /text-align: left;/);
     assert.doesNotMatch(out('<p align="bogus">a</p>'), /text-align/);
+    // A div of inline text is an aligned line; a div of blocks isn't one.
+    assert.match(out('<div align="right">a <b>b</b></div>'), /<p style="text-align: right;">a <strong>b<\/strong><\/p>/);
+    assert.doesNotMatch(out('<div align="right"><p>a</p></div>'), /text-align/);
 });
 
 test("a table inside something that keeps whitespace stays an HTML block", () => {

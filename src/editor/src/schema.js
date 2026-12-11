@@ -224,6 +224,21 @@ function blockExtra(dom) {
 
 const EXTRA = { extra: { default: null } };
 
+const BLOCK_CHILDREN =
+    "address,article,aside,blockquote,center,details,div,dl,fieldset,figure,footer,form," +
+    "h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,ul";
+
+// A pasted <div align=...> holding only inline content is a line of aligned
+// text. Without a rule of its own, a plain <div> is dropped and its alignment
+// with it.
+function alignedDivAttrs(dom) {
+    if (!ALIGNMENTS.includes((dom.getAttribute("align") || "").trim().toLowerCase()))
+        return false;
+    if (Array.from(dom.attributes).some((a) => a.name.indexOf("data-dw-") == 0)) return false;
+    if (dom.querySelector(BLOCK_CHILDREN)) return false;
+    return { extra: blockExtra(dom) };
+}
+
 const SUMMARY_BLOCKS = "address,blockquote,center,div,h1,h2,h3,h4,h5,h6,li,ol,p,pre,ul";
 
 // Pasted <details> with no summary, or blocks in it, would otherwise have the
@@ -291,6 +306,7 @@ const nodes = {
                 getAttrs: (dom) => ({ extra: blockExtra(dom), bare: true }),
             },
             { tag: "p", getAttrs: (dom) => ({ extra: blockExtra(dom) }) },
+            { tag: "div[align]", getAttrs: alignedDivAttrs },
         ],
         toDOM(node) {
             const attrs = withExtra({}, node.attrs.extra);

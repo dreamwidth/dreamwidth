@@ -281,6 +281,31 @@ function insertDrop(view, event, slice, settings) {
     view.dispatch(tr.setMeta("uiEvent", "drop"));
 }
 
+// A single pasted paragraph or heading is open at both ends, so ProseMirror
+// merges its text into an empty destination block and drops the pasted block's
+// own style (its alignment). When the paste leaves the destination block with
+// nothing else in it, make the block the pasted one.
+function pasteIntoEmptyBlock(view, slice) {
+    if (slice.content.childCount != 1) return false;
+    const pasted = slice.content.firstChild;
+    if (!pasted.isTextblock || !pasted.attrs.extra) return false;
+    const { $from, $to } = view.state.selection;
+    const dest = $from.parent;
+    if (dest.type.name != "paragraph" || !$from.sameParent($to)) return false;
+    if ($to.parentOffset - $from.parentOffset != dest.content.size) return false;
+    if (!view.state.schema.nodes[pasted.type.name]) return false;
+    const attrs =
+        pasted.type == dest.type
+            ? Object.assign({}, dest.attrs, { extra: pasted.attrs.extra })
+            : pasted.attrs;
+    const tr = view.state.tr.replaceSelection(slice);
+    const $pos = tr.selection.$from;
+    if ($pos.parent.textContent != pasted.textContent) return false;
+    tr.setNodeMarkup($pos.before(), pasted.type, attrs);
+    view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+    return true;
+}
+
 export function pastePlugin(settings) {
     const comment = () => !!settings && isCommentProfile(settings.profile);
     // What ProseMirror itself would use: null means it goes through the page.
@@ -357,7 +382,8 @@ export function pastePlugin(settings) {
             handlePaste(view, event, slice) {
                 // Nothing left of a comment's paste: leave the selection be,
                 // rather than replacing it with nothing.
-                if (comment()) return !slice.content.size;
+                if (comment()) return !slice.content.size || pasteIntoEmptyBlock(view, slice);
+                if (pasteIntoEmptyBlock(view, slice)) return true;
                 if (!event.clipboardData) return false;
                 // Inside a code or HTML block, text is just text.
                 if (view.state.selection.$from.parent.type.spec.code) return false;
