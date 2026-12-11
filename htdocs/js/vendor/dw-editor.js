@@ -14286,6 +14286,14 @@ var DWEditor = (() => {
     return decls.length ? { style: formatStyle(decls) } : null;
   }
   var EXTRA = { extra: { default: null } };
+  var SUMMARY_BLOCKS = "address,blockquote,center,div,h1,h2,h3,h4,h5,h6,li,ol,p,pre,ul";
+  function withSummary(dom) {
+    const copy2 = dom.cloneNode(true);
+    const summary = Array.from(copy2.children).find((child) => child.localName == "summary") || copy2.ownerDocument.createElement("summary");
+    summary.querySelectorAll(SUMMARY_BLOCKS).forEach((block) => block.replaceWith(...block.childNodes));
+    copy2.insertBefore(summary, copy2.firstChild);
+    return copy2;
+  }
   var linkIdentities = 0;
   function newLinkIdentity() {
     return ++linkIdentities;
@@ -14410,6 +14418,40 @@ var DWEditor = (() => {
         if (node.attrs.lead) attrs["data-dw-lead"] = node.attrs.leadSpace ? "space" : "1";
         if (node.attrs.tail) attrs["data-dw-tail"] = node.attrs.tailSpace ? "space" : "1";
         return ["cut", attrs, 0];
+      }
+    },
+    // A collapsible section. loose: the body was stored as blocks; otherwise
+    // one plain paragraph is saved as the running text it was (serialize.js).
+    // Pasted markup has real attributes, of which `open` is worth keeping.
+    details: {
+      attrs: { extra: { default: null }, loose: { default: false } },
+      content: "details_summary block+",
+      group: "block",
+      definingForContent: true,
+      parseDOM: [
+        {
+          tag: "details",
+          contentElement: withSummary,
+          getAttrs: (dom) => ({
+            extra: readExtra(dom) || (dom.hasAttribute("open") ? { open: "" } : null),
+            loose: dom.hasAttribute("data-dw-loose")
+          })
+        }
+      ],
+      toDOM(node) {
+        const attrs = withExtra({}, node.attrs.extra);
+        if (node.attrs.loose) attrs["data-dw-loose"] = "1";
+        return ["details", attrs, 0];
+      }
+    },
+    details_summary: {
+      attrs: EXTRA,
+      content: "inline*",
+      defining: true,
+      isolating: true,
+      parseDOM: [{ tag: "summary", getAttrs: extraOf }],
+      toDOM(node) {
+        return ["summary", withExtra({}, node.attrs.extra), 0];
       }
     },
     // Dreamwidth user/journal link. serialize.js rewrites the conventionally
@@ -14813,7 +14855,6 @@ var DWEditor = (() => {
     "select",
     "input",
     "button",
-    "details",
     "audio",
     "video",
     "canvas",
@@ -14845,7 +14886,8 @@ var DWEditor = (() => {
     "ul",
     "li",
     "cut",
-    "lj-cut"
+    "lj-cut",
+    "details"
   ]);
   var GENERIC_BLOCK = new Set(GENERIC_BLOCK_TAGS);
   var MODELED_MARK_TAGS = /* @__PURE__ */ new Set([
@@ -14860,7 +14902,12 @@ var DWEditor = (() => {
     "sub",
     "sup"
   ]);
-  var BLOCKISH = /* @__PURE__ */ new Set([...KNOWN_BLOCK_TAGS, ...GENERIC_BLOCK_TAGS, ...RAW_BLOCK_TAGS]);
+  var BLOCKISH = /* @__PURE__ */ new Set([
+    ...KNOWN_BLOCK_TAGS,
+    ...GENERIC_BLOCK_TAGS,
+    ...RAW_BLOCK_TAGS,
+    "summary"
+  ]);
   var BLOCKISH_SELECTOR = Array.from(BLOCKISH).join(",");
   var INLINE_PARENTS = /* @__PURE__ */ new Set([
     ...GENERIC_INLINE_TAGS,
@@ -14872,6 +14919,7 @@ var DWEditor = (() => {
     "h5",
     "h6",
     "li",
+    "summary",
     "a",
     "dw-textblock",
     "dw-inline",
@@ -15168,9 +15216,12 @@ var DWEditor = (() => {
     });
   }
   function classifyBlock(el) {
+    return classifyNodes(Array.from(el.childNodes));
+  }
+  function classifyNodes(nodes2) {
     let blocks = 0;
     let inlines = 0;
-    Array.from(el.childNodes).forEach((child) => {
+    nodes2.forEach((child) => {
       if (child.nodeType == 3) {
         if (child.nodeValue.trim() != "") inlines++;
       } else if (child.nodeType == 1) {
@@ -15334,6 +15385,27 @@ var DWEditor = (() => {
         else walk(cell);
       });
     });
+  }
+  function visitDetails(el) {
+    const nodes2 = Array.from(el.childNodes);
+    const summary = nodes2.find((node) => !isSpace(node) && node.nodeType != 8);
+    if (!summary || summary.localName != "summary" || !validAttrs(summary) || hasBlockDescendant(summary))
+      return replaceRaw(el, true);
+    const body = nodes2.slice(nodes2.indexOf(summary) + 1);
+    const kind = classifyNodes(body);
+    if (kind == "raw") return replaceRaw(el, true);
+    stashAttrs(el, []);
+    stashAttrs(summary, []);
+    walk(summary);
+    if (kind == "container") {
+      el.setAttribute("data-dw-loose", "1");
+      body.filter((node) => node.nodeType == 1).forEach(visit);
+    } else if (body.some((node) => !isSpace(node) && node.nodeType != 8)) {
+      const paragraph = el.ownerDocument.createElement("p");
+      body.forEach((node) => paragraph.appendChild(node));
+      el.appendChild(paragraph);
+      walk(paragraph);
+    }
   }
   var WRAPPER_MARKS = /* @__PURE__ */ new Set(["b", "strong", "i", "em", "u", "s", "strike", "code", "sub", "sup"]);
   var WRAPPER_BLOCK = /^(?:p|h[1-6]|dw-bare)$/;
@@ -15863,6 +15935,7 @@ var DWEditor = (() => {
     }
     if (tag.indexOf("dw-") == 0) return replaceRaw(el);
     if (tag == "table") return visitTable(el);
+    if (tag == "details") return validAttrs(el) ? visitDetails(el) : replaceRaw(el, true);
     if (RAW_BLOCK_TAGS.has(tag)) return replaceRaw(el, true);
     if (!validAttrs(el)) return replaceRaw(el);
     if (tag == "cut" || tag == "lj-cut" || tag == "div" && el.classList.contains("ljcut")) {
@@ -16061,6 +16134,18 @@ var DWEditor = (() => {
       cell.removeChild(first);
     });
   }
+  function unwrapTightDetails(root) {
+    root.querySelectorAll("details").forEach((details) => {
+      if (details.hasAttribute("data-dw-loose")) {
+        details.removeAttribute("data-dw-loose");
+        return;
+      }
+      const body = details.children[1];
+      if (details.children.length != 2 || body.tagName != "P" || body.attributes.length) return;
+      while (body.firstChild) details.insertBefore(body.firstChild, body);
+      body.remove();
+    });
+  }
   function staysLoose(el, root, holds) {
     const parent = el.parentNode;
     const cell = /^t[dh]$/.test(parent.localName);
@@ -16234,6 +16319,7 @@ var DWEditor = (() => {
     unwrapBare(div);
     unwrapTightListItems(div);
     unwrapTightCells(div);
+    unwrapTightDetails(div);
     const joinCuts = markCutJoins(div);
     if (opts.flatten) casualParagraphs(div, (key2) => !blockLevelHTML(rawChunks[+key2]));
     else blankParagraphs(div);
@@ -16589,6 +16675,14 @@ var DWEditor = (() => {
     [drawn.dom, ...drawn.dom.querySelectorAll("*")].forEach(stopLoads);
     return drawn;
   }
+  function detailsView(className, node) {
+    const dom = document.createElement("div");
+    dom.className = className;
+    const style = parseStyle(node.attrs.extra && node.attrs.extra.style) || [];
+    dom.style.textAlign = getStyleProp(style, "text-align") || "";
+    dom.style.marginLeft = getStyleProp(style, "margin-left") || "";
+    return { dom, contentDOM: dom };
+  }
   function buildViews(options) {
     const strings = options.strings;
     const icons = options.icons;
@@ -16603,7 +16697,9 @@ var DWEditor = (() => {
         options.profile == "entry",
         decorations
       ),
-      html_inline: (node) => new HtmlInlineView(node)
+      html_inline: (node) => new HtmlInlineView(node),
+      details: (node) => detailsView("dw-editor-details", node),
+      details_summary: (node) => detailsView("dw-editor-details-summary", node)
     };
     const markViews = {};
     if (options.profile == "anon") {
@@ -17636,7 +17732,8 @@ var DWEditor = (() => {
       if (!(noMargins && noMargins()) && unmargin(state, dispatch)) return true;
       const { $from, $to } = state.selection;
       const range = $from.blockRange($to);
-      if (range && range.parent.type == schema2.nodes.cut) return false;
+      const type = range && range.parent.type;
+      if (type == schema2.nodes.cut || type == schema2.nodes.details) return false;
       return lift2(state, dispatch);
     };
   }
@@ -17775,6 +17872,156 @@ var DWEditor = (() => {
       tr.wrap(range, [{ type: schema2.nodes.cut, attrs: { lead: true, tail } }]);
       tr.setSelection(TextSelection.create(tr.doc, $from.pos + 3));
       dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
+  function insertDetails(schema2, label) {
+    const { details, details_summary: summary, html_block, ordered_list } = schema2.nodes;
+    const splittable = ($pos) => $pos.parent.isTextblock && $pos.parent.type != html_block;
+    return (state, dispatch) => {
+      const { selection } = state;
+      const { empty: empty2 } = selection;
+      let { $from, $to } = selection;
+      if (selection instanceof CellSelection) return false;
+      if ($from.parent.type == summary || $to.parent.type == summary) return false;
+      if (!empty2 && $from.parent.isTextblock && $from.parentOffset == $from.parent.content.size) {
+        const next = Selection.findFrom(state.doc.resolve($from.after()), 1, true);
+        if (next && next.$from.pos <= $to.pos) $from = next.$from;
+      }
+      if (!empty2 && $to.parent.isTextblock && $to.parentOffset == 0) {
+        const prev = Selection.findFrom(state.doc.resolve($to.before()), -1, true);
+        if (prev && prev.$from.pos >= $from.pos) $to = prev.$from;
+      }
+      const tr = state.tr;
+      let from2 = $from.pos;
+      let to = $to.pos;
+      if (!empty2 && splittable($to) && $to.parentOffset > 0 && to < $to.end()) tr.split(to);
+      if (splittable($from) && $from.parentOffset > 0) {
+        tr.split(from2);
+        from2 += 2;
+        to = empty2 ? from2 : to + 2;
+      }
+      let $start = tr.doc.resolve(from2);
+      let $end = tr.doc.resolve(to);
+      let range = $start.blockRange($end);
+      while (range && !range.parent.canReplaceWith(range.startIndex, range.endIndex, details)) {
+        const { parent: list, startIndex, endIndex, depth } = range;
+        if (list.type.contentMatch.matchType(schema2.nodes.list_item)) {
+          const split2 = (pos, index) => {
+            tr.split(pos);
+            if (list.type == ordered_list)
+              tr.setNodeMarkup(pos + 1, null, __spreadProps(__spreadValues({}, list.attrs), {
+                start: list.attrs.start + index
+              }));
+          };
+          if (endIndex < list.childCount) split2(range.end, endIndex);
+          if (startIndex > 0) {
+            split2(range.start, startIndex);
+            from2 += 2;
+            to += 2;
+          }
+          $start = tr.doc.resolve(from2);
+          $end = tr.doc.resolve(to);
+        }
+        range = depth ? new NodeRange($start, $end, depth - 1) : null;
+      }
+      if (!range) return false;
+      if (!dispatch) return true;
+      const body = tr.doc.slice(range.start, range.end).content;
+      const title = summary.create(null, label ? schema2.text(label) : null);
+      tr.replaceWith(range.start, range.end, details.create(null, [title].concat(body.content)));
+      const text = range.start + 2;
+      tr.setSelection(TextSelection.create(tr.doc, text, text + title.content.size));
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
+  function leaveSummary(schema2) {
+    return (state, dispatch) => {
+      const { $from } = state.selection;
+      if ($from.parent.type != schema2.nodes.details_summary) return false;
+      if (dispatch) {
+        const next = Selection.near(state.doc.resolve($from.after()), 1);
+        dispatch(state.tr.setSelection(next).scrollIntoView());
+      }
+      return true;
+    };
+  }
+  function backspaceInDetails(schema2) {
+    const { details, details_summary: summary, paragraph } = schema2.nodes;
+    return (state, dispatch) => {
+      const { $from, empty: empty2 } = state.selection;
+      if (!empty2 || $from.parentOffset > 0) return false;
+      const depth = $from.depth - 1;
+      const section = depth > 0 && $from.node(depth);
+      if (!section || section.type != details || $from.index(depth) > 1) return false;
+      if (!dispatch) return true;
+      const start = $from.before(depth);
+      const tr = state.tr;
+      if ($from.parent.type == summary) {
+        const nodes2 = section.content.content.slice(1);
+        if ($from.parent.content.size)
+          nodes2.unshift(paragraph.create(null, $from.parent.content));
+        tr.replaceWith(start, start + section.nodeSize, nodes2);
+        tr.setSelection(Selection.near(tr.doc.resolve(start), 1));
+      } else {
+        tr.setSelection(TextSelection.create(tr.doc, $from.before() - 1));
+      }
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
+  function deleteInSummary(schema2) {
+    return (state) => {
+      const { $from, empty: empty2 } = state.selection;
+      return empty2 && $from.parent.type == schema2.nodes.details_summary && $from.parentOffset == $from.parent.content.size;
+    };
+  }
+  function backspaceAfterDetails(schema2) {
+    return (state, dispatch) => {
+      const { $from, empty: empty2 } = state.selection;
+      if (!empty2 || $from.parentOffset > 0) return false;
+      let depth = $from.depth;
+      while (depth > 0 && $from.index(depth - 1) == 0) {
+        if ($from.node(depth).type.spec.isolating) return false;
+        depth--;
+      }
+      if (!depth) return false;
+      const $cut = state.doc.resolve($from.before(depth));
+      if ($cut.nodeBefore.type != schema2.nodes.details) return false;
+      if (!dispatch) return true;
+      const tr = state.tr;
+      const range = depth < $from.depth && $from.blockRange();
+      const target = range ? liftTarget(range) : null;
+      if (target != null) {
+        tr.lift(range, target);
+      } else {
+        if (depth == $from.depth && !$from.parent.content.size)
+          tr.delete($from.before(), $from.after());
+        tr.setSelection(Selection.findFrom(tr.doc.resolve($cut.pos), -1));
+      }
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
+  function deleteAtDetailsEnd(schema2) {
+    return (state, dispatch) => {
+      const { $from, empty: empty2 } = state.selection;
+      if (!empty2 || $from.parentOffset < $from.parent.content.size) return false;
+      let depth = $from.depth;
+      let inSection = false;
+      while (depth > 0 && $from.index(depth - 1) == $from.node(depth - 1).childCount - 1) {
+        if ($from.node(depth).type.spec.isolating) return false;
+        if ($from.node(depth).type == schema2.nodes.details) inSection = true;
+        depth--;
+      }
+      if (!depth) return false;
+      if ($from.node(depth).type == schema2.nodes.details) inSection = true;
+      if (!inSection) return false;
+      const end = $from.after(depth);
+      const next = state.doc.nodeAt(end);
+      if (dispatch && next.isTextblock && !next.content.size)
+        dispatch(state.tr.delete(end, end + next.nodeSize));
       return true;
     };
   }
@@ -18286,7 +18533,6 @@ var DWEditor = (() => {
       "Mod-z": undo,
       "Shift-Mod-z": redo,
       "Mod-y": redo,
-      Backspace: chainCommands(undoInputRule, unjoinCut(schema2)),
       "Mod-b": toggleMark(schema2.marks.strong),
       "Mod-i": toggleMark(schema2.marks.em),
       "Mod-u": toggleMark(schema2.marks.underline),
@@ -18294,6 +18540,7 @@ var DWEditor = (() => {
       "Mod-k": commands.editLink,
       Enter: chainCommands(
         commands.editImage,
+        leaveSummary(schema2),
         exitCodeOnBlankLine(schema2),
         splitListItem(schema2.nodes.list_item)
       ),
@@ -18314,6 +18561,13 @@ var DWEditor = (() => {
         return true;
       })
     };
+    const backward = chainCommands(backspaceInDetails(schema2), backspaceAfterDetails(schema2));
+    const forward = chainCommands(deleteInSummary(schema2), deleteAtDetailsEnd(schema2));
+    Object.keys(baseKeymap).forEach((key2) => {
+      if (/Backspace$|^Ctrl-h$/.test(key2)) keys2[key2] = backward;
+      else if (/Delete$|^(Alt|Ctrl)-d$/.test(key2)) keys2[key2] = forward;
+    });
+    keys2.Backspace = chainCommands(undoInputRule, unjoinCut(schema2), backward);
     return [keymap(keys2), keymap(baseKeymap)];
   }
 
@@ -19092,12 +19346,16 @@ var DWEditor = (() => {
             const data = clipboard(event);
             const html = data ? data.getData("text/html") : "";
             const text = data ? data.getData("text/plain") || data.getData("Text") || data.getData("text/uri-list") : "";
-            if (view.state.selection.$from.parent.type.spec.code && (text || html)) {
+            const into = view.state.selection.$from.parent.type;
+            const oneLine = into.name == "details_summary";
+            if ((into.spec.code || oneLine) && (text || html)) {
               event.preventDefault();
               const source = text || htmlText(html);
               if (source)
                 view.dispatch(
-                  view.state.tr.insertText(source.replace(/\r\n?/g, "\n")).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste")
+                  view.state.tr.insertText(
+                    oneLine ? source.replace(/\s*[\r\n]\s*/g, " ") : source.replace(/\r\n?/g, "\n")
+                  ).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste")
                 );
               return true;
             }
@@ -20075,13 +20333,12 @@ var DWEditor = (() => {
       html: ICONS.quote,
       command: wrapIn(schema2.nodes.blockquote)
     });
-    if (!comment)
-      addButton(group, {
-        name: "cut",
-        title: strings.cut,
-        html: ICONS.cut,
-        command: insertCut(schema2)
-      });
+    addButton(group, {
+      name: comment ? "details" : "cut",
+      title: comment ? strings.details : strings.cut,
+      html: ICONS.cut,
+      command: comment ? insertDetails(schema2, strings.cutDefault) : insertCut(schema2)
+    });
     addButton(group, {
       name: "hr",
       title: strings.hr,
@@ -20469,6 +20726,7 @@ var DWEditor = (() => {
     orderedList: "Numbered list",
     blockquote: "Quote",
     cut: "Cut tag",
+    details: "Collapsible section",
     hr: "Horizontal line",
     outdent: "Unindent",
     indent: "Indent",

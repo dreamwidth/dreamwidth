@@ -8,6 +8,7 @@
 //
 //   cut         — <cut text="...">...</cut>, nestable
 //   user        — <user name="..." site="...">, an inline atom
+//   details     — <details><summary>...</summary>...</details>
 //   html_block  — a literal-HTML escape hatch; its text content is emitted
 //                 verbatim (for embeds, polls, tables the table nodes can't
 //                 hold exactly, and anything else the schema doesn't model)
@@ -217,6 +218,22 @@ function blockExtra(dom) {
 
 const EXTRA = { extra: { default: null } };
 
+const SUMMARY_BLOCKS = "address,blockquote,center,div,h1,h2,h3,h4,h5,h6,li,ol,p,pre,ul";
+
+// Pasted <details> with no summary, or blocks in it, would otherwise have the
+// hidden text parsed as the summary, or the summary's as hidden.
+function withSummary(dom) {
+    const copy = dom.cloneNode(true);
+    const summary =
+        Array.from(copy.children).find((child) => child.localName == "summary") ||
+        copy.ownerDocument.createElement("summary");
+    summary
+        .querySelectorAll(SUMMARY_BLOCKS)
+        .forEach((block) => block.replaceWith(...block.childNodes));
+    copy.insertBefore(summary, copy.firstChild);
+    return copy;
+}
+
 // A link mark's identity says which saved <a> it is, so that two links alike in
 // every attribute stay two. It is the editor's alone and is never written out:
 // each <a> read from HTML gets a new one.
@@ -363,6 +380,42 @@ const nodes = {
             if (node.attrs.lead) attrs["data-dw-lead"] = node.attrs.leadSpace ? "space" : "1";
             if (node.attrs.tail) attrs["data-dw-tail"] = node.attrs.tailSpace ? "space" : "1";
             return ["cut", attrs, 0];
+        },
+    },
+
+    // A collapsible section. loose: the body was stored as blocks; otherwise
+    // one plain paragraph is saved as the running text it was (serialize.js).
+    // Pasted markup has real attributes, of which `open` is worth keeping.
+    details: {
+        attrs: { extra: { default: null }, loose: { default: false } },
+        content: "details_summary block+",
+        group: "block",
+        definingForContent: true,
+        parseDOM: [
+            {
+                tag: "details",
+                contentElement: withSummary,
+                getAttrs: (dom) => ({
+                    extra: readExtra(dom) || (dom.hasAttribute("open") ? { open: "" } : null),
+                    loose: dom.hasAttribute("data-dw-loose"),
+                }),
+            },
+        ],
+        toDOM(node) {
+            const attrs = withExtra({}, node.attrs.extra);
+            if (node.attrs.loose) attrs["data-dw-loose"] = "1";
+            return ["details", attrs, 0];
+        },
+    },
+
+    details_summary: {
+        attrs: EXTRA,
+        content: "inline*",
+        defining: true,
+        isolating: true,
+        parseDOM: [{ tag: "summary", getAttrs: extraOf }],
+        toDOM(node) {
+            return ["summary", withExtra({}, node.attrs.extra), 0];
         },
     },
 

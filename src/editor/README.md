@@ -41,7 +41,8 @@ in `htdocs/scss/components/dw-editor.scss` (compiled to
 
 `mount(..., { profile })` takes `entry` (the default), `comment` or `anon`:
 
-- `comment`: no cut, poll or embed buttons, and indent never uses margins
+- `comment`: no poll or embed buttons, the cut button makes a collapsible
+  section (`<details>`) rather than a cut tag, and indent never uses margins
   (the comment cleaner strips them).
 - `anon`: also no color, size, alignment or table controls, and images are
   shown as their address and never loaded.
@@ -75,6 +76,10 @@ doesn't change its nesting; text alignment and indent are `text-align` and
 literal blocks are restored to the spelling they had. The round-trip tests in
 `test/` pin this down: add a case there whenever you teach the editor a new kind
 of markup.
+
+A `<details>` that starts with a `<summary>` of running text, followed by all
+running text or all blocks, is an editable collapsible section; any other stays
+a literal block.
 
 Old editors also left lists inside `<span>`s that set a font size, around cut
 tags and one inside another. Where such a span holds blocks or another size span,

@@ -17,7 +17,18 @@ import { undo, redo } from "prosemirror-history";
 import { undoInputRule } from "prosemirror-inputrules";
 import { splitListItem, liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { goToNextCell, isInTable } from "prosemirror-tables";
-import { indent, outdent, inList, unjoinCut, exitCodeOnBlankLine } from "./commands.js";
+import {
+    indent,
+    outdent,
+    inList,
+    unjoinCut,
+    exitCodeOnBlankLine,
+    leaveSummary,
+    backspaceInDetails,
+    deleteInSummary,
+    backspaceAfterDetails,
+    deleteAtDetailsEnd,
+} from "./commands.js";
 
 function tabCommand(schema, direction, listCommand) {
     return (state, dispatch) => {
@@ -38,8 +49,6 @@ export function buildKeymap(schema, commands, noMargins) {
         "Mod-z": undo,
         "Shift-Mod-z": redo,
         "Mod-y": redo,
-        Backspace: chainCommands(undoInputRule, unjoinCut(schema)),
-
         "Mod-b": toggleMark(schema.marks.strong),
         "Mod-i": toggleMark(schema.marks.em),
         "Mod-u": toggleMark(schema.marks.underline),
@@ -48,6 +57,7 @@ export function buildKeymap(schema, commands, noMargins) {
 
         Enter: chainCommands(
             commands.editImage,
+            leaveSummary(schema),
             exitCodeOnBlankLine(schema),
             splitListItem(schema.nodes.list_item)
         ),
@@ -71,6 +81,16 @@ export function buildKeymap(schema, commands, noMargins) {
             return true;
         }),
     };
+
+    // Every key the base keymap deletes with (which differ on a Mac) joins
+    // blocks, so each needs the same care around a collapsible section.
+    const backward = chainCommands(backspaceInDetails(schema), backspaceAfterDetails(schema));
+    const forward = chainCommands(deleteInSummary(schema), deleteAtDetailsEnd(schema));
+    Object.keys(baseKeymap).forEach((key) => {
+        if (/Backspace$|^Ctrl-h$/.test(key)) keys[key] = backward;
+        else if (/Delete$|^(Alt|Ctrl)-d$/.test(key)) keys[key] = forward;
+    });
+    keys.Backspace = chainCommands(undoInputRule, unjoinCut(schema), backward);
 
     return [keymap(keys), keymap(baseKeymap)];
 }

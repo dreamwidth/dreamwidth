@@ -306,16 +306,22 @@ export function pastePlugin(settings) {
                           data.getData("Text") ||
                           data.getData("text/uri-list")
                         : "";
-                    // A code or HTML block only takes text, in any profile.
-                    // Given no plain text, ProseMirror would paste content and
-                    // split the block.
-                    if (view.state.selection.$from.parent.type.spec.code && (text || html)) {
+                    // A code or HTML block, or a section's summary, only takes
+                    // text, in any profile. Given blocks, ProseMirror would
+                    // paste content and split it.
+                    const into = view.state.selection.$from.parent.type;
+                    const oneLine = into.name == "details_summary";
+                    if ((into.spec.code || oneLine) && (text || html)) {
                         event.preventDefault();
                         const source = text || htmlText(html);
                         if (source)
                             view.dispatch(
                                 view.state.tr
-                                    .insertText(source.replace(/\r\n?/g, "\n"))
+                                    .insertText(
+                                        oneLine
+                                            ? source.replace(/\s*[\r\n]\s*/g, " ")
+                                            : source.replace(/\r\n?/g, "\n")
+                                    )
                                     .scrollIntoView()
                                     .setMeta("paste", true)
                                     .setMeta("uiEvent", "paste")

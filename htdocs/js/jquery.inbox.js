@@ -36,28 +36,19 @@ $('.action_button').click(function(e) {
     }
 });
 
-$("#inbox_messages").on("click", ".item_expand_action", function(e) {
-    var qid = $(this).data('qid');
-    var child = $(this).children();
-    var item = $("#inbox_item_" + qid);
+// Show or hide message bodies, keeping each one's arrow in step
+function set_expanded(items, expanded) {
+    items.toggleClass('inbox_expand', expanded).toggleClass('inbox_collapse', !expanded);
+    items.siblings('.InboxItem_Controls').find('img.item_expand').attr({
+        'src': expanded ? '/img/expand.gif' : '/img/collapse.gif',
+        'alt': expanded ? 'Collapse' : 'Expand',
+        'title': expanded ? 'Collapse' : 'Expand'
+    });
+}
 
-    if (item.hasClass('inbox_collapse')) {
-        item.removeClass('inbox_collapse');
-        item.addClass('inbox_expand');
-        child.attr({
-            'src': '/img/expand.gif',
-            'alt': 'Collapse',
-            'title': 'Collapse'
-        });
-    } else {
-        item.removeClass('inbox_expand');
-        item.addClass('inbox_collapse');
-        child.attr({
-            'src': '/img/collapse.gif',
-            'alt': 'Expand',
-            'title': 'Expand'
-        });
-    }
+$("#inbox_messages").on("click", ".item_expand_action", function(e) {
+    var item = $("#inbox_item_" + $(this).data('qid'));
+    set_expanded(item, item.hasClass('inbox_collapse'));
     e.preventDefault();
     e.stopPropagation();
 });
@@ -151,13 +142,7 @@ function mark_items(e, action, qid, func) {
                         $(".pagination").html(data.success.pages);
           
                         collapsed.forEach(function(id) {
-                            var arrow = $("#" + id).siblings('.InboxItem_Controls').find('img.item_expand');
-                            arrow.attr({
-                                'src': '/img/collapse.gif',
-                                'alt': 'Expand',
-                                'title': 'Expand'
-                            });
-                            $("#" + id).addClass('inbox_collapse');
+                            set_expanded($("#" + id), false);
                         });
                         // We've reloaded the view, so set the select-all checkbox to unchecked.
                         $('.check_all').prop("checked", false);
@@ -165,7 +150,7 @@ function mark_items(e, action, qid, func) {
                     case 'mark_unread':
                         item_qids.forEach(function(qid) {
                             var item = $(`div[data-qid=${qid}]`);
-                            item.addClass('inbox_expand').removeClass('inbox_collapse');
+                            set_expanded(item, true);
                             item.parents(".inbox_item_row").addClass('item_unread').removeClass('item_read');
                             $(`#Title_${qid}`).addClass('unread').removeClass('read');
     
@@ -174,14 +159,14 @@ function mark_items(e, action, qid, func) {
                     case 'mark_read':
                         item_qids.forEach(function(qid) {
                             var item = $(`div[data-qid=${qid}]`);
-                            item.addClass('inbox_collapse').removeClass('inbox_expand');
+                            set_expanded(item, false);
                             item.parents(".inbox_item_row").addClass('item_read').removeClass('item_unread');
                             $(`#Title_${qid}`).addClass('read').removeClass('unread');
     
                         });
                         break;
                     case 'mark_all':
-                        $('.InboxItem_Content').addClass('inbox_collapse').removeClass('inbox_expand');
+                        set_expanded($('.InboxItem_Content'), false);
                         $(".inbox_item_row").addClass('item_read').removeClass('item_unread');
                         $('.item span.unread').addClass('read').removeClass('unread');
                         break;
@@ -215,10 +200,8 @@ function mark_items(e, action, qid, func) {
                 
                 // Navbar unread count, absent if nothing was unread at page load
                 let unread = $("#Inbox_Unread_Count, #Inbox_Unread_Count_Menu");
-                if (unread.length) {
-                    let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
-                    unread[0].innerHTML = unread_count;
-                }
+                let unread_count = data.success.unread_count? ` (${data.success.unread_count})` : "";
+                unread.text(unread_count);
 
                 // Refresh counts without replacing the folder controls or Refresh link.
                 $(data.success.folders).find('.unread_count').each(function() {
