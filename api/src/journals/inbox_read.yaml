@@ -1,0 +1,65 @@
+---
+paths:
+  /journals/{username}/inbox/items/{item_id}/read:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        # not the shared username schema, whose minimum length would shut
+        # out accounts with one or two character names
+        schema:
+          type: string
+      - in: path
+        name: item_id
+        description: An inbox item id.
+        required: true
+        schema:
+          type: integer
+    put:
+      description: Marks one inbox item read or unread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_read]
+              properties:
+                is_read:
+                  type: boolean
+      responses:
+        200:
+          description: The confirmed read state and the folder list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [is_read]
+                properties:
+                  is_read:
+                    type: boolean
+                  folders:
+                    $ref: ../components/schemas/inbox_folders.yaml
+        400:
+          $ref: ../components/errors/400.yaml
+        401:
+          $ref: ../components/errors/401.yaml
+        403:
+          description: >-
+            The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/error.yaml
+        404:
+          $ref: ../components/errors/404-user.yaml
+        410:
+          description: The item is no longer in the inbox.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/error.yaml
+        500:
+          $ref: ../components/errors/500.yaml

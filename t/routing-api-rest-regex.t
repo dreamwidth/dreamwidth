@@ -72,6 +72,15 @@ my @table = (
     ],
     [ '/api/v1/journals/bob/tags'          => [ '/journals/{username}/tags',          ['bob'] ] ],
     [ '/api/v1/journals/bob/xpostaccounts' => [ '/journals/{username}/xpostaccounts', ['bob'] ] ],
+    [ '/api/v1/journals/bob/inbox'         => [ '/journals/{username}/inbox',         ['bob'] ] ],
+    [
+        '/api/v1/journals/bob/inbox/items/7' =>
+            [ '/journals/{username}/inbox/items/{item_id}', [ 'bob', 7 ] ]
+    ],
+    [
+        '/api/v1/journals/bob/inbox/items/7/read' =>
+            [ '/journals/{username}/inbox/items/{item_id}/read', [ 'bob', 7 ] ]
+    ],
     [ '/api/v1/users/bob/icons/notanumber' => undef ],
     [ '/api/v1/users/bob/icons/12/extra'   => undef ],
     [ '/api/v1/nothing/here'               => undef ],

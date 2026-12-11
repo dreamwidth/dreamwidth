@@ -1,0 +1,103 @@
+paths:
+  /journals/{username}/inbox/items/{item_id}:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: item_id
+        description: An inbox item id.
+        required: true
+        schema:
+          type: integer
+    get:
+      description: Returns one inbox item with its full text. Does not mark it read.
+      responses:
+        "200":
+          description: The item, its plain text body, and what it replies to.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - item
+                  - body
+                properties:
+                  item:
+                    type: object
+                    required:
+                      - id
+                      - type
+                      - created_at
+                      - is_read
+                      - title
+                    properties:
+                      id:
+                        type: string
+                      type:
+                        type: string
+                      created_at:
+                        type: integer
+                        description: Unix time in seconds.
+                      is_read:
+                        type: boolean
+                      title:
+                        type: string
+                      summary:
+                        type: string
+                      url:
+                        type: string
+                      actor:
+                        type: string
+                      journal:
+                        type: string
+                  body:
+                    nullable: true
+                    description: Plain text, or null when there is none to give.
+                  context:
+                    type: object
+                    properties:
+                      title:
+                        type: string
+                      author:
+                        type: string
+                      text:
+                        type: string
+        "401":
+          description: Missing or invalid API key.
+          content:
+            application/json:
+              schema: &a1
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: A description of the error encountered.
+                    example: "Bad format for username. Errors: String is too long: 77/25."
+                  success:
+                    type: number
+        "403":
+          description: The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema: *a1
+        "404":
+          description: Username specified does not exist.
+          content:
+            application/json:
+              schema: *a1
+        "410":
+          description: The item is no longer in the inbox.
+          content:
+            application/json:
+              schema: *a1
+        "500":
+          description: Server error, please try again later. If it persists, open a
+            support ticket.
+          content:
+            application/json:
+              schema: *a1

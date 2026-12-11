@@ -1,0 +1,61 @@
+---
+paths:
+  /journals/{username}/inbox:
+    parameters:
+      - in: path
+        name: username
+        description: Your own username; the account that owns the API key.
+        required: true
+        # not the shared username schema, whose minimum length would shut
+        # out accounts with one or two character names
+        schema:
+          type: string
+    get:
+      description: Lists your notification inbox, newest first.
+      parameters:
+        - in: query
+          name: folder
+          description: >-
+            "all" (the default), "unread", or the id of another folder from the
+            folders list.
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          description: The next_cursor of the previous page of the same folder.
+          schema:
+            type: string
+            pattern: '^\d+\.\d+$'
+      responses:
+        200:
+          description: One page of items and the folder list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, folders]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: ../components/schemas/inbox_item.yaml
+                  next_cursor:
+                    type: string
+                  folders:
+                    $ref: ../components/schemas/inbox_folders.yaml
+        400:
+          $ref: ../components/errors/400.yaml
+        401:
+          $ref: ../components/errors/401.yaml
+        403:
+          description: >-
+            The API key belongs to another account, or this account has no
+            notification inbox.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/error.yaml
+        404:
+          $ref: ../components/errors/404-user.yaml
+        500:
+          $ref: ../components/errors/500.yaml
