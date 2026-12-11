@@ -69,7 +69,7 @@ export async function bundle() {
         bundle: true,
         format: "iife",
         globalName: "DWCodeMirror",
-        target: "es2018",
+        target: "es6",
         legalComments: "inline",
         outfile: OUTFILE,
         metafile: true,

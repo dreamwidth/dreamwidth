@@ -351,9 +351,26 @@ THE SOFTWARE.
 */
 var DWCodeMirror = (() => {
   var __defProp = Object.defineProperty;
+  var __defProps = Object.defineProperties;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
   var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getOwnPropSymbols = Object.getOwnPropertySymbols;
   var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __propIsEnum = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    if (__getOwnPropSymbols)
+      for (var prop of __getOwnPropSymbols(b)) {
+        if (__propIsEnum.call(b, prop))
+          __defNormalProp(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
   var __export = (target, all) => {
     for (var name2 in all)
       __defProp(target, name2, { get: all[name2], enumerable: true });
@@ -12676,22 +12693,20 @@ var DWCodeMirror = (() => {
   var drawMainRange = !browser.ios;
   var selectionBg = browser.gecko && browser.gecko_version == 153 ? "#ffffff01" : "transparent";
   var hideNativeSelection = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ EditorView.theme({
-    ".cm-line": {
-      ...drawMainRange ? {
-        "& ::selection, &::selection": { backgroundColor: `${selectionBg} !important` }
-      } : {},
+    ".cm-line": __spreadProps(__spreadValues({}, drawMainRange ? {
+      "& ::selection, &::selection": { backgroundColor: `${selectionBg} !important` }
+    } : {}), {
       caretColor: "transparent !important"
-    },
+    }),
     ".cm-content": {
       caretColor: "transparent !important",
-      "& :focus": {
-        caretColor: "initial !important",
-        ...drawMainRange ? {
-          "&::selection, & ::selection": {
-            backgroundColor: "Highlight !important"
-          }
-        } : {}
-      }
+      "& :focus": __spreadValues({
+        caretColor: "initial !important"
+      }, drawMainRange ? {
+        "&::selection, & ::selection": {
+          backgroundColor: "Highlight !important"
+        }
+      } : {})
     }
   }));
   var UnicodeRegexpSupport = /x/.unicode != null ? "gu" : "g";
@@ -18752,7 +18767,7 @@ var DWCodeMirror = (() => {
 
   // node_modules/@codemirror/legacy-modes/mode/css.js
   function mkCSS(parserConfig) {
-    parserConfig = { ...defaults, ...parserConfig };
+    parserConfig = __spreadValues(__spreadValues({}, defaults), parserConfig);
     var inline = parserConfig.inline;
     var tokenHooks = parserConfig.tokenHooks, documentTypes2 = parserConfig.documentTypes || {}, mediaTypes2 = parserConfig.mediaTypes || {}, mediaFeatures2 = parserConfig.mediaFeatures || {}, mediaValueKeywords2 = parserConfig.mediaValueKeywords || {}, propertyKeywords2 = parserConfig.propertyKeywords || {}, nonStandardPropertyKeywords2 = parserConfig.nonStandardPropertyKeywords || {}, fontProperties2 = parserConfig.fontProperties || {}, counterDescriptors2 = parserConfig.counterDescriptors || {}, colorKeywords2 = parserConfig.colorKeywords || {}, valueKeywords2 = parserConfig.valueKeywords || {}, allowNested = parserConfig.allowNested, lineComment = parserConfig.lineComment, supportsAtComponent = parserConfig.supportsAtComponent === true, highlightNonStandardPropertyKeywords = parserConfig.highlightNonStandardPropertyKeywords !== false;
     var type, override;
@@ -20653,19 +20668,18 @@ var DWCodeMirror = (() => {
   var pickedCompletion = /* @__PURE__ */ Annotation.define();
   function insertCompletionText(state, text, from, to) {
     let { main } = state.selection, fromOff = from - main.from, toOff = to - main.from;
-    return {
-      ...state.changeByRange((range) => {
-        if (range != main && from != to && state.sliceDoc(range.from + fromOff, range.from + toOff) != state.sliceDoc(from, to))
-          return { range };
-        let lines = state.toText(text);
-        return {
-          changes: { from: range.from + fromOff, to: to == main.from ? range.to : range.from + toOff, insert: lines },
-          range: EditorSelection.cursor(range.from + fromOff + lines.length)
-        };
-      }),
+    return __spreadProps(__spreadValues({}, state.changeByRange((range) => {
+      if (range != main && from != to && state.sliceDoc(range.from + fromOff, range.from + toOff) != state.sliceDoc(from, to))
+        return { range };
+      let lines = state.toText(text);
+      return {
+        changes: { from: range.from + fromOff, to: to == main.from ? range.to : range.from + toOff, insert: lines },
+        range: EditorSelection.cursor(range.from + fromOff + lines.length)
+      };
+    })), {
       scrollIntoView: true,
       userEvent: "input.complete"
-    };
+    });
   }
   var SourceCache = /* @__PURE__ */ new WeakMap();
   function asSource(source) {
@@ -21296,7 +21310,7 @@ var DWCodeMirror = (() => {
       }, prev ? prev.timestamp : Date.now(), selected, false);
     }
     map(changes) {
-      return new _CompletionDialog(this.options, this.attrs, { ...this.tooltip, pos: changes.mapPos(this.tooltip.pos) }, this.timestamp, this.selected, this.disabled);
+      return new _CompletionDialog(this.options, this.attrs, __spreadProps(__spreadValues({}, this.tooltip), { pos: changes.mapPos(this.tooltip.pos) }), this.timestamp, this.selected, this.disabled);
     }
     setDisabled() {
       return new _CompletionDialog(this.options, this.attrs, this.tooltip, this.timestamp, this.selected, true);
@@ -21523,10 +21537,9 @@ var DWCodeMirror = (() => {
     if (!(result instanceof ActiveResult))
       return false;
     if (typeof apply == "string")
-      view.dispatch({
-        ...insertCompletionText(view.state, apply, result.from, result.to),
+      view.dispatch(__spreadProps(__spreadValues({}, insertCompletionText(view.state, apply, result.from, result.to)), {
         annotations: pickedCompletion.of(option.completion)
-      });
+      }));
     else
       apply(view, option.completion, result.from, result.to);
     return true;
@@ -21929,10 +21942,9 @@ var DWCodeMirror = (() => {
     ].map(([name2, tag]) => ({ tag, class: `dw-tok-${name2}` }))
   );
   function language2(parser3) {
-    return StreamLanguage.define({
-      ...parser3,
+    return StreamLanguage.define(__spreadProps(__spreadValues({}, parser3), {
       tokenTable: { "variable-3": tags.local(tags.variableName) }
-    });
+    }));
   }
   function tokenAt(parser3, lines, n, ch) {
     const state = parser3.startState(INDENT_UNIT);
@@ -22161,7 +22173,7 @@ var DWCodeMirror = (() => {
     };
   }
   function css2(textarea, options) {
-    return fromTextArea(textarea, css, { ...options, hint });
+    return fromTextArea(textarea, css, __spreadProps(__spreadValues({}, options), { hint }));
   }
 
   // node_modules/@lezer/lr/dist/index.js
@@ -24226,7 +24238,7 @@ var DWCodeMirror = (() => {
     parser: parser.configure({ dialect: "noMatch" })
   });
   function html(parent, options) {
-    return createEditor(parent, { ...options, extensions: language3 });
+    return createEditor(parent, __spreadProps(__spreadValues({}, options), { extensions: language3 }));
   }
 
   // node_modules/@codemirror/legacy-modes/mode/simple-mode.js
@@ -24901,7 +24913,7 @@ var DWCodeMirror = (() => {
     return mode ? [{ indentOnInput: CLOSERS[mode] }] : [];
   });
   function s2(textarea, options) {
-    return fromTextArea(textarea, parser2, { ...options, hint: hintIn(options.hint) }, [
+    return fromTextArea(textarea, parser2, __spreadProps(__spreadValues({}, options), { hint: hintIn(options.hint) }), [
       reindent,
       // reindents the current line, or the selected lines
       keymap.of([{ key: "Shift-Tab", run: indentSelection }])
