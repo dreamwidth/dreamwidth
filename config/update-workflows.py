@@ -8,10 +8,7 @@ Worker definitions are loaded from config/workers.json (single source of truth).
 Most workers run the shared worker image. A worker with an "image" key runs
 that image instead (its own entrypoint; it still mounts /etc-workers at
 /dw/etc) and is deployed with a digest of that image; it is left out of
-"ALL WORKERS (*)", which takes a worker image digest. "port"
-(only with "image") is the TCP port the image listens on: it must match the
-port the image binds. Terraform gives such a worker a Cloud Map name,
-<name>.dreamwidth.local, reachable from the web tasks on that port.
+"ALL WORKERS (*)", which takes a worker image digest.
 
 Authors:
     Mark Smith <mark@dreamwidth.org>
@@ -40,10 +37,6 @@ workers = config["workers"]
 worker_names = sorted(workers.keys())
 
 print(f"Loaded {len(workers)} workers from {config_file}")
-
-for name, worker in workers.items():
-    if "port" in worker and "image" not in worker:
-        raise SystemExit(f"{name}: \"port\" is only supported with \"image\"")
 
 
 def deploy_condition(name):
@@ -204,10 +197,7 @@ def generate_task_definition(name, worker):
             "name": "worker",
             "image": f"{worker['image']}:latest",
             "cpu": 0,
-            "portMappings": (
-                [{"containerPort": worker["port"], "protocol": "tcp"}]
-                if "port" in worker else []
-            ),
+            "portMappings": [],
             "essential": True,
             "environment": [],
             "mountPoints": worker_mount_points,

@@ -13,7 +13,7 @@ import (
 func TestClassifyServiceWorkerImage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "workers.json")
 	json := `{"workers": {
-		"css-cleaner": {"category": "service", "image": "ghcr.io/dreamwidth/dw-css-cleaner", "port": 8190},
+		"css-cleaner": {"category": "misc", "image": "ghcr.io/dreamwidth/dw-css-cleaner"},
 		"birthday-notify": {"category": "scheduled"}
 	}}`
 	if err := os.WriteFile(path, []byte(json), 0o600); err != nil {

@@ -19,10 +19,8 @@ type WorkerDef struct {
 	TargetCPU int    `json:"target_cpu"`
 
 	// Image, when set, is the GHCR image base this worker runs instead of the
-	// shared worker image; its deploys take a digest of this image. Port is
-	// the TCP port it serves on (only with Image).
+	// shared worker image; its deploys take a digest of this image.
 	Image string `json:"image"`
-	Port  int    `json:"port"`
 }
 
 // WorkersConfig is the top-level structure of workers.json.
@@ -38,7 +36,6 @@ var CategoryOrder = []string{
 	"misc",
 	"scheduled",
 	"search",
-	"service",
 	"sqs",
 	"syndication",
 }

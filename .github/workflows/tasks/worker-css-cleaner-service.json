@@ -40,12 +40,7 @@
             "name": "worker",
             "image": "ghcr.io/dreamwidth/dw-css-cleaner:latest",
             "cpu": 0,
-            "portMappings": [
-                {
-                    "containerPort": 8190,
-                    "protocol": "tcp"
-                }
-            ],
+            "portMappings": [],
             "essential": true,
             "environment": [],
             "mountPoints": [
