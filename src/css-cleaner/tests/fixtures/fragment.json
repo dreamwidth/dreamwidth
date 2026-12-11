@@ -2,7 +2,8 @@
     "about": [
         "Fragment check cases, run against the Perl cleaners by t/css-fragment-compat.t and against the service's port by tests/fragment.rs.",
         "Input is `css` (ASCII) or `css_hex` (any bytes). A case with no `reason` is accepted byte for byte; otherwise the result is `diagnostic`.",
-        "These apply to LJ::CSS::Cleaner, and to CSS::Cleaner too unless `plain` gives its result. `no_result` marks input on which the Perl cleaner dies."
+        "These apply to LJ::CSS::Cleaner, and to CSS::Cleaner too unless `plain` gives its result. `no_result` marks input on which the Perl cleaner dies.",
+        "The unicode_cases pin Perl's results for character strings and byte strings that can be upgraded by entity decoding."
     ],
     "cases": [
         { "name": "empty", "css": "" },
@@ -305,6 +306,48 @@
             "css_hex": "2e636166e974686973207b206d617267696e3a2030207d",
             "reason": "scripting",
             "diagnostic": "/* suspect CSS: potential scripting: this */"
+        }
+    ],
+    "unicode_cases": [
+        { "name": "accented selector", "input": "characters", "css": ".parenté { margin: 0 }" },
+        { "name": "accented identifier", "input": "characters", "css": ".parentèle { margin: 0 }" },
+        { "name": "non-breaking space in CSS content", "input": "characters", "css": "content: \"this\u00a0way\"" },
+        {
+            "name": "superscript is not a word character",
+            "input": "characters",
+            "css": "content: \"this²\"",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: this */"
+        },
+        {
+            "name": "CJK font family and ideographic space",
+            "input": "characters",
+            "css": "font-family: \"本明朝\",\u3000sans-serif"
+        },
+        {
+            "name": "ASCII source held as characters",
+            "input": "characters",
+            "css": ".window { margin: 0 }",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: window */"
+        },
+        {
+            "name": "UTF-8 bytes next to an entity that promotes the check",
+            "css_hex": "2e706172656e74c3a92623383539343b207b206d617267696e3a2030207d"
+        },
+        {
+            "name": "UTF-8 bytes with no entity promotion",
+            "css_hex": "2e706172656e74c3a9207b206d617267696e3a2030207d",
+            "reason": "scripting",
+            "diagnostic": "/* suspect CSS: potential scripting: parent */"
+        },
+        {
+            "name": "Latin-1 non-breaking space after decimal entity promotion",
+            "css_hex": "636f6e74656e743a202274686973a0776179202623383539343b22"
+        },
+        {
+            "name": "Latin-1 accented byte after hexadecimal entity promotion",
+            "css_hex": "2e706172656e74e9262378323139323b207b206d617267696e3a2030207d"
         }
     ]
 }

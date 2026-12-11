@@ -28,17 +28,21 @@ use LJ::CSS::Cleaner;
 
 my $file = "$ENV{LJHOME}/src/css-cleaner/tests/fixtures/fragment.json";
 open my $fh, '<:raw', $file or die "open $file: $!";
-my @cases = @{ JSON->new->utf8->decode(
-        do { local $/; <$fh> }
-    )->{cases}
-};
+my $fixtures = JSON->new->utf8->decode(
+    do { local $/; <$fh> }
+);
+my @cases = ( @{ $fixtures->{cases} }, @{ $fixtures->{unicode_cases} } );
 ok( @cases, 'there are cases' );
 
 for my $case (@cases) {
     my $css = defined $case->{css} ? $case->{css} : pack( 'H*', $case->{css_hex} );
 
-    # the cases are about byte strings
-    utf8::downgrade($css);
+    if ( ( $case->{input} // 'bytes' ) eq 'characters' ) {
+        utf8::upgrade($css);
+    }
+    else {
+        utf8::downgrade($css);
+    }
 
     for my $variant ( [ lj => 'LJ::CSS::Cleaner' ], [ plain => 'CSS::Cleaner' ] ) {
         my ( $compat, $class ) = @$variant;
