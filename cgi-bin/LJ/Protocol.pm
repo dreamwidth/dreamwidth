@@ -433,10 +433,12 @@ sub getinbox {
 
     $itemshow = scalar @notifications - $skip if scalar @notifications < $skip + $itemshow;
 
-    my @res;
-    foreach my $item ( @notifications[ $skip .. $itemshow + $skip - 1 ] ) {
-        next if $sync_date && $item->when_unixtime < $sync_date;
+    my @shown = @notifications[ $skip .. $itemshow + $skip - 1 ];
+    @shown = grep { $_->when_unixtime >= $sync_date } @shown if $sync_date;
+    $inbox->instantiate_singletons(@shown);
 
+    my @res;
+    foreach my $item (@shown) {
         my $raw = $item->event->raw_info( $u, { extended => $req->{extended} } );
 
         my $type_index = $legacy_type_number{ $raw->{type} };
@@ -491,6 +493,10 @@ sub setmessageread {
     else {    # Else select it by msgid for back compatibility
               # make hash of requested message ids
         my %requested_items = map { $_ => 1 } @{ $req->{messageid} };
+
+        # raw_info below loads the comment or message of every item
+        $inbox->instantiate_comment_singletons(@notifications);
+        $inbox->instantiate_message_singletons(@notifications);
 
         # proccessing only requested ids
         foreach my $item (@notifications) {

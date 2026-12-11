@@ -42,6 +42,11 @@ sub render_body {
     else {
         my @inbox_items = reverse $inbox->all_items;
         $vars->{inbox_items} = \@inbox_items;
+
+        # coalesce comment/message loads for the items the template shows,
+        # using the same splice as the template
+        my @shown = @inbox_items;
+        $inbox->instantiate_singletons( splice( @shown, 0, $vars->{limit} ) );
     }
 
     my $ret = DW::Template->template_string( 'widget/latestinbox.tt', $vars );
