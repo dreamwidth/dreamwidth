@@ -85,6 +85,8 @@
 
 .rte.cut.default=Read more
 
+.rte.details=Collapsible section
+
 .rte.convert.failed=Your text could not be converted to rich text just now, so it has been left as it was. Please try again.
 
 .rte.converting=Converting your text to rich text...

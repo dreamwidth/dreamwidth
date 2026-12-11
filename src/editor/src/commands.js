@@ -18,7 +18,8 @@ import { lift, wrapIn } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
 import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
-import { Mark } from "prosemirror-model";
+import { Mark, NodeRange } from "prosemirror-model";
+import { liftTarget } from "prosemirror-transform";
 import { CellSelection } from "prosemirror-tables";
 import {
     extraWithStyle,
@@ -339,7 +340,7 @@ export function indent(schema, noMargins) {
 
 // The reverse: un-nest a list item, take a step of margin off, or failing
 // both, lift the block out of whatever wraps it (a quote, ...) -- but never out
-// of a cut tag, which would put its hidden text on show.
+// of a cut tag or collapsible section, which would put its hidden text on show.
 export function outdent(schema, noMargins) {
     const liftItem = liftListItem(schema.nodes.list_item);
     const unmargin = (state, dispatch) =>
@@ -353,7 +354,8 @@ export function outdent(schema, noMargins) {
         if (!(noMargins && noMargins()) && unmargin(state, dispatch)) return true;
         const { $from, $to } = state.selection;
         const range = $from.blockRange($to);
-        if (range && range.parent.type == schema.nodes.cut) return false;
+        const type = range && range.parent.type;
+        if (type == schema.nodes.cut || type == schema.nodes.details) return false;
         return lift(state, dispatch);
     };
 }
@@ -544,6 +546,191 @@ export function insertCut(schema) {
         tr.wrap(range, [{ type: schema.nodes.cut, attrs: { lead: true, tail } }]);
         tr.setSelection(TextSelection.create(tr.doc, $from.pos + 3));
         dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
+
+// Put the selection in a collapsible section with a summary of `label`, left
+// selected so that typing replaces it. A block selected partway is split, and a
+// list too, so only what was selected is hidden; with just a cursor partway
+// through a block, the rest of it is, as with a cut tag.
+export function insertDetails(schema, label) {
+    const { details, details_summary: summary, html_block, ordered_list } = schema.nodes;
+    const splittable = ($pos) => $pos.parent.isTextblock && $pos.parent.type != html_block;
+    return (state, dispatch) => {
+        const { selection } = state;
+        const { empty } = selection;
+        let { $from, $to } = selection;
+        if (selection instanceof CellSelection) return false;
+        if ($from.parent.type == summary || $to.parent.type == summary) return false;
+        // A selection that only reaches a block's edge takes nothing from it.
+        if (!empty && $from.parent.isTextblock && $from.parentOffset == $from.parent.content.size) {
+            const next = Selection.findFrom(state.doc.resolve($from.after()), 1, true);
+            if (next && next.$from.pos <= $to.pos) $from = next.$from;
+        }
+        if (!empty && $to.parent.isTextblock && $to.parentOffset == 0) {
+            const prev = Selection.findFrom(state.doc.resolve($to.before()), -1, true);
+            if (prev && prev.$from.pos >= $from.pos) $to = prev.$from;
+        }
+
+        const tr = state.tr;
+        let from = $from.pos;
+        let to = $to.pos;
+        if (!empty && splittable($to) && $to.parentOffset > 0 && to < $to.end()) tr.split(to);
+        if (splittable($from) && $from.parentOffset > 0) {
+            tr.split(from);
+            from += 2;
+            to = empty ? from : to + 2;
+        }
+        let $start = tr.doc.resolve(from);
+        let $end = tr.doc.resolve(to);
+        // The innermost level that can hold a section.
+        let range = $start.blockRange($end);
+        while (range && !range.parent.canReplaceWith(range.startIndex, range.endIndex, details)) {
+            const { parent: list, startIndex, endIndex, depth } = range;
+            // Some of a list's items: split them off as a list of their own.
+            if (list.type.contentMatch.matchType(schema.nodes.list_item)) {
+                const split = (pos, index) => {
+                    tr.split(pos);
+                    if (list.type == ordered_list)
+                        tr.setNodeMarkup(pos + 1, null, {
+                            ...list.attrs,
+                            start: list.attrs.start + index,
+                        });
+                };
+                if (endIndex < list.childCount) split(range.end, endIndex);
+                if (startIndex > 0) {
+                    split(range.start, startIndex);
+                    from += 2;
+                    to += 2;
+                }
+                $start = tr.doc.resolve(from);
+                $end = tr.doc.resolve(to);
+            }
+            range = depth ? new NodeRange($start, $end, depth - 1) : null;
+        }
+        if (!range) return false;
+        if (!dispatch) return true;
+
+        const body = tr.doc.slice(range.start, range.end).content;
+        const title = summary.create(null, label ? schema.text(label) : null);
+        tr.replaceWith(range.start, range.end, details.create(null, [title].concat(body.content)));
+        const text = range.start + 2;
+        tr.setSelection(TextSelection.create(tr.doc, text, text + title.content.size));
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
+
+// Enter in a section's summary moves on into its body.
+export function leaveSummary(schema) {
+    return (state, dispatch) => {
+        const { $from } = state.selection;
+        if ($from.parent.type != schema.nodes.details_summary) return false;
+        if (dispatch) {
+            const next = Selection.near(state.doc.resolve($from.after()), 1);
+            dispatch(state.tr.setSelection(next).scrollIntoView());
+        }
+        return true;
+    };
+}
+
+// Backspace around a summary. At the start of the body it goes back to the end
+// of the summary; at the start of the summary it takes the section apart, as it
+// does a cut tag, leaving the summary's text as a paragraph.
+export function backspaceInDetails(schema) {
+    const { details, details_summary: summary, paragraph } = schema.nodes;
+    return (state, dispatch) => {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset > 0) return false;
+        const depth = $from.depth - 1;
+        const section = depth > 0 && $from.node(depth);
+        if (!section || section.type != details || $from.index(depth) > 1) return false;
+        if (!dispatch) return true;
+
+        const start = $from.before(depth);
+        const tr = state.tr;
+        if ($from.parent.type == summary) {
+            const nodes = section.content.content.slice(1);
+            if ($from.parent.content.size)
+                nodes.unshift(paragraph.create(null, $from.parent.content));
+            tr.replaceWith(start, start + section.nodeSize, nodes);
+            tr.setSelection(Selection.near(tr.doc.resolve(start), 1));
+        } else {
+            tr.setSelection(TextSelection.create(tr.doc, $from.before() - 1));
+        }
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
+
+// Delete at the end of a summary has nothing to join, so the key is taken
+// rather than left to the browser.
+export function deleteInSummary(schema) {
+    return (state) => {
+        const { $from, empty } = state.selection;
+        return (
+            empty &&
+            $from.parent.type == schema.nodes.details_summary &&
+            $from.parentOffset == $from.parent.content.size
+        );
+    };
+}
+
+// Backspace just after a section would move what follows into it, out of the
+// reader's sight, so the cursor goes there instead; an empty line is removed.
+export function backspaceAfterDetails(schema) {
+    return (state, dispatch) => {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset > 0) return false;
+        let depth = $from.depth;
+        // Not out of a table cell, which nothing joins across.
+        while (depth > 0 && $from.index(depth - 1) == 0) {
+            if ($from.node(depth).type.spec.isolating) return false;
+            depth--;
+        }
+        if (!depth) return false;
+        const $cut = state.doc.resolve($from.before(depth));
+        if ($cut.nodeBefore.type != schema.nodes.details) return false;
+        if (!dispatch) return true;
+
+        const tr = state.tr;
+        // At the start of a list or quote there, come out of it as usual.
+        const range = depth < $from.depth && $from.blockRange();
+        const target = range ? liftTarget(range) : null;
+        if (target != null) {
+            tr.lift(range, target);
+        } else {
+            if (depth == $from.depth && !$from.parent.content.size)
+                tr.delete($from.before(), $from.after());
+            tr.setSelection(Selection.findFrom(tr.doc.resolve($cut.pos), -1));
+        }
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
+
+// The same from the other side: Delete at the end of a section only removes an
+// empty line after it.
+export function deleteAtDetailsEnd(schema) {
+    return (state, dispatch) => {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset < $from.parent.content.size) return false;
+        let depth = $from.depth;
+        let inSection = false;
+        while (depth > 0 && $from.index(depth - 1) == $from.node(depth - 1).childCount - 1) {
+            if ($from.node(depth).type.spec.isolating) return false;
+            if ($from.node(depth).type == schema.nodes.details) inSection = true;
+            depth--;
+        }
+        if (!depth) return false;
+        if ($from.node(depth).type == schema.nodes.details) inSection = true;
+        if (!inSection) return false;
+
+        const end = $from.after(depth);
+        const next = state.doc.nodeAt(end);
+        if (dispatch && next.isTextblock && !next.content.size)
+            dispatch(state.tr.delete(end, end + next.nodeSize));
         return true;
     };
 }

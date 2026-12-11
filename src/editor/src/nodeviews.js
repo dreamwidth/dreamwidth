@@ -18,6 +18,7 @@ import { Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { DOMSerializer } from "prosemirror-model";
 import { safeForView, schema } from "./schema.js";
+import { parseStyle, getStyleProp } from "./style.js";
 
 // <cut>: a bordered region whose header holds the cut's link text, editable
 // in place.
@@ -374,6 +375,18 @@ function drawWithoutLoads(item, inline) {
     return drawn;
 }
 
+// <details> and <summary>, drawn as plain boxes: the real elements would hide
+// the body while it's written, and toggle on a click in the summary. Of their
+// attributes only the toolbar's alignment and indent are shown.
+function detailsView(className, node) {
+    const dom = document.createElement("div");
+    dom.className = className;
+    const style = parseStyle(node.attrs.extra && node.attrs.extra.style) || [];
+    dom.style.textAlign = getStyleProp(style, "text-align") || "";
+    dom.style.marginLeft = getStyleProp(style, "margin-left") || "";
+    return { dom, contentDOM: dom };
+}
+
 // The view's nodeViews and markViews for a profile.
 export function buildViews(options) {
     const strings = options.strings;
@@ -383,6 +396,8 @@ export function buildViews(options) {
         user: (node) => new UserView(node, icons),
         html_block: (node, view, getPos) => new HtmlBlockView(node, view, getPos, strings),
         html_inline: (node) => new HtmlInlineView(node),
+        details: (node) => detailsView("dw-editor-details", node),
+        details_summary: (node) => detailsView("dw-editor-details-summary", node),
     };
     const markViews = {};
     if (options.profile == "anon") {

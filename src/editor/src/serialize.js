@@ -77,7 +77,6 @@ const RAW_BLOCK_TAGS = new Set([
     "select",
     "input",
     "button",
-    "details",
     "audio",
     "video",
     "canvas",
@@ -111,6 +110,7 @@ const KNOWN_BLOCK_TAGS = new Set([
     "li",
     "cut",
     "lj-cut",
+    "details",
 ]);
 
 const GENERIC_BLOCK = new Set(GENERIC_BLOCK_TAGS);
@@ -130,7 +130,13 @@ const MODELED_MARK_TAGS = new Set([
     "sup",
 ]);
 
-const BLOCKISH = new Set([...KNOWN_BLOCK_TAGS, ...GENERIC_BLOCK_TAGS, ...RAW_BLOCK_TAGS]);
+// summary is here so a cut tag beside one doesn't take it for loose text.
+const BLOCKISH = new Set([
+    ...KNOWN_BLOCK_TAGS,
+    ...GENERIC_BLOCK_TAGS,
+    ...RAW_BLOCK_TAGS,
+    "summary",
+]);
 const BLOCKISH_SELECTOR = Array.from(BLOCKISH).join(",");
 
 // Parents inside which an unmodeled element is part of running text.
@@ -144,6 +150,7 @@ const INLINE_PARENTS = new Set([
     "h5",
     "h6",
     "li",
+    "summary",
     "a",
     "dw-textblock",
     "dw-inline",
@@ -587,9 +594,13 @@ function isSimplePre(el) {
 // -> a textblock; a mix can't be represented without inventing paragraphs, so
 // it is kept verbatim.
 function classifyBlock(el) {
+    return classifyNodes(Array.from(el.childNodes));
+}
+
+function classifyNodes(nodes) {
     let blocks = 0;
     let inlines = 0;
-    Array.from(el.childNodes).forEach((child) => {
+    nodes.forEach((child) => {
         if (child.nodeType == 3) {
             if (child.nodeValue.trim() != "") inlines++;
         } else if (child.nodeType == 1) {
@@ -804,6 +815,40 @@ function visitTable(table) {
             walk(cell);
         });
     });
+}
+
+// ---- Collapsible sections ------------------------------------------------
+//
+// <details> is editable when it starts with a <summary> of running text and
+// the rest is all running text or all blocks. Like a table cell, a body of
+// running text is given a paragraph to be edited in, which exportHTML takes
+// out again. Any other <details> is kept as an HTML block.
+function visitDetails(el) {
+    const nodes = Array.from(el.childNodes);
+    const summary = nodes.find((node) => !isSpace(node) && node.nodeType != 8);
+    if (
+        !summary ||
+        summary.localName != "summary" ||
+        !validAttrs(summary) ||
+        hasBlockDescendant(summary)
+    )
+        return replaceRaw(el, true);
+    const body = nodes.slice(nodes.indexOf(summary) + 1);
+    const kind = classifyNodes(body);
+    if (kind == "raw") return replaceRaw(el, true);
+
+    stashAttrs(el, []);
+    stashAttrs(summary, []);
+    walk(summary);
+    if (kind == "container") {
+        el.setAttribute("data-dw-loose", "1");
+        body.filter((node) => node.nodeType == 1).forEach(visit);
+    } else if (body.some((node) => !isSpace(node) && node.nodeType != 8)) {
+        const paragraph = el.ownerDocument.createElement("p");
+        body.forEach((node) => paragraph.appendChild(node));
+        el.appendChild(paragraph);
+        walk(paragraph);
+    }
 }
 
 // ---- Mixed wrappers ------------------------------------------------------
@@ -1157,6 +1202,7 @@ function visit(el) {
     }
     if (tag.indexOf("dw-") == 0) return replaceRaw(el);
     if (tag == "table") return visitTable(el);
+    if (tag == "details") return validAttrs(el) ? visitDetails(el) : replaceRaw(el, true);
     if (RAW_BLOCK_TAGS.has(tag)) return replaceRaw(el, true);
     if (!validAttrs(el)) return replaceRaw(el);
 
@@ -1404,6 +1450,20 @@ function unwrapTightCells(root) {
             return;
         while (first.firstChild) cell.insertBefore(first.firstChild, first);
         cell.removeChild(first);
+    });
+}
+
+// The reverse of the body handling in visitDetails.
+function unwrapTightDetails(root) {
+    root.querySelectorAll("details").forEach((details) => {
+        if (details.hasAttribute("data-dw-loose")) {
+            details.removeAttribute("data-dw-loose");
+            return;
+        }
+        const body = details.children[1];
+        if (details.children.length != 2 || body.tagName != "P" || body.attributes.length) return;
+        while (body.firstChild) details.insertBefore(body.firstChild, body);
+        body.remove();
     });
 }
 
@@ -1678,6 +1738,7 @@ export function exportHTML(schema, doc, opts) {
     // shows. Multi-block items keep their <p>s (they're genuinely loose).
     unwrapTightListItems(div);
     unwrapTightCells(div);
+    unwrapTightDetails(div);
     const joinCuts = markCutJoins(div);
     if (opts.flatten) casualParagraphs(div, (key) => !blockLevelHTML(rawChunks[+key]));
     else blankParagraphs(div);

@@ -621,6 +621,29 @@ img.ProseMirror-separator {
     margin: 0 0 0.75em;
 }
 
+/* A collapsible section, always open while it's being written. */
+.dw-editor-details {
+    border: 1px dashed var(--dw-editor-cut-line, #9bc);
+    border-radius: 3px;
+    margin: 0 0 0.75em;
+    padding: 0.5em 0.75em 0;
+}
+
+.dw-editor-details-summary {
+    margin: -0.5em -0.75em 0.5em;
+    padding: 2px 8px;
+    background: var(--dw-editor-cut-bg, rgba(102, 153, 204, 0.12));
+    border-bottom: 1px dashed var(--dw-editor-cut-line, #9bc);
+    color: var(--dw-editor-cut-fg, inherit);
+    font-weight: bold;
+}
+
+.dw-editor-details-summary::before {
+    content: "\25BE";
+    float: left;
+    margin-right: 0.4em;
+}
+
 .dw-editor-cut-header {
     display: flex;
     align-items: center;

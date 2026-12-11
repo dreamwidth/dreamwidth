@@ -109,7 +109,7 @@ sub user_icons {
 
 # The comment editor shares the entry form's strings: the name the editor knows
 # each one by, and its key under /entry/form.tt.rte. Only what a comment editor
-# can show: there are no cut, poll or embed buttons there. Its HTML block is
+# can show: there are no poll or embed buttons there, and no cut tags. Its HTML block is
 # labeled with the plain name, since the entry form's label speaks of entries.
 my %comment_strings = (
     toolbarLabel         => 'toolbar',
@@ -166,6 +166,7 @@ my %comment_strings = (
     tableDelete          => 'table.delete',
     cutCaption           => 'cut.caption',
     cutDefault           => 'cut.default',
+    details              => 'details',
     htmlBlockLabel       => 'block.html',
     htmlBlockPlaceholder => 'htmlblock.placeholder',
     pollLabel            => 'poll.label',
