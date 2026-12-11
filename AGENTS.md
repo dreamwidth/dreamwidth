@@ -43,8 +43,7 @@ Run these from `$LJHOME` inside the devcontainer:
 ```bash
 perl t/sometest.t                 # Run an individual test
 perl extlib/bin/tidyall -a        # Apply formatting
-perl t/02-tidy.t                  # Check formatting
-perl t/00-compile.t               # Check all modules compile
+bin/dev/verify <changed files>    # Tidy, compile and guard checks; proves .t files
 bin/build-static.sh               # Build CSS and JavaScript
 ```
 
