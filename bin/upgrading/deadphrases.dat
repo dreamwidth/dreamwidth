@@ -4937,3 +4937,4 @@ general entryform.spellcheck
 general entryform.spellcheck.noerrors
 general entryform.spellcheck.unavailable
 general entryform.spellchecked
+general /entry/form.tt.insertimage.example

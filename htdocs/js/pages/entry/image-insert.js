@@ -53,6 +53,11 @@
             target.value = listed ? values.target || "" : "other";
             targetOther.value = listed ? "" : values.target;
             showTargetOther();
+            // Optional settings stay folded away, except where there is
+            // already something to see.
+            document.getElementById("entry-image-layout-options").open = ["width", "height", "align", "hspace", "vspace"]
+                .some(function (name) { return !!values[name]; });
+            document.getElementById("entry-image-link-options").open = !!values.href;
             // An image can already hold an alignment that isn't in the list
             // ("absmiddle", "center"); list it so saving doesn't drop it.
             $(align).find("[data-image-align-other]").remove();
@@ -105,6 +110,8 @@
             if (!src) { url.focus(); return; }
             var invalid = [width, height].filter(function (field) { return !field.checkValidity(); })[0];
             if (invalid) {
+                // A folded-away field can't take focus.
+                $(invalid).closest("details").prop("open", true);
                 invalid.focus();
                 if (invalid.reportValidity) invalid.reportValidity();
                 return;

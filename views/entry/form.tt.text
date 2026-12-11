@@ -133,7 +133,11 @@
 
 .rte.image.hspace=Horizontal spacing (pixels)
 
+.rte.image.layout=Size, alignment, and spacing
+
 .rte.image.link=Link URL (optional)
+
+.rte.image.linking=Link and target
 
 .rte.image.size.hint=Optional. Leave one or both blank to size them automatically.
 
@@ -309,12 +313,10 @@
 .image.open=Insert Image
 .image.save=Save
 
-.insertimage.alt.body=This description is used by screenreaders, some mobile devices, and when images are turned off in your browser. Please fill it out! We have
+.insertimage.alt.body=Please describe the image for people who can't see it. We have
 
 .insertimage.alt.faqlink=tips on writing good descriptions
 
 .insertimage.alt.label=Short Description
-
-.insertimage.example=Example
 
 .insertimage.url=Image from URL
