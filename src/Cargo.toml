@@ -1,7 +1,7 @@
 # Workspace for Dreamwidth's Rust services. See README.md.
 [workspace]
 resolver = "2"
-members = ["css-cleaner"]
+members = ["css-cleaner", "fetch"]
 # A patched third-party crate, not one of ours. See vendor/lightningcss/DREAMWIDTH.md.
 exclude = ["vendor/lightningcss"]
 
@@ -18,11 +18,18 @@ axum = { version = "0.8", default-features = false, features = ["http1", "query"
 # default revision in the Perl client.
 cssparser = "=0.37.0"
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+# No default features: no HTTP/2, system proxy, cookie store or decompression.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
+url = "2.5"
+webpki-roots = "1"
 
 [patch.crates-io]
 lightningcss = { path = "vendor/lightningcss" }
