@@ -196,9 +196,16 @@ sub unregister_layer
 
 sub load_layer
 {
-    my ($lid, $comp, $comptime) = @_;
+    my ($lid, $comp, $comptime, $quiet) = @_;
 
-    eval $comp;
+    # $quiet compiles the layer the way load_layers_from_db does
+    if ($quiet) {
+        local $^W = 0;  # don't warn about problems with $comp
+        no warnings 'uninitialized';  # no really, be quiet.
+        eval $comp;
+    } else {
+        eval $comp;
+    }
     if ($@) {
         my $err = $@;
         unregister_layer($lid);
@@ -260,6 +267,19 @@ sub layer_loaded
     # layer is invalid; unload it and say it's not loaded
     unregister_layer($id);
     return undef;
+}
+
+# returns the time a loaded layer was registered, or undef if it isn't loaded.
+# if a second parameter is given, the load time is set to it, so an embedder
+# that has confirmed the compiled code is current can keep it for another
+# max-age period without evaluating it again.
+sub layer_load_time
+{
+    my ($id, $time) = @_;
+    my $layer = $Domains{$CurrentDomain}{layer};
+    return undef unless $layer && $layer->{$id};
+    $layer->{$id} = $time if defined $time;
+    return $layer->{$id};
 }
 
 sub set_layer_info
