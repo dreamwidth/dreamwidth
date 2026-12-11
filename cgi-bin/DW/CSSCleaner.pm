@@ -70,6 +70,14 @@ my @REJECT_REASONS = (
     [ qr/^potential scripting: / => 'scripting' ],
 );
 
+# What core2's FriendsPage::print_stylesheets substitutes into
+# custom_colors_template, in its order, with made-up values.
+my @COLOR_TEMPLATE_VALUES = (
+    [ '%%foreground%%' => '#111111' ],
+    [ '%%background%%' => '#eeeeee' ],
+    [ '%%new%%'        => '.journal-example' ],
+);
+
 # Kept for the life of the process so connections are reused.
 my $ua;
 
@@ -168,8 +176,8 @@ sub _rewrite_urls {
     return $css;
 }
 
-# Cleans one complete stylesheet or declaration list with the caller's Perl
-# cleaner and returns that, which is all that happens without an enabled "css"
+# Cleans one stylesheet, declaration list or other CSS value with the caller's
+# Perl cleaner and returns that, which is all that happens without an enabled "css"
 # rollout. When the rollout samples the call, the service is also given the same
 # input and the two results are compared. The service never answers here,
 # whatever rust_primary_pct says.
@@ -185,6 +193,8 @@ sub _rewrite_urls {
 #   declarations - css is a declaration list, as in a style attribute
 #   rewrite_urls - the caller runs css_cleaner_transform on cleaned CSS
 #   precleaned   - css can contain output of an earlier Perl cleaning pass
+#   color_template - css is a custom_colors_template. What is returned is still
+#                  the cleaned template; only the comparison fills it in.
 sub clean_inline {
     my ( $operation, $css, $cleaner, %opts ) = @_;
 
@@ -300,9 +310,24 @@ sub _shadow {
     my $rollout = DW::ServiceRollout->new( $operation, 'css' ) or return;
 
     my $profile = ( $rollout->config->{profiles} || {} )->{$operation};
+    my $sampled = $opts{sampled} // DW::ServiceRollout::sample_shadow( $rollout->config );
+
+    # A color template is not a stylesheet until it is filled in. Perl's side is
+    # its cleaned template filled in; the service cleans the template as written,
+    # filled in first.
+    my $prepared = $css;
+    if ( $opts{color_template} && $sampled ) {
+        $prepared = _fill_color_template($css);
+        my $clean_template = $control;
+        $control = sub {
+            my $outcome = $clean_template->();
+            $outcome->{body} = _fill_color_template( $outcome->{body} );
+            return $outcome;
+        };
+    }
 
     # the service takes bytes; some callers hold characters
-    my $input = _bytes($css);
+    my $input = _bytes($prepared);
     my $rust  = sub {
         my $finish = sub {
             my ($body) = @_;
@@ -325,7 +350,7 @@ sub _shadow {
     $rollout->run(
         calls           => { perl => $control, rust => $rust },
         primary_seconds => $opts{primary_seconds},
-        sampled         => $opts{sampled},
+        sampled         => $sampled,
         compare         => \&compare_inline,
         record          => sub {
             my ( $perl, $rust ) = @_;
@@ -338,11 +363,26 @@ sub _shadow {
             $record->{kind}              = $opts{declarations} ? 'declarations' : 'stylesheet';
             $record->{requested_profile} = $profile if defined $profile;
             $record->{input_may_include_perl_cleaned_css} = 1 if $opts{precleaned};
+            if ( $opts{color_template} ) {
+                $record->{expanded_template} = 1;
+                $record->{expansion}         = { map { @$_ } @COLOR_TEMPLATE_VALUES };
+                $record->{input_base64}      = encode_base64( _bytes($css), '' );
+            }
             return $record;
         },
     );
     $rollout->finish('success');
     return;
+}
+
+# A copy of a color template with every placeholder replaced, wherever it is.
+sub _fill_color_template {
+    my ($css) = @_;
+    for (@COLOR_TEMPLATE_VALUES) {
+        my ( $placeholder, $value ) = @$_;
+        $css =~ s/\Q$placeholder\E/$value/g;
+    }
+    return $css;
 }
 
 # A copy of a string as bytes: characters are encoded as UTF-8, and a string

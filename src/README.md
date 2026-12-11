@@ -265,29 +265,75 @@ Perl's output is always what is used here, whatever `rust_primary_pct` says. Eac
 compared call gives the service the same input the Perl cleaner was given (a
 string of characters is encoded as UTF-8 for the service; bytes are sent as they
 are), then runs `css_cleaner_transform` on the service's output only where the
-caller runs it on Perl's.
+caller runs it on Perl's. [Color templates](#color-templates) are the exception:
+both sides are filled in first.
 
 | `operation` | Input | URL rewriting |
 | --- | --- | --- |
-| `css_s2_custom_css` | the S2 `custom_css` property as written, when a style context is built | yes |
+| `css_s2_custom_css` | the S2 `custom_css` property when a style context is built | yes |
+| `css_s2_property` | any other S2 property with `string_mode = "css"`, when a style context is built | yes |
+| `css_s2_color_template` | the S2 `custom_colors_template` property, [filled in](#color-templates), when a style context is built | yes |
 | `css_s2_final_buffer` | everything an S2 style printed between `start_css()` and `end_css()` | yes |
 | `css_htmlcleaner_style` | the contents of a `<style>` element in S2 output printed through `HTMLCleaner` | no |
 | `css_html_style` | the contents of a `<style>` element `LJ::CleanHTML` keeps, when `css_cleaner` is enabled | yes |
 
 - `css_s2_final_buffer` input can contain property values the Perl cleaner has
   already processed, such as `custom_css`, so it compares one cleaning pass.
-  `css_s2_custom_css` is the comparison on what the user wrote. Final buffer
-  records say `input_may_include_perl_cleaned_css`.
+  The first cleaning of a scalar `custom_css` compares what the user wrote.
+  Final buffer records say `input_may_include_perl_cleaned_css`.
 - `css_htmlcleaner_style` is the plain `CSS::Cleaner`. Its input can include the
   `<!-- -->` marker S2 uses to flush the parser; both cleaners see it.
 - `css_html_style` is only reached where `<style>` is not removed first. Entry,
   comment and bio cleaning remove it; embed content, icon comments and
   descriptions, and mood theme descriptions do not.
-- Absent and empty stylesheets are not compared.
+- A `css_s2_property` value need not be a stylesheet: it can be a color, a
+  selector, a declaration list or any other piece of one, from a property a
+  layout made up. Perl cleans it as it would a stylesheet, so it is compared as
+  one. The service drops what does not parse as a stylesheet, so a difference
+  here says nothing about the cleaners until the record shows what the value was.
+- Lists and maps are compared element by element, each with its own sampling.
+  S2 can reuse those values across contexts, so these records say
+  `input_may_include_perl_cleaned_css`. The same flag is set on later passes
+  when multiple layers declare the same CSS property in one context.
+  The property's name is in neither metrics nor records.
+- Absent and empty values are not compared.
 
-Not compared: `custom_colors_template` and any other S2 `css` property besides
-`custom_css` (the template is not a stylesheet until `%%...%%` is filled in; its
-result is part of a `css_s2_final_buffer`).
+#### Color templates
+
+`custom_colors_template` is CSS with `%%foreground%%`, `%%background%%` and
+`%%new%%` placeholders. Perl cleans the template when the style context is built,
+and core2's `FriendsPage::print_stylesheets` later fills in the result once for
+each entry on a reading page which uses custom colors. The page gets that cleaned,
+unfilled template as before.
+
+For a sampled call, the comparison fills in made-up values, replacing every
+occurrence of each placeholder in the order core2 does, including those in
+strings, comments, names and URLs:
+
+| Placeholder | Value |
+| --- | --- |
+| `%%foreground%%` | `#111111` |
+| `%%background%%` | `#eeeeee` |
+| `%%new%%` | `.journal-example` |
+
+- Perl's side is its cleaned template, filled in.
+- The service is given the template as written, filled in (never Perl's output),
+  and `css_cleaner_transform` runs on what it returns. Perl's side had the hook
+  before filling in, so a URL containing a placeholder can differ for that reason
+  alone.
+- The record says `expanded_template` and has the template (`input_base64`), the
+  values (`expansion`) and the filled in template (`prepared_base64`).
+- No reading page, username or friend color is involved. A template is compared
+  whenever a context is built with one, whether or not custom colors are on.
+
+This shows how the service handles the CSS a template becomes. It does not make it
+able to replace the Perl cleaning of the template itself: placeholders are not CSS,
+the service has no route which keeps them, and cleaning when the context is built
+has to return a template. Replacing that cleaning is not designed yet. The
+alternatives are a service mode which preserves placeholders, or relying on
+cleaning at render time, where what a reading page prints is already compared as
+part of a `css_s2_final_buffer`. The same question is open for `css_s2_property`
+values which are not stylesheets.
 
 ### `style` attributes
 
@@ -341,6 +387,10 @@ Comparing never pauses or extends a time limit:
   compared or counted: only the Perl cleaner runs. That includes a worker's time
   limit for a job (and any `s2_run` under it) and S2 code run outside `s2_run`,
   such as `prop_init()`.
+
+Building a style context compares each `css` property value separately, so a style
+with several such properties, or a list in one, adds a request for each sampled
+value.
 
 `style` attributes multiply this. Each one cleaned is a separate cleaning with its
 own sampling: an entry with ten styled elements is ten, a page of entries or
@@ -428,7 +478,7 @@ html_close_tag, irregular_entity, low_bytes, other), `rust_result` (nonempty,
 empty, error) and `rust_revision` (expected, unexpected). The last is only given
 for the default stylesheet profile: not for `style` attributes or a source with a
 `profiles` entry. `operation` is `extcss` or one of the names in the two tables
-above. Metrics carry no URLs, CSS or profile names.
+above, never a name from a style. Metrics carry no URLs, CSS or profile names.
 
 ### Discrepancy log
 
@@ -448,7 +498,8 @@ say their `kind` (`stylesheet` or `declarations`) and, for a source with a
 source URL, the origin's status, `Content-Type`, `Pragma` and `Client-Aborted`
 (set when the proxy's fetch limit cut the body short), the fetched bytes, and each
 output's content type and encoding. Records from pages say nothing about where the
-stylesheet came from. Fields ending `_base64` are exact bytes; the other text is
+stylesheet came from. [Color template](#color-templates) records have extra
+fields. Fields ending `_base64` are exact bytes; the other text is
 for reading. To replay a record, post its decoded `prepared_base64` to
 `/v1/css/declarations` for a declaration record, or `/v1/css/stylesheet`
 for a stylesheet or `extcss` record. For either route, add

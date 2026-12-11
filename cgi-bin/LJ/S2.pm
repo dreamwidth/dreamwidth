@@ -921,14 +921,16 @@ sub s2_context {
 
 sub escape_all_props {
     my ( $ctx, $lids ) = @_;
+    my %seen_css;
 
     foreach my $lid (@$lids) {
         foreach my $pname ( S2::get_property_names($lid) ) {
             next unless $ctx->[S2::PROPS]{$pname};
 
-            my $prop = S2::get_property( $lid, $pname );
-            my $mode = $prop->{string_mode} || "plain";
-            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname );
+            my $prop       = S2::get_property( $lid, $pname );
+            my $mode       = $prop->{string_mode} || "plain";
+            my $precleaned = ( $mode eq 'css' || $mode eq 'css-attrib' ) && $seen_css{$pname}++;
+            escape_prop_value( $ctx->[S2::PROPS]{$pname}, $mode, $pname, $precleaned );
         }
     }
 }
@@ -946,20 +948,21 @@ sub escape_prop_value_ret {
 }
 
 sub escape_prop_value {
-    my $mode  = $_[1];
-    my $name  = $_[2] // '';      # the property, when the value is the whole of it
+    my ( undef, $mode, $name, $precleaned ) = @_;
+    $name //= '';
     my $css_c = _css_cleaner();
 
     # This function modifies its first parameter in place.
+    # List and map references can be reused across style contexts.
 
     if ( ref $_[0] eq 'ARRAY' ) {
         for ( my $i = 0 ; $i < scalar( @{ $_[0] } ) ; $i++ ) {
-            escape_prop_value( $_[0][$i], $mode );
+            escape_prop_value( $_[0][$i], $mode, $name, 1 );
         }
     }
     elsif ( ref $_[0] eq 'HASH' ) {
         foreach my $k ( keys %{ $_[0] } ) {
-            escape_prop_value( $_[0]{$k}, $mode );
+            escape_prop_value( $_[0]{$k}, $mode, $name, 1 );
         }
     }
     elsif ( !ref $_[0] ) {
@@ -971,18 +974,21 @@ sub escape_prop_value {
             LJ::CleanHTML::clean_event( \$_[0] );
             $_[0] =~ s!\n!<br />!g if defined $_[0] && $mode eq 'html';
         }
-        elsif ( $mode eq 'css' && $name eq 'custom_css' ) {
-
-            # custom_css is a whole stylesheet, so the Rust cleaner can be
-            # compared on it as written. Other CSS properties, such as
-            # custom_colors_template, are only completed at render time.
-            $_[0] = DW::CSSCleaner::clean_inline( 'css_s2_custom_css', $_[0], $css_c,
-                rewrite_urls => 1 );
-        }
         elsif ( $mode eq 'css' ) {
-            my $clean = $css_c->clean( $_[0] );
-            LJ::Hooks::run_hook( 'css_cleaner_transform', \$clean );
-            $_[0] = $clean;
+
+            # Property names can come from users' layouts, so only these fixed
+            # operation names reach metrics.
+            my $template = $name eq 'custom_colors_template';
+            my $operation =
+                  $template             ? 'css_s2_color_template'
+                : $name eq 'custom_css' ? 'css_s2_custom_css'
+                :                         'css_s2_property';
+            $_[0] = DW::CSSCleaner::clean_inline(
+                $operation, $_[0], $css_c,
+                rewrite_urls   => 1,
+                color_template => $template,
+                precleaned     => $precleaned
+            );
         }
         elsif ( $mode eq 'css-attrib' ) {
             if ( $_[0] =~ /[\{\}]/ ) {
@@ -991,8 +997,11 @@ sub escape_prop_value {
                 $_[0] = "/* bad CSS: can't use braces in a style attribute */";
                 return;
             }
-            $_[0] =
-                DW::CSSCleaner::clean_inline( 'css_s2_attrib', $_[0], $css_c, declarations => 1 );
+            $_[0] = DW::CSSCleaner::clean_inline(
+                'css_s2_attrib', $_[0], $css_c,
+                declarations => 1,
+                precleaned   => $precleaned
+            );
         }
         elsif ( defined $_[0] ) {    # plain
             $_[0] =~ s/</&lt;/g;

@@ -503,6 +503,16 @@ my %source = (
         LJ::S2::escape_prop_value( $css, 'css', 'custom_css' );
         return $css;
     },
+    css_s2_property => sub {
+        my ($css) = @_;
+        LJ::S2::escape_prop_value( $css, 'css', 'authored_value' );
+        return $css;
+    },
+    css_s2_color_template => sub {
+        my ($css) = @_;
+        LJ::S2::escape_prop_value( $css, 'css', 'custom_colors_template' );
+        return $css;
+    },
 );
 
 # the "css" entry, with the Rust primary percentage up to show it is not used
@@ -569,7 +579,11 @@ for my $operation ( sort keys %source ) {
 {
     local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
     my $characters = qq{p::after { content: "\x{e9}\x{263a}" }};
-    for my $operation (qw( css_html_style css_s2_final_buffer css_s2_custom_css )) {
+    for my $operation (
+        qw( css_html_style css_s2_final_buffer css_s2_custom_css css_s2_property
+        css_s2_color_template )
+        )
+    {
         my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $source{$operation}->($characters) };
         is( $source{$operation}->($characters), $perl_only, "$operation: characters returned" );
         is( received(), Encode::encode( 'UTF-8', $characters ), "$operation: UTF-8 sent" );
@@ -582,38 +596,170 @@ for my $operation ( sort keys %source ) {
     records();
 }
 
-# S2 properties: custom_css as written, and no other CSS property
+# S2 properties in "css" string mode, through the real context cleaning: a core
+# layer, with a user layer over it
 {
-    my $source = <<'S2';
+    my @layers = (
+        [ 1 => core => <<'S2' ],
 layerinfo "type" = "core";
 property string custom_css { string_mode = "css"; }
 property string custom_colors_template { string_mode = "css"; }
+property string authored_value { string_mode = "css"; }
+property string[] authored_list { string_mode = "css"; }
+property string{} authored_map { string_mode = "css"; }
+property string authored_empty { string_mode = "css"; }
+property string plain_value {}
+set authored_list = [ "red", "blue" ];
+set authored_map = { "side" => "url(https://example.com/a.png)" };
+set authored_empty = "";
+set plain_value = "p {}";
+S2
+        [ 3 => user => <<'S2' ],
+layerinfo "type" = "user";
 set custom_css = "@import url(other.css);";
 set custom_colors_template = "%%new%% p { color: %%foreground%% }";
+set authored_value = "color: green";
 S2
-    my $compiled;
-    S2::Compiler->new( {} )->compile_source(
-        {
-            type           => 'core',
-            source         => \$source,
-            output         => \$compiled,
-            layerid        => 1,
-            builtinPackage => 'S2::Builtin::LJ',
-        }
     );
-    S2::load_layer( 1, $compiled, 1 );
-    my $context = S2::make_context(1);
+    my $compiler = S2::Compiler->new( {} );
+    for my $layer (@layers) {
+        my ( $id, $type, $source ) = @$layer;
+        my $compiled;
+        $compiler->compile_source(
+            {
+                type           => $type,
+                source         => \$source,
+                output         => \$compiled,
+                layerid        => $id,
+                builtinPackage => 'S2::Builtin::LJ',
+            }
+        );
+        S2::load_layer( $id, $compiled, 1 );
+    }
 
-    local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
-    my $before = hits('echo');
-    LJ::S2::escape_all_props( $context, [1] );
+    my $cleaned = sub {
+        my $context = S2::make_context( 1, 3 );
+        LJ::S2::escape_all_props( $context, [ 1, 3 ] );
+        return $context->[S2::PROPS];
+    };
 
-    is( hits('echo'), $before + 1, 'only one property is a whole stylesheet' );
-    is( received(), '@import url(other.css);', 'sent before the Perl cleaner saw it' );
-    like( $context->[S2::PROPS]{custom_css}, qr/import rule/, 'and Perl cleaned it' );
-    like( $context->[S2::PROPS]{custom_colors_template},
-        qr/%%foreground%%/, 'the template is left for rendering' );
-    records();
+    my ( $cleanings, $fillings ) = ( 0, 0 );
+    my $perl = \&CSS::Cleaner::clean;
+    my $fill = \&DW::CSSCleaner::_fill_color_template;
+    no warnings 'redefine';
+    local *CSS::Cleaner::clean                  = sub { $cleanings++; return $perl->(@_) };
+    local *DW::CSSCleaner::_fill_color_template = sub { $fillings++;  return $fill->(@_) };
+
+    local %LJ::SERVICE_ROLLOUT;
+    my $perl_only = $cleaned->();
+    my $once      = $cleanings;
+
+    %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+    $cleanings           = 0;
+    is_deeply( $cleaned->(), $perl_only, 'the context holds what Perl alone makes' );
+    is( $cleanings, $once, 'comparing does not clean again with Perl' );
+    my @comparisons = records();
+    is_deeply(
+        [ sort map { "$_->{operation}: " . decode_base64( $_->{prepared_base64} ) } @comparisons ],
+        [
+            'css_s2_color_template: .journal-example p { color: #111111 }',
+            'css_s2_custom_css: @import url(other.css);',
+            'css_s2_property: blue',
+            'css_s2_property: color: green',
+            'css_s2_property: red',
+            'css_s2_property: url("https://example.com/a.png")',
+        ],
+        'every CSS cleaning pass is compared under a fixed operation name'
+    );
+    is_deeply(
+        [
+            sort map { decode_base64( $_->{prepared_base64} ) }
+            grep     { $_->{input_may_include_perl_cleaned_css} } @comparisons
+        ],
+        [ 'blue', 'red', 'url("https://example.com/a.png")' ],
+        'shared list and map inputs can contain CSS rewritten in a previous context'
+    );
+
+    my $skipped = sub {
+        my ($why) = @_;
+        my $before = hits('empty');
+        ( $cleanings, $fillings ) = ( 0, 0 );
+        is_deeply( $cleaned->(), $perl_only, "$why: same context" );
+        is_deeply(
+            [ hits('empty') - $before, $cleanings, $fillings ],
+            [ 0,                       $once,      0 ],
+            "$why: nothing sent, filled in or cleaned twice"
+        );
+    };
+
+    $LJ::SERVICE_ROLLOUT{css}{shadow_pct} = 0;
+    $skipped->('not sampled');
+
+    $LJ::SERVICE_ROLLOUT{css}{shadow_pct} = 100;
+    local $SIG{ALRM} = sub { die "alarm fired\n" };
+    Time::HiRes::alarm(20);
+    $skipped->('under an alarm');
+    Time::HiRes::alarm(0);
+}
+
+# a color template is returned as Perl cleaned it, and compared filled in
+{
+    my $template =
+          '%%new%% .x%%new%% { content: "%%foreground%% %%background%%"; '
+        . 'color: %%foreground%%; background: url(https://example.com/%%background%%.png) } '
+        . '/* %%new%% %%NEW%% */';
+    my $filled =
+          '.journal-example .x.journal-example { content: "#111111 #eeeeee"; '
+        . 'color: #111111; background: url(https://example.com/#eeeeee.png) } '
+        . '/* .journal-example %%NEW%% */';
+    my $clean = $source{css_s2_color_template};
+
+    local %LJ::SERVICE_ROLLOUT;
+    my $perl_only = $clean->($template);
+    like(
+        $perl_only,
+        qr!%%new%%.*url\("https://example\.com/%%background%%\.png"\)!,
+        'Perl cleans the template'
+    );
+
+    %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+    is( $clean->($template),      $perl_only, 'and that is what is returned' );
+    is( received(),               $filled,    'the service gets the template filled in' );
+    is( scalar( () = records() ), 0,          'and so does the Perl side of the comparison' );
+
+    $LJ::SERVICE_ROLLOUT{css}{rust_url} = "$base/empty";
+    $clean->($template);
+    my ($record) = records();
+    is_deeply(
+        [
+            @$record{qw( operation kind expanded_template )},
+            decode_base64( $record->{input_base64} ),
+            decode_base64( $record->{prepared_base64} ),
+        ],
+        [ 'css_s2_color_template', 'stylesheet', 1, $template, $filled ],
+        'the record has the template and what it was filled in to'
+    );
+    is_deeply(
+        $record->{expansion},
+        {
+            '%%foreground%%' => '#111111',
+            '%%background%%' => '#eeeeee',
+            '%%new%%'        => '.journal-example',
+        },
+        'and with what'
+    );
+
+    $LJ::SERVICE_ROLLOUT{css}{rust_url} = "$base/echo";
+    my $rejected = '%%new%% p { color: %%foreground%% } /* a cookie recipe */';
+    like( $clean->($rejected), qr/potential scripting: cookie/, 'a template Perl rejects' );
+    my $as_written = '.journal-example p { color: #111111 } /* a cookie recipe */';
+    is( received(), $as_written, 'the service still gets the template as written' );
+    ($record) = records();
+    is_deeply(
+        [ $record->{perl}{tags}, decode_base64( $record->{rust}{body_base64} ) ],
+        [ [ 'perl_result:reject', 'perl_reject_reason:scripting' ], $as_written ],
+        'recorded as a rejection'
+    );
 }
 
 # HTMLCleaner uses the base cleaner, without LJ::CSS::Cleaner's replacement
@@ -751,6 +897,8 @@ for my $operation ( sort keys %attribute ) {
             css_event_style_attr   => 'entry-beta',
             css_comment_style_attr => 'odd name&x=1',
             css_html_style         => 'sheets',
+            css_s2_property        => 'sheets',
+            css_s2_color_template  => 'entry-beta',
         }
     );
 
@@ -760,6 +908,12 @@ for my $operation ( sort keys %attribute ) {
     is( requested(), 'echo/v1/css/declarations?profile=odd%20name%26x%3D1', 'escaped' );
     $source{css_html_style}->($http_css);
     is( requested(), 'echo/v1/css/stylesheet?profile=sheets', 'stylesheet profile' );
+    $source{css_s2_property}->($http_css);
+    is( requested(), 'echo/v1/css/stylesheet?profile=sheets', 'S2 property profile' );
+    $source{css_s2_color_template}->($http_css);
+    is( requested(), 'echo/v1/css/stylesheet?profile=entry-beta', 'color template profile' );
+    $source{css_s2_custom_css}->($http_css);
+    is( requested(), 'echo/v1/css/stylesheet', 'each S2 source has its own' );
     $attribute{css_s2_attrib}->($style);
     is( requested(), 'echo/v1/css/declarations', 'other sources get the default' );
     is( scalar( () = records() ), 0, 'all exact' );
