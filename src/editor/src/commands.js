@@ -19,6 +19,7 @@ import { closeHistory } from "prosemirror-history";
 import { sinkListItem, liftListItem, wrapRangeInList } from "prosemirror-schema-list";
 import { AllSelection, TextSelection, Selection, Plugin, PluginKey } from "prosemirror-state";
 import { Mark, NodeRange } from "prosemirror-model";
+import { liftTarget } from "prosemirror-transform";
 import { CellSelection } from "prosemirror-tables";
 import {
     extraWithStyle,
@@ -673,6 +674,64 @@ export function deleteInSummary(schema) {
             $from.parent.type == schema.nodes.details_summary &&
             $from.parentOffset == $from.parent.content.size
         );
+    };
+}
+
+// Backspace just after a section would move what follows into it, out of the
+// reader's sight, so the cursor goes there instead; an empty line is removed.
+export function backspaceAfterDetails(schema) {
+    return (state, dispatch) => {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset > 0) return false;
+        let depth = $from.depth;
+        // Not out of a table cell, which nothing joins across.
+        while (depth > 0 && $from.index(depth - 1) == 0) {
+            if ($from.node(depth).type.spec.isolating) return false;
+            depth--;
+        }
+        if (!depth) return false;
+        const $cut = state.doc.resolve($from.before(depth));
+        if ($cut.nodeBefore.type != schema.nodes.details) return false;
+        if (!dispatch) return true;
+
+        const tr = state.tr;
+        // At the start of a list or quote there, come out of it as usual.
+        const range = depth < $from.depth && $from.blockRange();
+        const target = range ? liftTarget(range) : null;
+        if (target != null) {
+            tr.lift(range, target);
+        } else {
+            if (depth == $from.depth && !$from.parent.content.size)
+                tr.delete($from.before(), $from.after());
+            tr.setSelection(Selection.findFrom(tr.doc.resolve($cut.pos), -1));
+        }
+        dispatch(tr.scrollIntoView());
+        return true;
+    };
+}
+
+// The same from the other side: Delete at the end of a section only removes an
+// empty line after it.
+export function deleteAtDetailsEnd(schema) {
+    return (state, dispatch) => {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset < $from.parent.content.size) return false;
+        let depth = $from.depth;
+        let inSection = false;
+        while (depth > 0 && $from.index(depth - 1) == $from.node(depth - 1).childCount - 1) {
+            if ($from.node(depth).type.spec.isolating) return false;
+            if ($from.node(depth).type == schema.nodes.details) inSection = true;
+            depth--;
+        }
+        if (!depth) return false;
+        if ($from.node(depth).type == schema.nodes.details) inSection = true;
+        if (!inSection) return false;
+
+        const end = $from.after(depth);
+        const next = state.doc.nodeAt(end);
+        if (dispatch && next.isTextblock && !next.content.size)
+            dispatch(state.tr.delete(end, end + next.nodeSize));
+        return true;
     };
 }
 

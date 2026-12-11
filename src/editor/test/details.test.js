@@ -17,7 +17,13 @@ import assert from "node:assert/strict";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { schema, importHTML, exportHTML, roundTrip, normalized } from "./helpers.js";
 import { DOMParser } from "prosemirror-model";
-import { insertDetails, outdent, backspaceInDetails } from "../src/commands.js";
+import {
+    insertDetails,
+    outdent,
+    backspaceInDetails,
+    backspaceAfterDetails,
+    deleteAtDetailsEnd,
+} from "../src/commands.js";
 
 test("editable collapsible sections save as they were written", () => {
     [
@@ -120,6 +126,30 @@ test("backspace at the edges of a summary loses no text", () => {
     const command = backspaceInDetails(schema);
     assert.equal(run(html, command, "one"), html);
     assert.equal(run(html, command, "Title"), "<p>Title</p><p>one</p><p>two</p>");
+});
+
+test("backspace and delete don't move text into a section", () => {
+    const section = "<details><summary>S</summary>hidden</details>";
+    const html = section + "<p>public</p>";
+    assert.equal(run(html, backspaceAfterDetails(schema), "public"), html);
+    // The cursor is at the end of the body.
+    const atEnd = (state, dispatch) => {
+        const at = state.selection.from + "hidden".length;
+        const end = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+        return deleteAtDetailsEnd(schema)(end, dispatch) && (dispatch(end.tr), true);
+    };
+    assert.equal(run(html, atEnd, "hidden"), html);
+    // A list there loses an item to the page, not to the section.
+    assert.equal(
+        run(section + "<ul><li>public</li></ul>", backspaceAfterDetails(schema), "public"),
+        html
+    );
+});
+
+test("backspace in a table cell stays in the table", () => {
+    const html =
+        "<details><summary>S</summary>x</details><table><tbody><tr><td>cell</td></tr></tbody></table>";
+    assert.equal(run(html, backspaceAfterDetails(schema), "cell"), null);
 });
 
 test("outdent doesn't take text out of a section", () => {

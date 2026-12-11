@@ -17586,6 +17586,54 @@ var DWEditor = (() => {
       return empty2 && $from.parent.type == schema2.nodes.details_summary && $from.parentOffset == $from.parent.content.size;
     };
   }
+  function backspaceAfterDetails(schema2) {
+    return (state, dispatch) => {
+      const { $from, empty: empty2 } = state.selection;
+      if (!empty2 || $from.parentOffset > 0) return false;
+      let depth = $from.depth;
+      while (depth > 0 && $from.index(depth - 1) == 0) {
+        if ($from.node(depth).type.spec.isolating) return false;
+        depth--;
+      }
+      if (!depth) return false;
+      const $cut = state.doc.resolve($from.before(depth));
+      if ($cut.nodeBefore.type != schema2.nodes.details) return false;
+      if (!dispatch) return true;
+      const tr = state.tr;
+      const range = depth < $from.depth && $from.blockRange();
+      const target = range ? liftTarget(range) : null;
+      if (target != null) {
+        tr.lift(range, target);
+      } else {
+        if (depth == $from.depth && !$from.parent.content.size)
+          tr.delete($from.before(), $from.after());
+        tr.setSelection(Selection.findFrom(tr.doc.resolve($cut.pos), -1));
+      }
+      dispatch(tr.scrollIntoView());
+      return true;
+    };
+  }
+  function deleteAtDetailsEnd(schema2) {
+    return (state, dispatch) => {
+      const { $from, empty: empty2 } = state.selection;
+      if (!empty2 || $from.parentOffset < $from.parent.content.size) return false;
+      let depth = $from.depth;
+      let inSection = false;
+      while (depth > 0 && $from.index(depth - 1) == $from.node(depth - 1).childCount - 1) {
+        if ($from.node(depth).type.spec.isolating) return false;
+        if ($from.node(depth).type == schema2.nodes.details) inSection = true;
+        depth--;
+      }
+      if (!depth) return false;
+      if ($from.node(depth).type == schema2.nodes.details) inSection = true;
+      if (!inSection) return false;
+      const end = $from.after(depth);
+      const next = state.doc.nodeAt(end);
+      if (dispatch && next.isTextblock && !next.content.size)
+        dispatch(state.tr.delete(end, end + next.nodeSize));
+      return true;
+    };
+  }
   function unjoinCut(schema2) {
     const cutType = schema2.nodes.cut;
     return (state, dispatch) => {
@@ -18094,8 +18142,6 @@ var DWEditor = (() => {
       "Mod-z": undo,
       "Shift-Mod-z": redo,
       "Mod-y": redo,
-      Backspace: chainCommands(undoInputRule, unjoinCut(schema2), backspaceInDetails(schema2)),
-      Delete: deleteInSummary(schema2),
       "Mod-b": toggleMark(schema2.marks.strong),
       "Mod-i": toggleMark(schema2.marks.em),
       "Mod-u": toggleMark(schema2.marks.underline),
@@ -18124,6 +18170,13 @@ var DWEditor = (() => {
         return true;
       })
     };
+    const backward = chainCommands(backspaceInDetails(schema2), backspaceAfterDetails(schema2));
+    const forward = chainCommands(deleteInSummary(schema2), deleteAtDetailsEnd(schema2));
+    Object.keys(baseKeymap).forEach((key2) => {
+      if (/Backspace$|^Ctrl-h$/.test(key2)) keys2[key2] = backward;
+      else if (/Delete$|^(Alt|Ctrl)-d$/.test(key2)) keys2[key2] = forward;
+    });
+    keys2.Backspace = chainCommands(undoInputRule, unjoinCut(schema2), backward);
     return [keymap(keys2), keymap(baseKeymap)];
   }
 
