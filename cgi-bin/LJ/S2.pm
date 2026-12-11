@@ -987,7 +987,8 @@ sub escape_prop_value {
                 $operation, $_[0], $css_c,
                 rewrite_urls   => 1,
                 color_template => $template,
-                precleaned     => $precleaned
+                precleaned     => $precleaned,
+                fragment       => 1
             );
         }
         elsif ( $mode eq 'css-attrib' ) {
@@ -1000,7 +1001,8 @@ sub escape_prop_value {
             $_[0] = DW::CSSCleaner::clean_inline(
                 'css_s2_attrib', $_[0], $css_c,
                 declarations => 1,
-                precleaned   => $precleaned
+                precleaned   => $precleaned,
+                fragment     => 1
             );
         }
         elsif ( defined $_[0] ) {    # plain

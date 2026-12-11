@@ -1,9 +1,9 @@
 # t/css-cleaner-service.t
 #
 # The CSS cleaner service: which service responses are accepted, what each
-# cleaner is given by /extcss and by the other places that clean a stylesheet or
-# a style attribute, what is cached, compared and logged, and what is returned
-# when something fails.
+# cleaner is given by /extcss and by the other places that clean a stylesheet, a
+# style attribute or an S2 property, what is cached, compared and logged, and what
+# is returned when something fails.
 #
 # Authors:
 #      Mark Smith <mark@dreamwidth.org>
@@ -48,6 +48,8 @@ my %profile_revision = (
     declarations => 'css-test+lightningcss-test+declarations+' . ( 'a' x 64 ),
     'entry-beta' => 'css-test+lightningcss-test+entry-beta+' . ( 'b' x 64 ),
     sheets       => 'css-test+lightningcss-test+sheets+' . ( 'c' x 64 ),
+    fragment     => 'css-test+fragment+' . ( 'd' x 64 ),
+    'strict-1'   => 'css-test+strict-1+' . ( 'e' x 64 ),
 );
 
 # The client and service must agree for the client's default cache to work.
@@ -65,9 +67,10 @@ my $import_css = qq{\@import url(other.css);\np { content: "\xff" }\n};
 
 # A local server that plays both the stylesheet's origin and the cleaner. The
 # first path segment picks how the cleaner behaves.
-my $log      = File::Temp->new;
-my $received = File::Temp->new;                                               # the last body posted
-my $server   = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
+my $log               = File::Temp->new;
+my $received          = File::Temp->new;    # the last body posted, other than to the fragment route
+my $fragment_received = File::Temp->new;    # the last body posted to the fragment route
+my $server = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
     or die "listen: $!";
 my $base = 'http://127.0.0.1:' . $server->sockport;
 my $pid  = fork // die "fork: $!";
@@ -91,8 +94,10 @@ unless ($pid) {
         print {$fh} "$path\n";
         close $fh;
 
+        my $is_fragment = $path =~ m!/v1/css/fragment(?:\?|$)!;
         if ($length) {
-            open $fh, '>', $received->filename or die;
+            my $file = $is_fragment ? $fragment_received : $received;
+            open $fh, '>', $file->filename or die;
             binmode $fh;
             print {$fh} $body;
             close $fh;
@@ -105,13 +110,17 @@ unless ($pid) {
         my $reply = sub {
             my (%args) = @_;
             my $out    = $args{body} // 'p {}';
+            my $type   = $is_fragment ? 'application/octet-stream' : 'text/css; charset=utf-8';
             my @head   = (
                 'HTTP/1.1 ' .        ( $args{status} // '200 OK' ),
-                'Content-Type: ' .   ( $args{type}   // 'text/css; charset=utf-8' ),
+                'Content-Type: ' .   ( $args{type}   // $type ),
                 'Content-Length: ' . ( $args{length} // length $out ),
                 'Connection: close',
             );
-            my $default = $path =~ m!/v1/css/declarations(?:\?|$)! ? 'declarations' : 'extcss';
+            my $default =
+                  $is_fragment                             ? 'fragment'
+                : $path =~ m!/v1/css/declarations(?:\?|$)! ? 'declarations'
+                :                                            'extcss';
             my $profile = $args{profile} // $asked // $default;
             push @head,
                 'X-DW-CSS-Policy-Revision: '
@@ -119,6 +128,12 @@ unless ($pid) {
                 'X-DW-CSS-Profile: ' . $profile
                 unless $args{no_revision};
             push @head, "Location: $args{location}" if $args{location};
+
+            if ($is_fragment) {
+                my $result = exists $args{result} ? $args{result} : 'pass';
+                push @head, "X-DW-CSS-Fragment-Result: $result"     if defined $result;
+                push @head, "X-DW-CSS-Reject-Reason: $args{reason}" if defined $args{reason};
+            }
             print {$conn} join( "\r\n", @head, '', '' ), $out;
         };
 
@@ -132,10 +147,43 @@ unless ($pid) {
             }
             $reply->( body => $body, no_revision => 1 );
         }
-        elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
-        elsif ( $mode eq 'stale' )    { $reply->( body        => $body, profile => 'extcss' ) }
-        elsif ( $mode eq 'empty' )    { $reply->( body        => '' ) }
-        elsif ( $mode eq 'older' )    { $reply->( revision    => 'something-else' ) }
+        elsif ( $mode eq 'echo' ) { $reply->( body => $body ) }
+        elsif ( $mode eq 'rejects' ) {
+            $reply->(
+                $is_fragment
+                ? (
+                    body   => '/* suspect CSS: import rule */',
+                    result => 'reject',
+                    reason => 'import_rule'
+                    )
+                : ( body => $body )
+            );
+        }
+        elsif ( $mode eq 'no-fragments' ) {
+            $reply->(
+                $is_fragment
+                ? ( status => '422 Unprocessable Entity' )
+                : ( body => $body )
+            );
+        }
+        elsif ( $mode eq 'only-fragments' ) {
+            $reply->(
+                $is_fragment
+                ? ( body => $body )
+                : ( status => '500 Internal Server Error' )
+            );
+        }
+        elsif ( $mode eq 'as-css' )         { $reply->( type   => 'text/css; charset=utf-8' ) }
+        elsif ( $mode eq 'no-result' )      { $reply->( result => undef ) }
+        elsif ( $mode eq 'unknown-result' ) { $reply->( result => 'maybe' ) }
+        elsif ( $mode eq 'no-reason' )      { $reply->( result => 'reject' ) }
+        elsif ( $mode eq 'unknown-reason' ) {
+            $reply->( result => 'reject', reason => 'import_rule, scripting' );
+        }
+        elsif ( $mode eq 'pass-with-reason' ) { $reply->( reason   => 'scripting' ) }
+        elsif ( $mode eq 'stale' )            { $reply->( body     => $body, profile => 'extcss' ) }
+        elsif ( $mode eq 'empty' )            { $reply->( body     => '' ) }
+        elsif ( $mode eq 'older' )            { $reply->( revision => 'something-else' ) }
         elsif ( $mode eq 'error' )    { $reply->( status      => '500 Internal Server Error' ) }
         elsif ( $mode eq 'html' )     { $reply->( type        => 'text/html; charset=utf-8' ) }
         elsif ( $mode eq 'latin1' )   { $reply->( type        => 'text/css; charset=iso-8859-1' ) }
@@ -167,12 +215,16 @@ END {
     }
 }
 
-sub received {
-    open my $fh, '<', $received->filename or die;
+sub last_body {
+    my ($file) = @_;
+    open my $fh, '<', $file->filename or die;
     binmode $fh;
     local $/;
     return scalar <$fh>;
 }
+
+sub received          { return last_body($received) }
+sub fragment_received { return last_body($fragment_received) }
 
 sub hits {
     my ($mode) = @_;
@@ -180,12 +232,30 @@ sub hits {
     return scalar grep { m!^\Q$mode\E(?:/|$)! } <$fh>;
 }
 
-# the path and query of the last request
-sub requested {
+# the path and query of the last request to the fragment route, or to any other
+sub last_request {
+    my ($to_fragment) = @_;
     open my $fh, '<', $log->filename or die;
-    my @paths = <$fh>;
-    chomp( my $last = $paths[-1] );
+    my @paths = grep { m!/v1/css/fragment! ? $to_fragment : !$to_fragment } <$fh>;
+    chomp( my $last = $paths[-1] // '' );
     return $last;
+}
+
+sub requested          { return last_request(0) }
+sub fragment_requested { return last_request(1) }
+
+# requests to the stylesheet and declaration routes, and to the fragment route
+sub routes {
+    open my $fh, '<', $log->filename or die;
+    my @counts = ( 0, 0 );
+    $counts[ m!/v1/css/fragment! ? 1 : 0 ]++ for grep { m!/v1/css/! } <$fh>;
+    return @counts;
+}
+
+sub new_routes {
+    my @before = @_;
+    my @now    = routes();
+    return [ map { $now[$_] - $before[$_] } 0, 1 ];
 }
 
 # accepted responses
@@ -532,6 +602,10 @@ sub css_rollout {
 
 my $http_css = 'p { background: url(http://example.com/a.png) }';
 
+# S2's setup-time values also get the fragment check, so are two requests each
+my %requests =
+    map { $_ => 2 } qw( css_s2_custom_css css_s2_property css_s2_color_template css_s2_attrib );
+
 for my $operation ( sort keys %source ) {
     my $clean = $source{$operation};
     local %LJ::SERVICE_ROLLOUT;
@@ -548,10 +622,10 @@ for my $operation ( sort keys %source ) {
     {
         local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
         my $before = hits('echo');
-        is( $clean->($http_css),      $perl_only,  "$operation: same result" );
-        is( hits('echo'),             $before + 1, "$operation: compared" );
-        is( received(),               $http_css,   "$operation: given the same input" );
-        is( scalar( () = records() ), 0,           "$operation: same URL rewriting" );
+        is( $clean->($http_css), $perl_only, "$operation: same result" );
+        is( hits('echo'), $before + ( $requests{$operation} // 1 ), "$operation: compared" );
+        is( received(),               $http_css, "$operation: given the same input" );
+        is( scalar( () = records() ), 0,         "$operation: same URL rewriting" );
     }
 
     {
@@ -608,10 +682,12 @@ property string authored_value { string_mode = "css"; }
 property string[] authored_list { string_mode = "css"; }
 property string{} authored_map { string_mode = "css"; }
 property string authored_empty { string_mode = "css"; }
+property string authored_attrib { string_mode = "css-attrib"; }
 property string plain_value {}
 set authored_list = [ "red", "blue" ];
 set authored_map = { "side" => "url(https://example.com/a.png)" };
 set authored_empty = "";
+set authored_attrib = "margin: 0";
 set plain_value = "p {}";
 S2
         [ 3 => user => <<'S2' ],
@@ -659,26 +735,56 @@ S2
     is_deeply( $cleaned->(), $perl_only, 'the context holds what Perl alone makes' );
     is( $cleanings, $once, 'comparing does not clean again with Perl' );
     my @comparisons = records();
+
+    # as the structured routes see each value, then as the fragment check does
+    my @values = (
+        [ css_s2_attrib         => 'margin: 0' ],
+        [ css_s2_color_template => '.journal-example p { color: #111111 }' ],
+        [ css_s2_custom_css     => '@import url(other.css);' ],
+        [ css_s2_property       => 'blue' ],
+        [ css_s2_property       => 'color: green' ],
+        [ css_s2_property       => 'red' ],
+        [ css_s2_property       => 'url("https://example.com/a.png")' ],
+    );
+    my @fragments = map { [ "$_->[0]_fragment" => $_->[1] ] } @values;
+    $fragments[1][1] = '%%new%% p { color: %%foreground%% }';    # not filled in
     is_deeply(
         [ sort map { "$_->{operation}: " . decode_base64( $_->{prepared_base64} ) } @comparisons ],
-        [
-            'css_s2_color_template: .journal-example p { color: #111111 }',
-            'css_s2_custom_css: @import url(other.css);',
-            'css_s2_property: blue',
-            'css_s2_property: color: green',
-            'css_s2_property: red',
-            'css_s2_property: url("https://example.com/a.png")',
-        ],
-        'every CSS cleaning pass is compared under a fixed operation name'
+        [ sort map { "$_->[0]: $_->[1]" } @values, @fragments ],
+        'every CSS cleaning pass is compared both ways under fixed operation names'
     );
     is_deeply(
         [
-            sort map { decode_base64( $_->{prepared_base64} ) }
+            sort map { "$_->{operation}: " . decode_base64( $_->{prepared_base64} ) }
             grep     { $_->{input_may_include_perl_cleaned_css} } @comparisons
         ],
-        [ 'blue', 'red', 'url("https://example.com/a.png")' ],
+        [
+            ( map { "css_s2_property: $_" } 'blue', 'red', 'url("https://example.com/a.png")' ),
+            (
+                map { "css_s2_property_fragment: $_" } 'blue', 'red',
+                'url("https://example.com/a.png")'
+            ),
+        ],
         'shared list and map inputs can contain CSS rewritten in a previous context'
     );
+
+    # held by a caller with its own time limit: nothing goes until it is over
+    {
+        my @before = routes();
+        $cleanings = 0;
+        my $context;
+        my $compare = DW::CSSCleaner::hold_comparisons( sub { $context = $cleaned->() } );
+        is_deeply( new_routes(@before), [ 0, 0 ], 'nothing is sent while comparisons are held' );
+        $compare->();
+        is_deeply( $context, $perl_only, 'held: same context' );
+        is( $cleanings, $once, 'held: Perl cleaned once' );
+        is_deeply( new_routes(@before), [ 7, 7 ], 'then every value is compared both ways' );
+        is_deeply(
+            [ sort map { "$_->{operation}: " . decode_base64( $_->{prepared_base64} ) } records() ],
+            [ sort map { "$_->[0]: $_->[1]" } @values, @fragments ],
+            'held: with the same inputs'
+        );
+    }
 
     my $skipped = sub {
         my ($why) = @_;
@@ -694,6 +800,35 @@ S2
 
     $LJ::SERVICE_ROLLOUT{css}{shadow_pct} = 0;
     $skipped->('not sampled');
+
+    # each of the two comparisons of one cleaning is sampled on its own
+    for my $held ( 0, 1 ) {
+        for my $picked ( [ 1, 0 ], [ 0, 1 ] ) {
+            my @samples = @$picked;
+            no warnings 'redefine';
+            local *DW::ServiceRollout::sample_shadow = sub { return shift @samples };
+            my @before = routes();
+            $cleanings = 0;
+            my $clean = sub { $source{css_s2_property}->('p { color: green }') };
+            if ($held) {
+                DW::CSSCleaner::hold_comparisons($clean)->();
+            }
+            else {
+                $clean->();
+            }
+            is_deeply(
+                [ $cleanings, new_routes(@before) ],
+                [ 1,          $picked ],
+                "held $held, sampled @$picked: only what was sampled is sent"
+            );
+            my ($record) = records();
+            is(
+                decode_base64( $record->{prepared_base64} ),
+                'p { color: green }',
+                'with its input'
+            );
+        }
+    }
 
     $LJ::SERVICE_ROLLOUT{css}{shadow_pct} = 100;
     local $SIG{ALRM} = sub { die "alarm fired\n" };
@@ -725,11 +860,17 @@ S2
     %LJ::SERVICE_ROLLOUT = css_rollout('echo');
     is( $clean->($template),      $perl_only, 'and that is what is returned' );
     is( received(),               $filled,    'the service gets the template filled in' );
+    is( fragment_received(),      $template,  'and the fragment check gets it as written' );
     is( scalar( () = records() ), 0,          'and so does the Perl side of the comparison' );
 
     $LJ::SERVICE_ROLLOUT{css}{rust_url} = "$base/empty";
     $clean->($template);
-    my ($record) = records();
+    my ( $record, $fragment_record ) = records();
+    is(
+        $record->{perl}{duration_seconds},
+        $fragment_record->{perl}{duration_seconds},
+        'each observation reports the same measured Perl call time'
+    );
     is_deeply(
         [
             @$record{qw( operation kind expanded_template )},
@@ -760,6 +901,158 @@ S2
         [ [ 'perl_result:reject', 'perl_reject_reason:scripting' ], $as_written ],
         'recorded as a rejection'
     );
+}
+
+# the fragment check of S2's setup-time values
+{
+    my $property = $source{css_s2_property};
+    my $attrib   = sub {
+        my ($css) = @_;
+        LJ::S2::escape_prop_value( $css, 'css-attrib' );
+        return $css;
+    };
+
+    # only these responses say what was done with the fragment
+    for my $mode (
+        qw( as-css no-result unknown-result no-reason unknown-reason pass-with-reason unmarked short
+        error redirect )
+        )
+    {
+        my $reply = DW::CSSCleaner::clean_fragment( "$base/$mode", 'p {}' );
+        ok( $reply->{error} && !defined $reply->{body}, "fragment response rejected: $mode" );
+    }
+    ok( DW::CSSCleaner::clean_fragment( "$base/stale", 'p {}', profile => 'strict-1' )->{error},
+        'fragment response rejected: another profile than asked for' );
+    is_deeply(
+        DW::CSSCleaner::clean_fragment( "$base/rejects", 'p {}' ),
+        {
+            body     => '/* suspect CSS: import rule */',
+            result   => 'reject',
+            reason   => 'import_rule',
+            revision => $profile_revision{fragment},
+            profile  => 'fragment',
+            status   => 200
+        },
+        'a rejection is a usable response'
+    );
+
+    my @counted;
+    my $increment = sub {
+        my ( $metric, undef, $tags ) = @_;
+        push @counted, @$tags if grep { $_ eq 'operation:css_s2_property_fragment' } @$tags;
+    };
+    no warnings 'redefine';
+    local *DW::Stats::increment = $increment;
+
+    # the same bytes as Perl's rejection are exact, whatever each side calls it
+    local %LJ::SERVICE_ROLLOUT =
+        css_rollout( 'rejects', profiles => { css_s2_property_fragment => 'strict-1' } );
+    like( $property->('@import "a";'), qr/import rule/, 'Perl rejects' );
+    is_deeply( [ map { $_->{operation} } records() ],
+        ['css_s2_property'], 'and the fragment check rejects with the same bytes' );
+    is( fragment_requested(), 'rejects/v1/css/fragment?profile=strict-1', 'its own profile' );
+    is( requested(), 'rejects/v1/css/stylesheet', 'which the stylesheet comparison does not use' );
+    is_deeply(
+        [ sort grep { !/^(?:operation|primary|role|implementation|result):/ } @counted ],
+        [
+            sort( ( 'perl_reject_reason:import_rule', 'perl_result:reject' ) x 2,
+                ( 'rust_reject_reason:import_rule', 'rust_result:reject' ) x 2,
+            )
+        ],
+        'only bounded outcomes are counted'
+    );
+
+    # a failure of one comparison leaves the other, and the result
+    my $perl_only = do { local %LJ::SERVICE_ROLLOUT; $property->('p {}') };
+    for my $case (
+        [ 'no-fragments'   => 'css_s2_property_fragment' ],
+        [ 'only-fragments' => 'css_s2_property' ]
+        )
+    {
+        my ( $mode, $failed ) = @$case;
+        local %LJ::SERVICE_ROLLOUT = css_rollout($mode);
+        my @before = routes();
+        is( $property->('p {}'), $perl_only, "$mode: Perl result" );
+        is_deeply( new_routes(@before), [ 1, 1 ], "$mode: both asked" );
+        is_deeply(
+            [ map { [ $_->{operation}, $_->{comparison}{result} ] } records() ],
+            [ [ $failed, 'incomplete' ] ],
+            "$mode: the other is exact"
+        );
+    }
+    {
+        local %LJ::SERVICE_ROLLOUT                  = css_rollout('echo');
+        local *DW::CSSCleaner::_fill_color_template = sub { die "boom\n" };
+        my @before = routes();
+        is( $source{css_s2_color_template}->('p {}'), $perl_only, 'template expansion fails' );
+        is_deeply( new_routes(@before), [ 0, 1 ], 'the template itself is still compared' );
+    }
+
+    # bytes go as they are; characters as UTF-8, and both come back to match
+    my $image = 'background: url(http://example.com/a.png)';
+    for my $case (
+        [ 'bytes which are not UTF-8', "\xff\xc3",               0 ],
+        [ 'characters',                "\x{e9}\x{fdd0}\x{263a}", 1 ],
+        )
+    {
+        my ( $name, $text, $characters ) = @$case;
+
+        for my $form ( [ $property, qq{p::after { content: "$text"; $image }} ],
+            [ $attrib, qq{content: "$text"; $image} ] )
+        {
+            my ( $clean, $css ) = @$form;
+            my $expected = do { local %LJ::SERVICE_ROLLOUT; $clean->($css) };
+            my $sent     = $css;
+            utf8::encode($sent) if $characters;
+
+            local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
+            is( $clean->($css),      $expected, "$name: Perl result" );
+            is( fragment_received(), $sent,     "$name: the fragment check gets the same bytes" );
+            is_deeply( [ grep { $_->{operation} =~ /_fragment$/ } records() ],
+                [], "$name: exact, with URLs rewritten only where Perl's are" );
+        }
+
+        local %LJ::SERVICE_ROLLOUT = css_rollout('empty');
+        $property->($text);
+        my ($record) = grep { $_->{operation} =~ /_fragment$/ } records();
+        is_deeply(
+            [
+                @$record{qw( kind input_was_characters requested_profile )},
+                @{ $record->{rust} }{qw( profile revision expected_revision tags )},
+            ],
+            [
+                'fragment',                  $characters,
+                undef,                       'fragment',
+                $profile_revision{fragment}, undef,
+                ['rust_result:pass']
+            ],
+            "$name: recorded"
+        );
+    }
+
+    # the Perl cleaner's and the URL hook's failures stay the caller's, and
+    # neither is run again for the second comparison
+    LJ::Hooks::are_hooks('css_cleaner_transform');
+    for my $broken (qw( cleaner hook )) {
+        my ( $cleanings, $rewrites ) = ( 0, 0 );
+        my $perl = \&CSS::Cleaner::clean;
+        local *CSS::Cleaner::clean = sub {
+            $cleanings++;
+            die "cleaner broke\n" if $broken eq 'cleaner';
+            return $perl->(@_);
+        };
+        local $LJ::HOOKS{css_cleaner_transform} =
+            [ sub { $rewrites++; die "hook broke\n" if $broken eq 'hook' } ];
+        my @before = routes();
+        ok( !eval { $property->('p {}'); 1 }, "the $broken fails" );
+        is( $@, "$broken broke\n", 'unchanged' );
+        is_deeply(
+            [ $cleanings, $rewrites, new_routes(@before) ],
+            [ 1, $broken eq 'hook' ? 1 : 0, [ 0, 0 ] ],
+            'run once, with nothing sent'
+        );
+    }
+    records();
 }
 
 # HTMLCleaner uses the base cleaner, without LJ::CSS::Cleaner's replacement
@@ -808,10 +1101,10 @@ for my $operation ( sort keys %attribute ) {
     {
         local %LJ::SERVICE_ROLLOUT = css_rollout('echo');
         my $before = hits('echo');
-        is( $clean->($style), $perl_only,                 "$operation: same result" );
-        is( hits('echo'),     $before + 1,                "$operation: compared once" );
-        is( requested(),      'echo/v1/css/declarations', "$operation: as a declaration list" );
-        is( received(),       $style,                     "$operation: given the same input" );
+        is( $clean->($style), $perl_only, "$operation: same result" );
+        is( hits('echo'), $before + ( $requests{$operation} // 1 ), "$operation: compared once" );
+        is( requested(), 'echo/v1/css/declarations', "$operation: as a declaration list" );
+        is( received(), $style, "$operation: given the same input" );
         is( scalar( () = records() ), 0, "$operation: exact" );
     }
 
