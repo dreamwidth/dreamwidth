@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/index.js --bundle --format=iife --global-name=DWEditor --target=es2018 --outfile=../../htdocs/js/vendor/dw-editor.js",
+    "build": "esbuild src/index.js --bundle --format=iife --global-name=DWEditor --target=es6 --outfile=../../htdocs/js/vendor/dw-editor.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
