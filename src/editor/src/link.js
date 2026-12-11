@@ -210,18 +210,19 @@ function splitOff(mark) {
 }
 
 // The changes to one saved link, given as the pieces it is made of, for giving
-// href to the selected ones, or unlinking them if href is false.
-function changeOne(pieces, mark, href, edit) {
-    if (href === false) {
+// the link attributes in attrs to the selected ones, or unlinking them if attrs
+// is false.
+function changeOne(pieces, mark, attrs, edit) {
+    if (attrs === false) {
         pieces.forEach(({ from, to, selected }) => selected && edit(from, to, mark, null));
         return;
     }
-    if (href === mark.attrs.href || !pieces.some((piece) => piece.selected)) return;
+    const changed = mark.type.create(Object.assign({}, mark.attrs, attrs));
+    if (changed.eq(mark) || !pieces.some((piece) => piece.selected)) return;
 
-    const target = mark.type.create(Object.assign({}, mark.attrs, { href }));
     const parts = [];
     pieces.forEach(({ from, to, node, selected }) => {
-        const next = selected && !hasAnchor(node) ? target : mark;
+        const next = selected && !hasAnchor(node) ? changed : mark;
         const last = parts[parts.length - 1];
         if (last && last.mark === next) last.to = to;
         else parts.push({ from, to, mark: next });
@@ -232,12 +233,12 @@ function changeOne(pieces, mark, href, edit) {
     });
 }
 
-// Every change to link marks that giving the ranges href, or unlinking them if
-// href is false, calls for, as LinkMarksStep takes them. Content already linked
-// keeps its link's other attributes, a link changed as a whole stays the same
-// link, and anchors are gone round: an <a> inside another is pulled apart when
-// the entry is next read.
-function planLinks(doc, type, ranges, href) {
+// Every change to link marks that giving the ranges the link attributes in
+// attrs, or unlinking them if attrs is false, calls for, as LinkMarksStep takes
+// them. Content already linked keeps its link's other attributes, a link changed
+// as a whole stays the same link, and anchors are gone round: an <a> inside
+// another is pulled apart when the entry is next read.
+function planLinks(doc, type, ranges, attrs) {
     const edits = [];
     const edit = (from, to, before, after) => addEdit(edits, from, to, before, after);
     // Marks ranked outside a link, to find where each new <a> has to end.
@@ -247,7 +248,7 @@ function planLinks(doc, type, ranges, href) {
         let link = []; // the pieces of the saved link being read
         let added = null; // the new link being made
         const endLink = () => {
-            if (link.length) changeOne(link, type.isInSet(link[0].node.marks), href, edit);
+            if (link.length) changeOne(link, type.isInSet(link[0].node.marks), attrs, edit);
             link = [];
         };
         pieces.forEach((piece) => {
@@ -259,13 +260,16 @@ function planLinks(doc, type, ranges, href) {
                 return;
             }
             endLink();
-            if (href === false || !selected || hasAnchor(node)) return;
+            if (attrs === false || !selected || hasAnchor(node)) return;
 
             const marks = probe.addToSet(node.marks);
             const outer = marks.slice(0, marks.indexOf(probe));
             // What's wrapped around a link ends one <a> and starts another.
             if (!added || added.to !== from || !Mark.sameSet(added.outer, outer))
-                added = { outer, mark: type.create({ href, identity: newLinkIdentity() }) };
+                added = {
+                    outer,
+                    mark: type.create(Object.assign({}, attrs, { identity: newLinkIdentity() })),
+                };
             added.to = to;
             edit(from, to, null, added.mark);
         });
@@ -275,15 +279,15 @@ function planLinks(doc, type, ranges, href) {
 }
 
 // A transaction making the planned changes, if there are any, in one step.
-function applyLinks(state, ranges, href) {
-    const edits = planLinks(state.doc, state.schema.marks.link, ranges, href);
+function applyLinks(state, ranges, attrs) {
+    const edits = planLinks(state.doc, state.schema.marks.link, ranges, attrs);
     return edits.length ? state.tr.step(new LinkMarksStep(edits)) : state.tr;
 }
 
 // A transaction pointing what selectedLinks() found at href, or unlinking it if
 // href is false.
 export function changeLinks(state, links, href) {
-    return applyLinks(state, links.spans, href);
+    return applyLinks(state, links.spans, href === false ? false : { href });
 }
 
 // A transaction giving href to a selection that had no link when it was asked
@@ -304,5 +308,16 @@ export function linkSelection(state, href) {
         }
         return { from, to };
     });
-    return applyLinks(state, ranges, unlink ? false : href).scrollIntoView();
+    return applyLinks(state, ranges, unlink ? false : { href }).scrollIntoView();
+}
+
+// A transaction giving the link attributes in attrs to the whole link around
+// the node at pos, or to the node itself if it has none; false unlinks it.
+export function linkNode(state, pos, attrs) {
+    const node = state.doc.nodeAt(pos);
+    const mark = state.schema.marks.link.isInSet(node.marks);
+    const spans = mark
+        ? wholeLink(state.doc, pos, mark).spans
+        : [{ from: pos, to: pos + node.nodeSize }];
+    return applyLinks(state, spans, attrs);
 }

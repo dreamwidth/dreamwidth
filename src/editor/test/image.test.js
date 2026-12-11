@@ -298,3 +298,47 @@ test("a dialog without alignment and spacing fields leaves them on the image", a
         }
     });
 });
+
+// The entry form's dialog edits the link around an image too.
+test("an image's link and target change without losing the link's other attributes", async () => {
+    let edit;
+    const open = (view) => {
+        select(view, imagePositions(view)[0]);
+        toolbarImage();
+    };
+    const apply = (changes) => edit.apply(Object.assign({}, edit.values, changes));
+    const html =
+        '<p><a href="https://example.com/page" rel="me">text ' +
+        '<img src="https://example.com/a.png"></a></p>';
+    await withEditor(
+        html,
+        (view) => {
+            open(view);
+            apply({ target: "_blank" });
+            assert.equal(
+                normalized(getHTML("image-test")),
+                normalized(html.replace('rel="me"', 'rel="me" target="_blank"')),
+                "the whole link changes, and stays one link"
+            );
+
+            open(view);
+            assert.equal(edit.values.target, "_blank");
+            apply({ href: "" });
+            assert.equal(
+                normalized(getHTML("image-test")),
+                normalized('<p>text <img src="https://example.com/a.png"></p>')
+            );
+
+            open(view);
+            apply({ href: "https://example.com/new", target: "mine", alt: "a" });
+            assert.equal(
+                normalized(getHTML("image-test")),
+                normalized(
+                    '<p>text <a href="https://example.com/new" target="mine">' +
+                        '<img src="https://example.com/a.png" alt="a"></a></p>'
+                )
+            );
+        },
+        { onImage: (opened) => (edit = opened) }
+    );
+});

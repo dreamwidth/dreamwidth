@@ -156,55 +156,84 @@ postFormInitData.journalBases[[% journal.user | js %]] = [% journal.journal_base
                 <h2 data-edit-text="[% dw.ml('.image.edit') | html %]">[% dw.ml('.image.open') %]</h2>
                 <div class="row"><div class="columns">
                     <label for="entry-image-url">[% dw.ml('.insertimage.url') %]</label>
-                    <input id="entry-image-url" type="text" inputmode="url">
-                    <small class="image-insert-note">[% dw.ml('.insertimage.example') %]: http://www.example.com/some-picture.jpg</small>
+                    <input id="entry-image-url" type="text" inputmode="url" placeholder="http://www.example.com/some-picture.jpg">
                 </div></div>
                 <div class="row"><div class="columns">
                     <label for="entry-image-alt">[% dw.ml('.insertimage.alt.label') %]</label>
                     <input id="entry-image-alt" type="text">
                     <small class="image-insert-note">[% dw.ml('.insertimage.alt.body') %] [% image_alt_faq %].</small>
                 </div></div>
-                <div class="row">
-                    <div class="columns small-6">
-                        <label for="entry-image-width">[% dw.ml('.rte.image.width') %]</label>
-                        <input id="entry-image-width" type="text" inputmode="numeric" aria-describedby="entry-image-size-note"
-                            data-invalid-text="[% dw.ml('.rte.image.size.invalid') | html %]">
-                    </div>
-                    <div class="columns small-6">
-                        <label for="entry-image-height">[% dw.ml('.rte.image.height') %]</label>
-                        <input id="entry-image-height" type="text" inputmode="numeric" aria-describedby="entry-image-size-note">
-                    </div>
-                    <div class="columns">
-                        <small class="image-insert-note" id="entry-image-size-note">[% dw.ml('.rte.image.size.hint') %]</small>
-                    </div>
-                </div>
-                <div class="row">
-                    <div class="columns">
-                        <label for="entry-image-align">[% dw.ml('.rte.image.align') %]</label>
-                        <select id="entry-image-align">
-                            <option value="">[% dw.ml('.rte.image.align.default') %]</option>
-                            <option value="left">[% dw.ml('.rte.image.align.left') %]</option>
-                            <option value="right">[% dw.ml('.rte.image.align.right') %]</option>
-                            <option value="top">[% dw.ml('.rte.image.align.top') %]</option>
-                            <option value="middle">[% dw.ml('.rte.image.align.middle') %]</option>
-                            <option value="bottom">[% dw.ml('.rte.image.align.bottom') %]</option>
-                        </select>
-                    </div>
-                    <div class="columns small-6">
-                        <label for="entry-image-hspace">[% dw.ml('.rte.image.hspace') %]</label>
-                        <input id="entry-image-hspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
-                    </div>
-                    <div class="columns small-6">
-                        <label for="entry-image-vspace">[% dw.ml('.rte.image.vspace') %]</label>
-                        <input id="entry-image-vspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
-                    </div>
-                    <div class="columns">
-                        <small class="image-insert-note" id="entry-image-space-note">[% dw.ml('.rte.image.space.hint') %]</small>
-                    </div>
-                </div>
                 <div class="row"><div class="columns image-insert-actions">
                     <button type="button" class="button" data-image-insert-confirm data-edit-text="[% dw.ml('.image.save') | html %]">[% dw.ml('.image.insert') %]</button>
                     <button type="button" class="button secondary" data-image-insert-cancel>[% dw.ml('.image.cancel') %]</button>
+                </div></div>
+                <div class="row"><div class="columns">
+                    <details id="entry-image-layout-options">
+                        <summary>[% dw.ml('.rte.image.layout') %]</summary>
+                        <div class="row">
+                            <div class="columns small-6">
+                                <label for="entry-image-width">[% dw.ml('.rte.image.width') %]</label>
+                                <input id="entry-image-width" type="text" inputmode="numeric" aria-describedby="entry-image-size-note"
+                                    data-invalid-text="[% dw.ml('.rte.image.size.invalid') | html %]">
+                            </div>
+                            <div class="columns small-6">
+                                <label for="entry-image-height">[% dw.ml('.rte.image.height') %]</label>
+                                <input id="entry-image-height" type="text" inputmode="numeric" aria-describedby="entry-image-size-note">
+                            </div>
+                            <div class="columns">
+                                <small class="image-insert-note" id="entry-image-size-note">[% dw.ml('.rte.image.size.hint') %]</small>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="columns">
+                                <label for="entry-image-align">[% dw.ml('.rte.image.align') %]</label>
+                                <select id="entry-image-align">
+                                    <option value="">[% dw.ml('.rte.image.align.default') %]</option>
+                                    <option value="left">[% dw.ml('.rte.image.align.left') %]</option>
+                                    <option value="right">[% dw.ml('.rte.image.align.right') %]</option>
+                                    <option value="top">[% dw.ml('.rte.image.align.top') %]</option>
+                                    <option value="middle">[% dw.ml('.rte.image.align.middle') %]</option>
+                                    <option value="bottom">[% dw.ml('.rte.image.align.bottom') %]</option>
+                                </select>
+                            </div>
+                            <div class="columns small-6">
+                                <label for="entry-image-hspace">[% dw.ml('.rte.image.hspace') %]</label>
+                                <input id="entry-image-hspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+                            </div>
+                            <div class="columns small-6">
+                                <label for="entry-image-vspace">[% dw.ml('.rte.image.vspace') %]</label>
+                                <input id="entry-image-vspace" type="text" inputmode="numeric" aria-describedby="entry-image-space-note">
+                            </div>
+                            <div class="columns">
+                                <small class="image-insert-note" id="entry-image-space-note">[% dw.ml('.rte.image.space.hint') %]</small>
+                            </div>
+                        </div>
+                    </details>
+                    <details id="entry-image-link-options">
+                        <summary>[% dw.ml('.rte.image.linking') %]</summary>
+                        <div class="row">
+                            <div class="columns">
+                                <label for="entry-image-link">[% dw.ml('.rte.image.link') %]</label>
+                                <input id="entry-image-link" type="text" inputmode="url">
+                            </div>
+                            <div class="columns">
+                                <label for="entry-image-target">[% dw.ml('.rte.image.target') %]</label>
+                                <select id="entry-image-target" aria-describedby="entry-image-target-note">
+                                    <option value="">[% dw.ml('.rte.image.target.default') %]</option>
+                                    <option value="_blank">[% dw.ml('.rte.image.target.blank') %]</option>
+                                    <option value="_self">[% dw.ml('.rte.image.target.self') %]</option>
+                                    <option value="_parent">[% dw.ml('.rte.image.target.parent') %]</option>
+                                    <option value="_top">[% dw.ml('.rte.image.target.top') %]</option>
+                                    <option value="other">[% dw.ml('.rte.image.target.other') %]</option>
+                                </select>
+                                <small class="image-insert-note" id="entry-image-target-note">[% dw.ml('.rte.image.target.hint') %]</small>
+                            </div>
+                            <div class="columns">
+                                <label for="entry-image-target-other">[% dw.ml('.rte.image.target.name') %]</label>
+                                <input id="entry-image-target-other" type="text">
+                            </div>
+                        </div>
+                    </details>
                 </div></div>
                 [%- END -%]
                 <small id="draftstatus" type="text" disabled="disabled" name="draftstatus" role="status" aria-live="polite"></small>

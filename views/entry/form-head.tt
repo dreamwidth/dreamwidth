@@ -40,6 +40,7 @@ the same terms as Perl itself.  For a copy of the license, please reference
     # page-specific
     "js/pages/entry/new.js"
     "js/pages/entry/image-insert.js"
+    "stc/entry-image-insert.css"
 
     # rich text editor (rte1). drafts.js is listed before editor.js so a
     # restored draft has set the format select and textarea before the editor

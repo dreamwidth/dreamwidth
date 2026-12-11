@@ -13,6 +13,8 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 import { NodeSelection } from "prosemirror-state";
+import { linkNode } from "./link.js";
+import { newLinkIdentity } from "./schema.js";
 
 const PIXELS = /^0*[1-9]\d*$/;
 
@@ -27,19 +29,41 @@ function fieldValue(value) {
         .trim();
 }
 
+// The attributes of a link to href, opening in target, keeping whatever else
+// the link it replaces (if any) had.
+function linkAttrs(href, target, link) {
+    const extra = Object.assign({}, link && link.attrs.extra);
+    if (target) extra.target = target;
+    else delete extra.target;
+    return { href: href, extra: Object.keys(extra).length ? extra : null };
+}
+
 // A blank width or height is left off, so the browser sizes that side.
 export function newImage(schema, values) {
     const extra = {};
     LAYOUT.forEach((name) => {
         if (values[name]) extra[name] = values[name];
     });
-    return schema.nodes.image.create({
-        src: values.src,
-        alt: values.alt || "",
-        width: values.width || null,
-        height: values.height || null,
-        extra: Object.keys(extra).length ? extra : null,
-    });
+    const marks = values.href
+        ? [
+              schema.marks.link.create(
+                  Object.assign(linkAttrs(values.href, values.target), {
+                      identity: newLinkIdentity(),
+                  })
+              ),
+          ]
+        : null;
+    return schema.nodes.image.create(
+        {
+            src: values.src,
+            alt: values.alt || "",
+            width: values.width || null,
+            height: values.height || null,
+            extra: Object.keys(extra).length ? extra : null,
+        },
+        null,
+        marks
+    );
 }
 
 export function imageSelected(state) {
@@ -49,7 +73,7 @@ export function imageSelected(state) {
 
 // An edit of the selected image, for a dialog: the values to show, and apply(),
 // which writes back only the fields that now differ from them. Everything else
-// about the image (title, style, the link around it) stays as it was.
+// about the image and the link around it (title, style, ...) stays as it was.
 export function imageEdit(view) {
     const pos = view.state.selection.from;
     const node = view.state.selection.node;
@@ -60,6 +84,9 @@ export function imageEdit(view) {
     LAYOUT.forEach((name) => {
         values[name] = fieldValue(node.attrs.extra && node.attrs.extra[name]);
     });
+    const link = view.state.schema.marks.link.isInSet(node.marks);
+    values.href = fieldValue(link && link.attrs.href);
+    values.target = fieldValue(link && link.attrs.extra && link.attrs.extra.target);
 
     return {
         values: values,
@@ -69,7 +96,7 @@ export function imageEdit(view) {
 
             const attrs = Object.assign({}, node.attrs);
             let changed = false;
-            Object.keys(values).forEach((name) => {
+            ["src", "alt", "width", "height"].concat(LAYOUT).forEach((name) => {
                 // A dialog without this field leaves it alone.
                 if (entered[name] === undefined) return;
                 const value = fieldValue(entered[name]);
@@ -84,8 +111,20 @@ export function imageEdit(view) {
                 else delete extra[name];
                 attrs.extra = Object.keys(extra).length ? extra : null;
             });
-            if (changed) {
-                const tr = view.state.tr.setNodeMarkup(pos, null, attrs);
+            let tr = view.state.tr;
+            if (entered.href !== undefined) {
+                const href = fieldValue(entered.href);
+                const target = fieldValue(entered.target);
+                const relinked = href !== values.href;
+                if (relinked || (href && target !== values.target)) {
+                    // An address left as shown is kept exactly as it was.
+                    const to = relinked ? href : link.attrs.href;
+                    tr = linkNode(view.state, pos, href ? linkAttrs(to, target, link) : false);
+                }
+            }
+            // This keeps the marks just set on the image.
+            if (changed) tr.setNodeMarkup(pos, null, attrs);
+            if (tr.docChanged) {
                 tr.setSelection(NodeSelection.create(tr.doc, pos));
                 view.dispatch(tr.scrollIntoView());
             }
