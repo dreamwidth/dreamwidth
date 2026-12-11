@@ -5,6 +5,11 @@ update-workflows.py
 Generate GitHub Actions workflow files for worker deployment.
 Worker definitions are loaded from config/workers.json (single source of truth).
 
+Most workers run the shared worker image. A worker with an "image" key runs
+that image instead (its own entrypoint; it still mounts /etc-workers at
+/dw/etc) and is deployed with a digest of that image; it is left out of
+"ALL WORKERS (*)", which takes a worker image digest.
+
 Authors:
     Mark Smith <mark@dreamwidth.org>
 
@@ -34,6 +39,19 @@ worker_names = sorted(workers.keys())
 print(f"Loaded {len(workers)} workers from {config_file}")
 
 
+def deploy_condition(name):
+    """The `if:` for a worker's deploy steps. Workers with their own image
+    aren't part of ALL WORKERS, whose digest is a worker image digest."""
+    if "image" in workers[name]:
+        return f"github.event.inputs.service == '{name}'"
+    return f"github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == '{name}'"
+
+
+def image_base(name):
+    """The image the deploy digest refers to."""
+    return workers[name].get("image", "${{ env.IMAGE_BASE }}")
+
+
 def generate_workflow(image_name, workflow_name):
     """Generate a worker deploy workflow file."""
 
@@ -48,13 +66,13 @@ def generate_workflow(image_name, workflow_name):
     for name in worker_names:
         render_steps.append(f"""
       - name: ({name}) Render Amazon ECS task definition
-        if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == '{name}'
+        if: {deploy_condition(name)}
         id: render-worker-container-{name}
         uses: aws-actions/amazon-ecs-render-task-definition@v1
         with:
           task-definition: ".github/workflows/tasks/worker-{name}-service.json"
           container-name: ${{{{ env.CONTAINER_NAME }}}}
-          image: "${{{{ env.IMAGE_BASE }}}}@${{{{ github.event.inputs.tag }}}}"
+          image: "{image_base(name)}@${{{{ github.event.inputs.tag }}}}"
 """)
 
     # Build deploy steps
@@ -62,7 +80,7 @@ def generate_workflow(image_name, workflow_name):
     for name in worker_names:
         deploy_steps.append(f"""
       - name: ({name}) Deploy to Amazon ECS service
-        if: github.event.inputs.service == 'ALL WORKERS (*)' || github.event.inputs.service == '{name}'
+        if: {deploy_condition(name)}
         uses: aws-actions/amazon-ecs-deploy-task-definition@v1
         with:
           task-definition: ${{{{ steps.render-worker-container-{name}.outputs.task-definition }}}}
@@ -172,6 +190,60 @@ def generate_task_definition(name, worker):
             }
         })
 
+    if "image" in worker:
+        # Runs its own image with its own entrypoint and user, so no worker
+        # startup script; it mounts the worker config like every worker.
+        app_container = {
+            "name": "worker",
+            "image": f"{worker['image']}:latest",
+            "cpu": 0,
+            "portMappings": [],
+            "essential": True,
+            "environment": [],
+            "mountPoints": worker_mount_points,
+            "volumesFrom": [],
+            "linuxParameters": {
+                "initProcessEnabled": True
+            },
+        }
+    else:
+        app_container = {
+            "name": "worker",
+            "image": "ghcr.io/dreamwidth/worker:latest",
+            "cpu": 0,
+            "portMappings": [],
+            "essential": True,
+            "command": [
+                "bash",
+                "/opt/startup-prod.sh",
+                f"bin/worker/{name}",
+                "-v"
+            ],
+            "environment": [],
+            "mountPoints": worker_mount_points,
+            "volumesFrom": [],
+            "linuxParameters": {
+                "initProcessEnabled": True
+            },
+        }
+
+    app_container["logConfiguration"] = {
+        "logDriver": "awsfirelens",
+        "options": {
+            "Name": "loki",
+            "host": "logs-prod-042.grafana.net",
+            "port": "443",
+            "tls": "on",
+            "tls.verify": "on",
+            "http_user": "${LOKI_USER}",
+            "http_passwd": "${LOKI_PASSWORD}",
+            "labels": "source=dreamwidth,service=" + name,
+            "label_keys": "$container_name,$ecs_task_arn",
+            "remove_keys": "container_id,ecs_task_definition,ecs_cluster",
+            "line_format": "key_value"
+        }
+    }
+
     task = {
         "containerDefinitions": [
             # Fluent Bit log router — ships worker logs directly to Grafana
@@ -212,42 +284,8 @@ def generate_task_definition(name, worker):
                 "volumesFrom": [],
                 "systemControls": []
             },
-            # The actual worker container
-            {
-                "name": "worker",
-                "image": "ghcr.io/dreamwidth/worker:latest",
-                "cpu": 0,
-                "portMappings": [],
-                "essential": True,
-                "command": [
-                    "bash",
-                    "/opt/startup-prod.sh",
-                    f"bin/worker/{name}",
-                    "-v"
-                ],
-                "environment": [],
-                "mountPoints": worker_mount_points,
-                "volumesFrom": [],
-                "linuxParameters": {
-                    "initProcessEnabled": True
-                },
-                "logConfiguration": {
-                    "logDriver": "awsfirelens",
-                    "options": {
-                        "Name": "loki",
-                        "host": "logs-prod-042.grafana.net",
-                        "port": "443",
-                        "tls": "on",
-                        "tls.verify": "on",
-                        "http_user": "${LOKI_USER}",
-                        "http_passwd": "${LOKI_PASSWORD}",
-                        "labels": "source=dreamwidth,service=" + name,
-                        "label_keys": "$container_name,$ecs_task_arn",
-                        "remove_keys": "container_id,ecs_task_definition,ecs_cluster",
-                        "line_format": "key_value"
-                    }
-                }
-            }
+            # The worker container
+            app_container
         ],
         "family": f"worker-{name}",
         "taskRoleArn": f"arn:aws:iam::{account_id}:role/{worker.get('task_role', 'dreamwidth-ecsTaskRole')}",
@@ -258,7 +296,6 @@ def generate_task_definition(name, worker):
         "cpu": str(cpu),
         "memory": str(memory)
     }
-
     return json.dumps(task, indent=4)
 
 

@@ -308,7 +308,23 @@ func runDeployCategory(args []string) {
 		os.Exit(1)
 	}
 	byCat := workers.WorkersByCategory()
-	names := byCat[category]
+	// One worker image digest for the whole category: workers with their own
+	// image (workers.json "image") are deployed one at a time with `deploy`.
+	var names, ownImage []string
+	for _, name := range byCat[category] {
+		if workers.Workers[name].Image != "" {
+			ownImage = append(ownImage, name)
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(ownImage) > 0 {
+		fmt.Fprintf(os.Stderr, "Skipping %s: own image, deploy with `dwtool deploy`\n", strings.Join(ownImage, ", "))
+	}
+	if len(names) == 0 && len(ownImage) > 0 {
+		fmt.Fprintf(os.Stderr, "Error: no workers in category %q use the shared worker image\n", category)
+		os.Exit(1)
+	}
 	if len(names) == 0 {
 		var cats []string
 		for c := range byCat {

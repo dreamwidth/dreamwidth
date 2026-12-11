@@ -222,11 +222,11 @@ func skeletonServices(workers *config.WorkersConfig) []model.Service {
 	for _, ws := range config.WebServices() {
 		name := ws.Name + "-service"
 		services = append(services, model.Service{
-			Name:      name,
-			Group:     "web",
-			Workflow:  ws.Workflow,
+			Name:        name,
+			Group:       "web",
+			Workflow:    ws.Workflow,
 			WorkflowSvc: ws.WorkflowSvc,
-			ImageBase: ws.ImageBase,
+			ImageBase:   ws.ImageBase,
 		})
 	}
 
@@ -238,14 +238,28 @@ func skeletonServices(workers *config.WorkersConfig) []model.Service {
 
 	// Workers from workers.json
 	if workers != nil {
-		for name := range workers.Workers {
+		for name, def := range workers.Workers {
 			svcName := "worker-" + name + "-service"
+			if def.Image != "" {
+				// Deploys only digests of its own image.
+				services = append(services, model.Service{
+					Name:        svcName,
+					Group:       "worker",
+					Workflow:    config.WorkflowWorker22,
+					WorkflowSvc: name,
+					ImageBase:   def.Image,
+					DeployTargets: []model.DeployTarget{
+						{Label: "image", Workflow: config.WorkflowWorker22, WorkflowSvc: name, ImageBase: def.Image},
+					},
+				})
+				continue
+			}
 			services = append(services, model.Service{
-				Name:      svcName,
-				Group:     "worker",
-				Workflow:  config.WorkflowWorker,
+				Name:        svcName,
+				Group:       "worker",
+				Workflow:    config.WorkflowWorker,
 				WorkflowSvc: name,
-				ImageBase: config.ImageBaseWorker,
+				ImageBase:   config.ImageBaseWorker,
 			})
 		}
 	}
@@ -890,7 +904,19 @@ func (a App) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.message = "Could not determine worker category"
 			return a, nil
 		}
-		return a.startCategoryDeploy(categoryName, categorySvcs)
+		// A category deploy sends one worker image digest; workers with their
+		// own image (workers.json "image") are deployed one at a time.
+		var sharedImage []model.Service
+		for _, s := range categorySvcs {
+			if config.WorkerImage(s.WorkflowSvc) == "" {
+				sharedImage = append(sharedImage, s)
+			}
+		}
+		if len(sharedImage) == 0 {
+			a.message = "Workers in this category run their own image; deploy them one at a time"
+			return a, nil
+		}
+		return a.startCategoryDeploy(categoryName, sharedImage)
 
 	case key.Matches(msg, keys.Logs):
 		svc := a.selectedService()
