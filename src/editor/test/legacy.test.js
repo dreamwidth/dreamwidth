@@ -57,15 +57,25 @@ test("a title in a div or centered list can be edited, keeping everything else",
     });
 });
 
-test("formatting around blocks moves onto them, under their own", () => {
+test("formatting around a block moves onto it, under its own", () => {
     const saved = editTitle(
-        '<font color="red" size="2"><div style="color: blue;">' +
-            LINKS +
-            "</div><p>end</p></font>"
+        '<font color="red" size="2"><div style="color: blue;">' + LINKS + "</div></font>"
     );
     assert.match(saved, /<div style="font-size: small; color: blue;">/);
-    assert.match(saved, /<p style="color: red; font-size: small;">end<\/p>/);
     assert.doesNotMatch(saved, /<font/);
+});
+
+test("formatting around several blocks is written once, however long the list", () => {
+    const items = "<p>b</p>".repeat(50);
+    [
+        "<b><p>One</p>" + items + "</b>",
+        '<font face="Georgia"><p>One</p><br>' + items + "</font>",
+        '<i><cut text="More"><p>One</p>' + items + "</cut></i>",
+    ].forEach((html) => {
+        const saved = editTitle(html);
+        assert.equal((saved.match(/style=/g) || []).length, 1, html);
+        assert.equal(roundTrip(saved), saved, "reopens the same");
+    });
 });
 
 test("formatting that can't move without changing the look stays literal", () => {
@@ -73,6 +83,13 @@ test("formatting that can't move without changing the look stays literal", () =>
         '<span style="font-size: 150%;"><p style="font-size: 2em;">a</p></span>',
         '<font color="red"><h2>a</h2></font>',
         '<span style="background-color: red;"><p>a</p></span>',
+        // White to <font>, but nothing as CSS.
+        '<font color="FFFFFF"><p>a</p><p>b</p></font>',
+        '<font color="FFFFFF"><p>a</p></font>',
+        // A <div> in its place would break the line after "x".
+        "x<b>y<p>a</p><p>b</p></b>",
+        // One <div> couldn't be edited here, and a style per block adds up.
+        "<blockquote><b>t<br><p>a</p><p>b</p></b></blockquote>",
         '<font color="red"><div style="white-space: pre-wrap;">a\n  b</div></font>',
         '<div>a <div style="display: inline;">b</div> c</div>',
         '<div>a <div class="display_none">b</div> c</div>',
@@ -130,6 +147,12 @@ test("converting keeps a named anchor with nothing to see", () => {
 test("a blank anchor in a line of loose text stays in that line", () => {
     const html = 'left<a name="top" href="#top"> </a>right';
     assert.equal(roundTrip(html), "<p>" + html + "</p>");
+});
+
+test("converting a table inside a link links the text in its cells", () => {
+    const view = convert('<a href="/all"><table><tbody><tr><td>One</td></tr></tbody></table></a>');
+    assert.deepEqual(snippets(view.state.doc), []);
+    assert.match(exportHTML(schema, view.state.doc), /<td><a href="\/all">One<\/a><\/td>/);
 });
 
 test("converting leaves embeds, and tables hiding rows behind a cut, as snippets", () => {

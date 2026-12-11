@@ -62,7 +62,7 @@ import {
     ALIGNMENTS,
     ATTR_NAME,
     BLOCK_STYLE_PROPS,
-    FORMAT_PROPS,
+    WRAPPER_PROPS,
     TEXT_STYLE_PROPS,
 } from "./style.js";
 
@@ -1027,7 +1027,7 @@ const HIDING_CLASS =
 
 function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
-    if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "style") return !appliesOnly(a.value, WRAPPER_PROPS);
     if (a.name == "dir") return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
         return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
@@ -1215,9 +1215,10 @@ function flattenFontSizes(el) {
 //
 // Old editors put <font>, <b> and styled <span>s around whole paragraphs and
 // lists, which has no model. The blocks only inherit from such a wrapper, so
-// its formatting can be written in each block's own style instead (where the
-// block's own declarations still win), and any lines between the blocks keep a
-// copy of the wrapper. It looks the same, and can be edited.
+// it looks the same, and can be edited, with the formatting moved: onto one
+// block's own style (where its own declarations still win), or for several
+// blocks onto one <div> around them all, so that a long list doesn't repeat it
+// in every item. Lines beside a single block keep a copy of the wrapper.
 
 const FONT_SIZES = [
     "x-small",
@@ -1258,7 +1259,10 @@ function wrapperFormat(el) {
             decls.push(["font-size", FONT_SIZES[value - 1]]);
         else return null;
     }
-    return decls;
+    // <font> reads some values CSS doesn't (color="FFFFFF" is white); written
+    // as a style those would be lost.
+    const asCSS = ([prop, value]) => appliedStyle(prop + ": " + value).length > 0;
+    return decls.every(asCSS) ? decls : null;
 }
 
 function isCutTag(node) {
@@ -1315,12 +1319,49 @@ function handDown(parent, wrapper, decls) {
     endRun();
 }
 
+// How many blocks handDown would write into.
+function blocksUnder(parent) {
+    return Array.from(parent.children).reduce(
+        (n, child) => n + (isCutTag(child) ? blocksUnder(child) : isBlockish(child) ? 1 : 0),
+        0
+    );
+}
+
+// Whether a <div> in the wrapper's place breaks no line the wrapper didn't: at
+// each end there is a break already, inside it or out.
+function fitsDiv(el) {
+    const isBlock = (n) => n.nodeType == 1 && isBlockish(n) && !isCutTag(n);
+    return ["previousSibling", "nextSibling"].every((side) => {
+        let outside = el[side];
+        while (outside && isSpace(outside)) outside = outside[side];
+        if (!outside || outside.localName == "br" || isBlock(outside)) return true;
+        const before = side == "previousSibling";
+        let inside = before ? el.firstChild : el.lastChild;
+        while (inside && isSpace(inside)) inside = inside[before ? "nextSibling" : "previousSibling"];
+        return !!inside && isBlock(inside);
+    });
+}
+
 // Innermost first, so a wrapper in a wrapper hands down in turn.
 function pushWrappers(el) {
     Array.from(el.children).forEach(pushWrappers);
     const decls = wrapperFormat(el);
     if (!decls || !hasBlockDescendant(el) || !canHandDown(el, decls) || keepsWhitespace(el))
         return;
+    if (blocksUnder(el) > 1) {
+        if (!fitsDiv(el)) return;
+        const box = el.ownerDocument.createElement("div");
+        box.setAttribute("style", formatStyle(decls));
+        while (el.firstChild) box.appendChild(el.firstChild);
+        el.replaceWith(box);
+        // Lines among the blocks need a mixed wrapper, which only some places
+        // allow. Elsewhere the markup stays as it was.
+        if (classifyBlock(box) == "raw" && !isMixedWrapper(box)) {
+            while (box.firstChild) el.appendChild(box.firstChild);
+            box.replaceWith(el);
+        }
+        return;
+    }
     handDown(el, el, decls);
     while (el.firstChild) el.before(el.firstChild);
     el.remove();
@@ -1370,7 +1411,13 @@ export function asBlocks(source) {
 function linkInside(parent, link) {
     let run = null;
     Array.from(parent.childNodes).forEach((node) => {
-        if (node.nodeType == 1 && (isBlockish(node) || hasBlockDescendant(node))) {
+        const holds =
+            node.nodeType == 1 &&
+            (isBlockish(node) ||
+                hasBlockDescendant(node) ||
+                PARTS.test(node.localName) ||
+                /^t[dh]$/.test(node.localName));
+        if (holds) {
             run = null;
             linkInside(node, link);
         } else if (run || !isSpace(node)) {

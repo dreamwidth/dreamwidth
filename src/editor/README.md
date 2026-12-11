@@ -84,11 +84,13 @@ absolute sizes (`medium`, `12px`, ...) are moved, and not past a block that has
 no editable form or sets a relative size. Nothing is moved in a top-level element
 with images other than username icons, so opening one doesn't fetch them.
 
-A `<font>`, `<b>`, `<i>` or `<span>` of inherited text styles around blocks hands
-that formatting to each block's own `style`, where the block's own declarations
-still win; lines between the blocks keep a copy of the wrapper. It stays literal
-around headings, `<pre>`, tables, a block with a relative size of its own, or
-images.
+A `<font>`, `<b>`, `<i>` or `<span>` of inherited text styles around blocks has
+that formatting moved: onto a single block's own `style`, where the block's own
+declarations still win (lines beside it keep a copy of the wrapper), or for
+several blocks onto one `<div>` around them, so it isn't repeated per block. It
+stays literal around headings, `<pre>`, tables, a block with a relative size of
+its own, or images, and where such a `<div>` would break a line or couldn't be
+opened as rich text (lines among the blocks, below the top level).
 
 A top-level `<div>` or `<center>` mixing lines of text with simple blocks (lists,
 rules, quotes, paragraphs, plain `<div>`s) and cuts opens as rich text, as does a

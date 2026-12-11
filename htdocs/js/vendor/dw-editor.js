@@ -14082,6 +14082,7 @@ var DWEditor = (() => {
   };
   var BLOCK_STYLE_PROPS = ["text-align", "margin-left"];
   var FORMAT_PROPS = [...Object.keys(TEXT_STYLE_PROPS), ...BLOCK_STYLE_PROPS];
+  var WRAPPER_PROPS = [...FORMAT_PROPS, "font-family", "font-weight", "font-style"];
   function appliedStyle(text) {
     const inert = document.createElement("template").content.ownerDocument;
     const probe = inert.createElement("div");
@@ -14108,7 +14109,7 @@ var DWEditor = (() => {
   }
   function wrapperStyle(extra) {
     const decls = appliedStyle(extra && extra.style).filter(
-      ([prop]) => FORMAT_PROPS.includes(prop)
+      ([prop]) => WRAPPER_PROPS.includes(prop)
     );
     if (!extra || getStyleProp(decls, "text-align")) return decls;
     const align = String(extra.align || "").toLowerCase();
@@ -15458,7 +15459,7 @@ var DWEditor = (() => {
   var HIDING_CLASS = /^(?:hide|invisible|display_none|ljhidden|ui-helper-hidden|reveal-modal(?:-bg)?|inactive-component|show-on-focus)$|^(?:hide|hidden|show|visible)-for-/;
   function refusedInWrapper(a) {
     if (NOT_IN_WRAPPER.test(a.name) || !safeForView(a.value)) return true;
-    if (a.name == "style") return !appliesOnly(a.value, FORMAT_PROPS);
+    if (a.name == "style") return !appliesOnly(a.value, WRAPPER_PROPS);
     if (a.name == "dir") return !wrapperDirection({ dir: a.value });
     if (a.name == "class")
       return a.value.split(/[ \t\n\f\r]+/).some((name) => HIDING_CLASS.test(name));
@@ -15621,7 +15622,8 @@ var DWEditor = (() => {
         decls.push(["font-size", FONT_SIZES[value - 1]]);
       else return null;
     }
-    return decls;
+    const asCSS = ([prop, value]) => appliedStyle(prop + ": " + value).length > 0;
+    return decls.every(asCSS) ? decls : null;
   }
   function isCutTag(node) {
     return node.localName == "cut" || node.localName == "lj-cut";
@@ -15667,11 +15669,41 @@ var DWEditor = (() => {
     });
     endRun();
   }
+  function blocksUnder(parent) {
+    return Array.from(parent.children).reduce(
+      (n, child) => n + (isCutTag(child) ? blocksUnder(child) : isBlockish(child) ? 1 : 0),
+      0
+    );
+  }
+  function fitsDiv(el) {
+    const isBlock = (n) => n.nodeType == 1 && isBlockish(n) && !isCutTag(n);
+    return ["previousSibling", "nextSibling"].every((side) => {
+      let outside = el[side];
+      while (outside && isSpace(outside)) outside = outside[side];
+      if (!outside || outside.localName == "br" || isBlock(outside)) return true;
+      const before = side == "previousSibling";
+      let inside = before ? el.firstChild : el.lastChild;
+      while (inside && isSpace(inside)) inside = inside[before ? "nextSibling" : "previousSibling"];
+      return !!inside && isBlock(inside);
+    });
+  }
   function pushWrappers(el) {
     Array.from(el.children).forEach(pushWrappers);
     const decls = wrapperFormat(el);
     if (!decls || !hasBlockDescendant(el) || !canHandDown(el, decls) || keepsWhitespace(el))
       return;
+    if (blocksUnder(el) > 1) {
+      if (!fitsDiv(el)) return;
+      const box = el.ownerDocument.createElement("div");
+      box.setAttribute("style", formatStyle(decls));
+      while (el.firstChild) box.appendChild(el.firstChild);
+      el.replaceWith(box);
+      if (classifyBlock(box) == "raw" && !isMixedWrapper(box)) {
+        while (box.firstChild) el.appendChild(box.firstChild);
+        box.replaceWith(el);
+      }
+      return;
+    }
     handDown(el, el, decls);
     while (el.firstChild) el.before(el.firstChild);
     el.remove();
@@ -15707,7 +15739,8 @@ var DWEditor = (() => {
   function linkInside(parent, link) {
     let run2 = null;
     Array.from(parent.childNodes).forEach((node) => {
-      if (node.nodeType == 1 && (isBlockish(node) || hasBlockDescendant(node))) {
+      const holds = node.nodeType == 1 && (isBlockish(node) || hasBlockDescendant(node) || PARTS.test(node.localName) || /^t[dh]$/.test(node.localName));
+      if (holds) {
         run2 = null;
         linkInside(node, link);
       } else if (run2 || !isSpace(node)) {
