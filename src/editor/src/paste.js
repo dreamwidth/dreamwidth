@@ -27,6 +27,7 @@ import { Slice } from "prosemirror-model";
 import { dropPoint } from "prosemirror-transform";
 import { importPastedHTML, rawBlockFromText } from "./serialize.js";
 import { extraWithStyle, styleOfExtra } from "./style.js";
+import { sizePastedImages } from "./image.js";
 import { filterPastedHTML, filterSlice, hasContent, isCommentProfile } from "./pastefilter.js";
 
 // Insert a literal-HTML block after the block holding the cursor (replacing it
@@ -420,12 +421,16 @@ export function pastePlugin(settings) {
                 return pasteIntoEmptyBlock(view, slice);
             },
 
-            transformPastedHTML(html) {
+            transformPastedHTML(source) {
+                // What was copied from the editor already has its images'
+                // sizes as the editor writes them.
+                const own = /data-pm-slice|data-dw-/.test(source);
+                const html = own ? source : sizePastedImages(source);
                 // Entries read pasted HTML as they read a saved entry, and have
                 // loose lines to keep the breaks of. What was copied from the
                 // editor is already in that form.
                 if (!comment()) {
-                    if (/data-pm-slice|data-dw-/.test(html)) return keepBareBreaks(html);
+                    if (own) return keepBareBreaks(html);
                     const imported = importPastedHTML(html);
                     shaped = imported !== html;
                     return keepBareBreaks(imported);

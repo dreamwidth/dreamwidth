@@ -342,3 +342,45 @@ test("an image's link and target change without losing the link's other attribut
         { onImage: (opened) => (edit = opened) }
     );
 });
+
+test("a pasted image keeps the size its inline style gives it", async () => {
+    // [pasted attributes, style, width and height the image ends up with]
+    const cases = [
+        ["", "width: 300px; height: 200.4px", "300", "200"],
+        ['width="1024" height="768"', "width: 300px; height: auto", "300", null],
+        ['width="1024" height="768"', "max-width: 500px", "500", null],
+        ['width="200" height="100"', "max-width: 500px", "200", "100"],
+        ["", "width: 100%; max-width: 500px", "500", null],
+        ['width="640"', "width: 50%", "640", null],
+        ['height="100"', "width: 300px", "300", "100"],
+        ["", "width: 500px; max-width: 100%", "500", null],
+    ];
+    await withEditor("", (view) => {
+        for (const [attrs, style, width, height] of cases) {
+            // On its own, and in a styled block, which is read as an entry is.
+            for (const [open, close] of [
+                ["", ""],
+                ['<div style="border: 1px solid">', "</div>"],
+            ]) {
+                const size = () => {
+                    const { node } = view.state.selection;
+                    return [node.attrs.width, node.attrs.height];
+                };
+                view.dispatch(view.state.tr.delete(0, view.state.doc.content.size));
+                view.pasteHTML(
+                    `${open}<img src="https://example.com/a.png" ${attrs} style="${style}">${close}`,
+                    {}
+                );
+                select(view, imagePositions(view)[0]);
+                assert.deepEqual(size(), [width, height], style);
+                // A size still in the style would override an edited one.
+                const out = getHTML("image-test");
+                if (!style.includes("width: 50%"))
+                    assert.doesNotMatch(out, /[" ](width|height):/, style);
+                // A styled block keeps the image fitting a narrow space.
+                if (open && style.includes("100%"))
+                    assert.match(out, /max-width: 100%/, style);
+            }
+        }
+    });
+});
