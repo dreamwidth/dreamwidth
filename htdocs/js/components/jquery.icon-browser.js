@@ -257,8 +257,13 @@ IconBrowser.prototype = {
             .show()
             .find(".th")
                 .addClass("active");
+        // compare values rather than building a selector: keywords may contain
+        // quotes, brackets, backslashes and other selector syntax
         $container
-            .find(".keyword[data-kw='" + iconBrowser.selectedKeyword + "']")
+            .find(".keyword")
+            .filter(function() {
+                return this.getAttribute("data-kw") === String(iconBrowser.selectedKeyword);
+            })
                 .closest("a").addClass("active");
     },
     updateOwner: function(e) {
