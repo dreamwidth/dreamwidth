@@ -279,7 +279,10 @@ mod tests {
         let (_, posted_headers, posted) = post_to(&store, "/v1/css/stylesheet", resolved).await;
         assert_eq!(body, posted);
         let text = std::str::from_utf8(&body).unwrap();
-        assert!(text.contains("2dppx"), "{text}");
+        assert!(
+            text.contains("https://cdn.example.net/styles/v2/g.png"),
+            "{text}"
+        );
         assert!(text.contains("#blur"), "{text}");
         assert!(!text.contains("javascript"), "{text}");
         for name in [

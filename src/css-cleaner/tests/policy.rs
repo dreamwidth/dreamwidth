@@ -151,72 +151,8 @@ fn recovers_from_invalid_css() {
 }
 
 #[test]
-fn recovery_keeps_the_declarations_around_an_invalid_one() {
-    // Each pair is a stylesheet with invalid parts and the same one without
-    // them: cleaning must give the same result for both.
-    for (invalid, valid) in [
-        (
-            ".entry { margin: 12px; *zoom: 1; color: red }",
-            ".entry { margin: 12px; color: red }",
-        ),
-        (
-            "p { margin: 0 !important; color: green; *zoom: 1 }",
-            "p { margin: 0 !important; color: green }",
-        ),
-        (
-            "p { margin: 1px; *zoom: 1; color: green !important; width 10px;
-                 border-color: red; zoom: 1 !ie; padding: 2px !important; *clear: both }",
-            "p { margin: 1px; color: green !important; border-color: red;
-                 padding: 2px !important }",
-        ),
-        // A name with no colon after it.
-        (
-            "p { margin: 0; color green; padding: 0 }",
-            "p { margin: 0; padding: 0 }",
-        ),
-        (
-            "@media screen { p { margin: 0; *zoom: 1; color: green } }",
-            "@media screen { p { margin: 0; color: green } }",
-        ),
-        (
-            "p { color: green; & a { margin: 0 !important; *zoom: 1; padding: 0 } }",
-            "p { color: green; & a { margin: 0 !important; padding: 0 } }",
-        ),
-        (
-            "p { color: green; @media screen { margin: 0; *zoom: 1; padding: 0 } }",
-            "p { color: green; @media screen { margin: 0; padding: 0 } }",
-        ),
-        // An error after a nested rule keeps what came before that rule.
-        (
-            "p { margin: 0; & a { color: red } *zoom: 1; padding: 0 }",
-            "p { margin: 0; & a { color: red } padding: 0 }",
-        ),
-    ] {
-        let expected = clean(valid);
-        assert!(expected.contains("margin"), "{valid}\n{expected}");
-        assert_eq!(clean(invalid), expected, "{invalid}");
-    }
-}
-
-#[test]
-fn recovery_keeps_valid_declarations_in_a_keyframe() {
-    let malformed =
-        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; *zoom: 1; opacity: .75 } }";
-    let valid =
-        "@keyframes grow { from { margin-left: 10px } to { margin-left: 32px; opacity: .75 } }";
-    let expected = clean(valid);
-    assert!(expected.contains("margin-left: 32px"), "{expected}");
-    assert!(expected.contains("opacity:"), "{expected}");
-    assert_eq!(clean(malformed), expected);
-}
-
-#[test]
-fn prints_compatible_resolution_units_in_media_queries_and_image_sets() {
-    let output = clean(
-        "@media (min-resolution: 1dppx) { p { color: green } }\n\
-         p { background-image: image-set(url(https://example.test/a.png) 2x) }",
-    );
-    assert!(output.contains("min-resolution: 1dppx"), "{output}");
+fn prints_image_set_resolution_units() {
+    let output = clean("p { background-image: image-set(url(https://example.test/a.png) 2x) }");
     assert!(
         output.contains("image-set(") && output.contains(" 2x)"),
         "{output}"
@@ -328,9 +264,7 @@ fn empty_and_fully_removed_declaration_lists_succeed_with_no_output() {
 
 #[test]
 fn revision_names_the_pinned_parser() {
-    let (_, parser) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
-    // `+dw.N` counts changes to the vendored copy of that release.
-    let (version, _) = parser.split_once("+dw.").unwrap();
+    let (_, version) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
     let manifest = include_str!("../../Cargo.toml");
     assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
 }

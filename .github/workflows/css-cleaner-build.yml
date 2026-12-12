@@ -9,7 +9,6 @@ on:
       - src/Cargo.lock
       - src/css-cleaner/**
       - src/fetch/**
-      - src/vendor/**
       - etc/docker/css-cleaner/Dockerfile
       - .dockerignore
       - .github/workflows/css-cleaner-build.yml

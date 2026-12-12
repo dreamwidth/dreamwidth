@@ -2,8 +2,6 @@
 [workspace]
 resolver = "2"
 members = ["css-cleaner", "fetch"]
-# A patched third-party crate, not one of ours. See vendor/lightningcss/DREAMWIDTH.md.
-exclude = ["vendor/lightningcss"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,8 +13,7 @@ publish = false
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 # Output is part of the cleaning policy, so the parser is pinned exactly. Change
-# this, or the patch to its vendored copy, together with ENGINE_REVISION and the
-# default revision in the Perl client.
+# this together with ENGINE_REVISION and the default revision in the Perl client.
 cssparser = "=0.37.0"
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
@@ -31,9 +28,6 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tower = { version = "0.5", features = ["util"] }
 url = "2.5"
 webpki-roots = "1"
-
-[patch.crates-io]
-lightningcss = { path = "vendor/lightningcss" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

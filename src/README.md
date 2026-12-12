@@ -276,15 +276,17 @@ service.
 
 ### Cleaning
 
-- Invalid rules and declarations are skipped by parser error recovery.
+- Parser error recovery can also drop valid declarations before an invalid
+  declaration in a style rule, or discard an entire keyframe step.
 - The cleaner checks literal URLs in declarations and recognized URL functions.
   It removes declarations with a literal URL the profile does not allow. For
   `@property`, `@font-feature-values` and `@font-palette-values`, it removes the
   whole rule. Values assembled through custom-property substitution are outside
   this check.
-- No browser targets are set and nothing is prefixed. The printer is told to
-  keep older forms of media ranges (`min-width`), media resolutions (`dppx`),
-  colors with alpha (`rgba()`) and gradient stops. Image sets still use `x`.
+- No browser targets are set and nothing is prefixed. The printer keeps older
+  forms of media ranges (`min-width`), colors with alpha (`rgba()`) and gradient
+  stops. It can print `dppx` resolution media queries with `x`, which Waterfox
+  Classic ignores. Image sets also use `x`.
 - Output is reserialized, not minified. Comments are dropped (except `/*!` ones
   at the top) and some values are written differently.
 - It does not look for script-capable properties or functions such as
@@ -627,8 +629,7 @@ The response body shows the service's output before the URL rewriting hook.
 Compare `X-DW-CSS-Profile-Revision` with the record's `rust.revision` to see
 whether the same revision handled both requests.
 
-When the filtering code, the Lightning CSS pin or the
-[patch to it](vendor/lightningcss/DREAMWIDTH.md) changes, update
+When the filtering code or the Lightning CSS pin changes, update
 `ENGINE_REVISION` in `css-cleaner/src/profile.rs`. After that, or a change to the
 shipped default profile, update `SHIPPED_DEFAULT_REVISION` in
 `css-cleaner/tests/profiles.rs` and `$DEFAULT_REVISION` in
