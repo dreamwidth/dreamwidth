@@ -646,6 +646,33 @@ The response body shows the service's output before the URL rewriting hook.
 Compare `X-DW-CSS-Profile-Revision` with the record's `rust.revision` to see
 whether the same revision handled both requests.
 
+### Reviewing shadow logs offline
+
+From the repository root, pass one or more files or pipe JSON Lines to stdin:
+
+```sh
+bin/dev/css-replay.pl css.jsonl.*
+bin/dev/css-replay.pl --service http://127.0.0.1:8190 < css.jsonl.1234
+```
+
+The report is JSON Lines, most frequent groups first. Each group shares the
+SHA-256 of the prepared bytes, operation, kind, requested profile and comparison
+result. It gives the count and earliest and latest Unix times across files.
+`originals` counts each combination of observed Rust profile, revision and
+output (SHA-256, empty, missing or failed). Add `--diff` to include the first
+available recorded `delta` per group, either a unified diff or a summary.
+**Keep that output private.** Diffs can include users' CSS and URLs.
+
+Only `--service` makes requests. It sends one item per group in batches to a
+local HTTP service on `127.0.0.1` or `[::1]`, using the recorded kind and
+requested profile, or the route default when omitted. It never fetches origins.
+Each original is compared with the new Rust output, profile and revision
+separately. A body change can reflect URL rewriting alone: the log includes
+the hook's effects and the service reply does not. Failed or missing originals
+have no body to compare. Malformed input or failed replay items give a nonzero
+exit status without discarding other results. The tool holds groups in memory,
+including one prepared input per group when replaying.
+
 When the filtering code or the Lightning CSS pin changes, update
 `ENGINE_REVISION` in `css-cleaner/src/profile.rs`. After that, or a change to the
 shipped default profile, update `SHIPPED_DEFAULT_REVISION` in
