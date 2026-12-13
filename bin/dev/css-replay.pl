@@ -52,8 +52,10 @@ sub add_record {
     my $record = $json->decode($line);
     my ( $operation, $kind, $profile, $time, $rust ) =
         @$record{qw(operation kind requested_profile time rust)};
-    my $result = $record->{comparison}{result};
-    my $input  = bytes( $record->{prepared_base64} );
+    my $result      = $record->{comparison}{result};
+    my $differences = $record->{comparison}{differences} // [];
+    die unless ref $differences eq 'ARRAY' && !grep { !label($_) } @$differences;
+    my $input = bytes( $record->{prepared_base64} );
     die unless defined $input && label($operation) && label($result);
     $kind //= 'stylesheet' if $operation eq 'extcss';
     die unless defined $kind && $kind =~ /\A(?:stylesheet|declarations)\z/;
@@ -99,6 +101,7 @@ sub add_record {
     $group->{first} = min( $group->{first}, 0 + $time );
     $group->{last}  = max( $group->{last}, 0 + $time );
     $group->{count}++;
+    $group->{difference_counts}{ join '+', sort @$differences }++ if @$differences;
     my $original = $group->{originals}{ $json->encode($variant) } //= $variant;
     $original->{count}++;
 

@@ -69,6 +69,34 @@ is_deeply(
 is( scalar keys %{ $group->{originals} }, 2, 'keeps both versions' );
 unlike( $codec->encode($group), qr/private|secret/, 'private URL and diff omitted' );
 
+# Identical bodies can still differ on the wire if the encodings disagree.
+my %encoding;
+my $utf8 = encode_base64( "\xc3\xa9", '' );
+my %same = (
+    %record,
+    prepared_base64 => $utf8,
+    perl            => { body_base64 => $utf8, encoding => 'unlabelled' },
+    rust            => { %rust, body_base64 => $utf8, encoding => 'utf-8' },
+    comparison      => { result => 'different', differences => ['encoding'] },
+    delta           => { format => 'unified', text => '' },
+);
+log_file(
+    \%encoding,
+    0,
+    \%same,
+    \%same,
+    {
+        %record,
+        prepared_base64 => $utf8,
+        comparison      => { result => 'different', differences => [qw(body encoding)] }
+    }
+);
+is_deeply(
+    ( values %encoding )[0]{difference_counts},
+    { encoding => 2, 'body+encoding' => 1 },
+    'encoding-only differences stay distinct'
+);
+
 my %bad;
 is(
     log_file(

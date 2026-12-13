@@ -659,7 +659,10 @@ The report is JSON Lines, most frequent groups first. Each group shares the
 SHA-256 of the prepared bytes, operation, kind, requested profile and comparison
 result. It gives the count and earliest and latest Unix times across files.
 `originals` counts each combination of observed Rust profile, revision and
-output (SHA-256, empty, missing or failed). Add `--diff` to include the first
+output (SHA-256, empty, missing or failed). When the log gives reasons,
+`difference_counts` counts each combination (`body`, `encoding`, or
+`body+encoding`). Encoding alone can explain a discrepancy with an empty diff.
+Add `--diff` to include the first
 available recorded `delta` per group, either a unified diff or a summary.
 **Keep that output private.** Diffs can include users' CSS and URLs.
 
