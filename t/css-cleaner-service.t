@@ -132,13 +132,15 @@ unless ($pid) {
         my ($mode) = split m!/!, $path;
         if ( $mode eq 'source.css' ) {
             my $body = 'p { background: url(img/a.png) }';
-            $body = $import_css if $path =~ /import/;
+            $body = 'p{color:red}' if $path =~ /reprint/;
+            $body = $import_css    if $path =~ /import/;
             if ( $path eq 'source.css/perl-empty' ) {
                 $body                     = $fetched_empty_stylesheet ? 'p { color: green }' : '';
                 $fetched_empty_stylesheet = 1;
             }
             $reply->( body => $body, no_revision => 1 );
         }
+        elsif ( $mode eq 'reprint' )  { $reply->( body        => 'p { color: red; }' ) }
         elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
         elsif ( $mode eq 'stale' )    { $reply->( body        => $body, profile => 'extcss' ) }
         elsif ( $mode eq 'empty' )    { $reply->( body        => '' ) }
@@ -241,6 +243,13 @@ unless ($pid) {
                 };
         }
 
+        if ( $mode eq 'batch-comparison' ) {
+            $items[0]{comparison}        = 'equivalent';
+            $items[1]{comparison}        = 'uncomparable';
+            $items[2]{comparison}        = 'different';
+            $items[2]{normalized_base64} = encode_base64( 'color: red', '' );
+            $_->{body_base64} = encode_base64( 'color: blue', '' ) for @items;
+        }
         @items = reverse @items if $mode eq 'batch-shuffled';
         push @items, { %{ $items[0] }, id => '999' } if $mode eq 'batch-extra';
         push @items, { %{ $items[0] }, id => 1 }     if $mode eq 'batch-extra-numeric';
@@ -257,9 +266,11 @@ unless ($pid) {
         my ($path) = ( <$conn> // '' ) =~ m!^\S+ /(\S*)!;
         next unless defined $path;
 
+        my $compare;
         my $length = 0;
         while ( defined( my $line = <$conn> ) ) {
-            $length = $1 if $line =~ /^Content-Length:\s*(\d+)/i;
+            $compare = 1  if $line =~ /^X-DW-CSS-Compare:\s*1/i;
+            $length  = $1 if $line =~ /^Content-Length:\s*(\d+)/i;
             last if $line =~ /^\r?$/;
         }
         my $body = '';
@@ -269,7 +280,14 @@ unless ($pid) {
             $serve_batch->( $conn, $path, $body );
         }
         else {
-            $serve->( $conn, $path, $body, sub { $print->( $conn, $_[0] ) } );
+            $serve->(
+                $conn, $path, $body,
+                sub {
+                    push @{ $_[0]{head} }, 'X-DW-CSS-Comparison: equivalent'
+                        if $compare && $path =~ m!^reprint/!;
+                    $print->( $conn, $_[0] );
+                }
+            );
         }
         close $conn;
     }
@@ -403,6 +421,25 @@ sub batch_sent { return JSON->new->utf8->decode( last_body($batch_received) ) }
         'the same non-ASCII bytes, only one of them labelled'
     );
 
+    my $source = "p { content: '\xc3\xa9' }";
+    my $perl   = { body => $source, content_type => DW::CSSCleaner::content_type('perl') };
+    my $reply  = { body => "$source\n", revision => $revision, comparison => 'equivalent' };
+    my $rust   = DW::CSSCleaner::rust_outcome( {}, $source, undef, reply => $reply, compare => 1 );
+    is( DW::CSSCleaner::compare_inline( $perl, $rust )->{result}, 'equivalent', 'safe reprint' );
+    is( DW::CSSCleaner::compare( $perl, $rust )->{result}, 'different', 'encoding wins' );
+    $rust = DW::CSSCleaner::rust_outcome(
+        {}, $source, sub { 'rewritten' },
+        reply   => $reply,
+        compare => 1
+    );
+    is( DW::CSSCleaner::compare_inline( $perl, $rust )->{result}, 'different', 'Rust hook wins' );
+
+    my $rejected = DW::CSSCleaner::perl_outcome($import_css);
+    my $other =
+        DW::CSSCleaner::rust_outcome( {}, $import_css, undef, reply => $reply, compare => 1 );
+    is( DW::CSSCleaner::compare_inline( $rejected, $other )->{result},
+        'different', 'Perl rejection wins' );
+
     my $directory = File::Temp->newdir;
     like( DW::CSSCleaner::delta( "a\nb\n", "a\nc\n", "$directory" )->{text},
         qr/^-b\n\+c$/m, 'readable delta' );
@@ -480,6 +517,30 @@ with_fake_memcache {
         %LJ::SERVICE_ROLLOUT = ( extcss => { enabled => 1, rust_url => "$base/echo" } );
         extcss('no-percentages');
         is( hits('echo'), $before, 'service not contacted' );
+    }
+
+    for my $primary ( 0, 100 ) {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'reprint', $primary, 100 );
+        my $samples = 0;
+        no warnings 'redefine';
+        local *DW::ServiceRollout::sample_shadow = sub { $samples++; return 1 };
+        my $r = extcss("reprint-$primary");
+        is( $samples, 1, 'one sampling decision per miss' );
+        like(
+            $r->response_content,
+            $primary ? qr/p \{ color: red; \}/ : qr/p\{color:red\}/,
+            'the chosen cleaner still answers'
+        );
+        is(
+            scalar( () = records() ),
+            $primary ? 1 : 0,
+            'only shadow Rust calls request the extra comparison pass'
+        );
+
+        extcss("hook-$primary");
+        my ($record) = records();
+        is( $record->{comparison}{result}, 'different',
+            'a Perl URL rewrite overrides equivalence' );
     }
 
     # Perl answers, Rust is compared
@@ -1272,6 +1333,34 @@ S2
     is( scalar @service_calls, 0, 'does not compare after the render clears the caller alarm' );
 }
 
+# The original diff survives even when the service can explain a difference
+# with a second diff against the unfiltered print.
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout('batch-comparison');
+    my $before = batch_requests();
+    my $send   = DW::CSSCleaner::hold_comparisons(
+        sub {
+            for my $css ( 'color:blue;', 'bad;color:blue', 'color:red;', 'expression(x)' ) {
+                DW::CSSCleaner::clean_inline( 'test', $css, LJ::CSS::Cleaner->new,
+                    declarations => 1 );
+            }
+        }
+    );
+    $send->();
+    is( batch_requests() - $before, 1, 'no second request to compare' );
+    my $items = batch_sent()->{items};
+    ok( $items->[0]{compare},         'compare the original' );
+    ok( !exists $items->[3]{compare}, 'never normalize a rejection as the original' );
+    my @records = records();
+    is_deeply(
+        [ map { $_->{comparison}{result} } @records ],
+        [qw( uncomparable different different )],
+        'only the equivalent item was suppressed'
+    );
+    like( $records[1]{delta}{text},            qr/^-color:red;/m, 'original difference' );
+    like( $records[1]{normalized_delta}{text}, qr/^-color: red/m, 'normalized difference' );
+}
+
 # Everything cleaned inside one scope is compared in one request to the service.
 {
     my $page = sub {
@@ -1304,7 +1393,7 @@ S2
         my $first = batch_sent()->{items}[0];
         is_deeply(
             [ sort keys %$first ],
-            [qw( body_base64 id kind )],
+            [qw( body_base64 compare id kind )],
             'an item names no profile unless the rollout does'
         );
         is( $first->{kind}, 'stylesheet', 'with its kind' );

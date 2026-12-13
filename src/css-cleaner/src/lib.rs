@@ -12,6 +12,7 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
+pub mod compare;
 mod profile;
 mod resolve;
 

@@ -106,7 +106,7 @@ sub record_lookup {
 #             ok, tags (arrayref of metric tags, bounded values only), and
 #             whatever the caller needs
 #   compare - sub( $perl, $rust ), called when both are ok, returning
-#             { result => 'exact' | 'different', ... }
+#             { result => 'exact' | 'equivalent' | 'different' | 'uncomparable', ... }
 #   record  - sub( $perl, $rust ), returning a hashref of what to log
 #   primary_seconds - when the primary ran before this and its sub only returns
 #             that outcome: how long it took, which counts as its call duration
@@ -195,7 +195,10 @@ sub _compare {
         map { @{ $_->{tags} || [] } } $perl, $rust
     );
 
-    return if $comparison->{result} eq 'exact' || !$self->{config}{discrepancy_log};
+    return
+           if $comparison->{result} eq 'exact'
+        || $comparison->{result} eq 'equivalent'
+        || !$self->{config}{discrepancy_log};
 
     my $written = eval {
         $self->_write_record(

@@ -123,10 +123,19 @@ sub extcss_handler {
     # Both implementations start from these bytes, never from each other's output.
     my $perl = sub { return DW::CSSCleaner::perl_outcome($unclean) };
 
-    my $result = !$rollout ? $perl->() : $rollout->run(
-        calls => {
+    my $sampled = $rollout && DW::ServiceRollout::sample_shadow( $rollout->config );
+    my $result  = !$rollout ? $perl->() : $rollout->run(
+        sampled => $sampled,
+        calls   => {
             perl => $perl,
-            rust => sub { return DW::CSSCleaner::rust_outcome( $rollout->config, $unclean ) },
+            rust => sub {
+                return DW::CSSCleaner::rust_outcome(
+                    $rollout->config, $unclean, undef,
+
+                    # Keep the extra parse out of the serving deadline.
+                    compare => $sampled && $primary eq 'perl'
+                );
+            },
         },
         compare => \&DW::CSSCleaner::compare,
         record  => sub {

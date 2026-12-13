@@ -22,10 +22,11 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
+use dw_css_cleaner::compare::{compare, Kind};
 use dw_css_cleaner::{
     clean_declarations, clean_stylesheet, is_profile_name, CleanError, Profile, ProfileSet,
     ENGINE_REVISION,
@@ -40,6 +41,8 @@ const DEFAULT_BIND: &str = "127.0.0.1:8190";
 const PROFILES_VARIABLE: &str = "DW_CSS_CLEANER_PROFILES";
 /// Where the file is when running from `src/`.
 const DEFAULT_PROFILES: &str = "css-cleaner/profiles.json";
+const COMPARE_HEADER: &str = "x-dw-css-compare";
+const COMPARISON_HEADER: &str = "x-dw-css-comparison";
 const REVISION_HEADER: &str = "x-dw-css-policy-revision";
 const PROFILE_HEADER: &str = "x-dw-css-profile";
 const PROFILE_REVISION_HEADER: &str = "x-dw-css-profile-revision";
@@ -111,23 +114,33 @@ fn select_named(
 async fn stylesheet(
     State(store): State<Arc<Store>>,
     Query(query): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
     source: Bytes,
 ) -> Response {
     let profiles = store.snapshot();
     let default = Some(profiles.default_stylesheet());
     let profile = select_profile(&profiles, &query, default);
-    respond(profile, source, clean_stylesheet).await
+    let comparison = headers
+        .get(COMPARE_HEADER)
+        .is_some_and(|v| v == "1")
+        .then_some(Kind::Stylesheet);
+    respond(profile, source, clean_stylesheet, comparison).await
 }
 
 async fn declarations(
     State(store): State<Arc<Store>>,
     Query(query): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
     source: Bytes,
 ) -> Response {
     let profiles = store.snapshot();
     let default = profiles.default_declarations();
     let profile = select_profile(&profiles, &query, default);
-    respond(profile, source, clean_declarations).await
+    let comparison = headers
+        .get(COMPARE_HEADER)
+        .is_some_and(|v| v == "1")
+        .then_some(Kind::Declarations);
+    respond(profile, source, clean_declarations, comparison).await
 }
 
 /// One profile from one snapshot does the cleaning and names itself in the
@@ -136,6 +149,7 @@ async fn respond(
     profile: Result<Arc<Profile>, StatusCode>,
     source: Bytes,
     clean: impl FnOnce(&[u8], &Profile) -> Result<String, CleanError> + Send + 'static,
+    comparison: Option<Kind>,
 ) -> Response {
     let profile = match profile {
         Ok(profile) => profile,
@@ -144,17 +158,31 @@ async fn respond(
 
     // Parsing is CPU bound, so keep it off the threads that serve connections.
     let cleaner = profile.clone();
-    match tokio::task::spawn_blocking(move || clean(&source, &cleaner)).await {
-        Ok(Ok(css)) => (
-            [
-                (header::CONTENT_TYPE.as_str(), "text/css; charset=utf-8"),
-                (REVISION_HEADER, profile.revision()),
-                (PROFILE_HEADER, profile.name()),
-                (PROFILE_REVISION_HEADER, profile.revision()),
-            ],
-            css,
-        )
-            .into_response(),
+    let work = move || {
+        let css = clean(&source, &cleaner)?;
+        let comparison = comparison.map(|kind| compare(kind, &source, &css).0);
+        Ok((css, comparison))
+    };
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok((css, comparison))) => {
+            let mut response = (
+                [
+                    (header::CONTENT_TYPE.as_str(), "text/css; charset=utf-8"),
+                    (REVISION_HEADER, profile.revision()),
+                    (PROFILE_HEADER, profile.name()),
+                    (PROFILE_REVISION_HEADER, profile.revision()),
+                ],
+                css,
+            )
+                .into_response();
+            if let Some(result) = comparison {
+                response.headers_mut().insert(
+                    COMPARISON_HEADER,
+                    axum::http::HeaderValue::from_static(result),
+                );
+            }
+            response
+        }
         Ok(Err(error)) => {
             eprintln!("{error}");
             let status = match error {
