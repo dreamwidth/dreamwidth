@@ -546,8 +546,8 @@ is `incomplete`. The prefixes callers add around cleaned CSS are excluded.
 For a sampled call where Perl passed through the original bytes, the service
 can print those bytes with Lightning CSS using the same printer settings and
 no policy filters. It compares that print to the actual Rust answer. There is
-no second request. On `/extcss` the sampling decision comes before either call
-so this also works when Rust answers first. Perl ignores the service comparison
+no second request. When Rust serves `/extcss`, comparisons stay byte-based so the
+extra parse cannot use up the serving deadline. Perl ignores the service comparison
 if it rejected the input, either output changed during URL rewriting, or the
 encoding differs.
 
@@ -556,7 +556,8 @@ encoding differs.
 - `uncomparable` means the service could not safely make that print. It requires
   valid UTF-8 without a leading BOM or literal NUL and disables error recovery.
   An independent token check compares rule boundaries, selector text, ordered
-  property names (including duplicates), priorities and custom property values.
+  property names (including duplicates), priorities, and values the parser treats
+  as token streams, including custom properties.
   It handles style rules and `@media`. Other at-rules and changes the check
   cannot account for remain visible for investigation.
 - `different` includes policy removals, any other mismatch with a trusted print

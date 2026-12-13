@@ -12,6 +12,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 use cssparser::{parse_important, Delimiter, ParseError, Parser, ParserInput, Token};
+use lightningcss::properties::{Property, PropertyId};
 use lightningcss::stylesheet::{ParserOptions, StyleAttribute, StyleSheet};
 
 use crate::output_options;
@@ -154,7 +155,18 @@ fn declarations<'i>(
         if !custom && raw.is_empty() {
             return Err(p.new_custom_error(()));
         }
-        let value = custom.then_some(raw);
+        // Strict mode still accepts generic token streams for unknown
+        // properties and values that fail a property's grammar. Reprinting
+        // such a value can change its validity (e.g. z-index:1.0 to 1).
+        let opaque = matches!(
+            Property::parse_string(
+                PropertyId::from(name.as_ref()),
+                raw,
+                ParserOptions::default()
+            ),
+            Ok(Property::Unparsed(_) | Property::Custom(_)) | Err(_)
+        );
+        let value = opaque.then_some(raw);
         let important = p.try_parse(parse_important).is_ok();
         if !p.is_exhausted() {
             p.expect_semicolon()?;
@@ -249,6 +261,10 @@ mod tests {
 
     #[test]
     fn refuses_recovery_and_loss() {
+        assert_eq!(
+            compare(Kind::Declarations, b"z-index:1.0", "z-index: 1").0,
+            "uncomparable"
+        );
         for source in [
             &b"color:\xff"[..],
             b"color:\0red",

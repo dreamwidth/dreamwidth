@@ -531,7 +531,11 @@ with_fake_memcache {
             $primary ? qr/p \{ color: red; \}/ : qr/p\{color:red\}/,
             'the chosen cleaner still answers'
         );
-        is( scalar( () = records() ), 0, 'the service compared the original in either direction' );
+        is(
+            scalar( () = records() ),
+            $primary ? 1 : 0,
+            'only shadow Rust calls request the extra comparison pass'
+        );
 
         extcss("hook-$primary");
         my ($record) = records();

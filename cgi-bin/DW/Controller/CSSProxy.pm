@@ -129,8 +129,12 @@ sub extcss_handler {
         calls   => {
             perl => $perl,
             rust => sub {
-                return DW::CSSCleaner::rust_outcome( $rollout->config, $unclean, undef,
-                    compare => $sampled );
+                return DW::CSSCleaner::rust_outcome(
+                    $rollout->config, $unclean, undef,
+
+                    # Keep the extra parse out of the serving deadline.
+                    compare => $sampled && $primary eq 'perl'
+                );
             },
         },
         compare => \&DW::CSSCleaner::compare,
