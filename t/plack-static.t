@@ -20,6 +20,7 @@ use warnings;
 use v5.10;
 
 use Compress::Zlib qw(memGunzip);
+use File::stat;
 use Test::More;
 use HTTP::Request::Common;
 use Plack::Test;
@@ -32,7 +33,7 @@ BEGIN {
     };
 }
 
-plan tests => 11;
+plan tests => 12;
 
 # Load the Plack app
 my $app_file = "$ENV{LJHOME}/app.psgi";
@@ -119,6 +120,23 @@ test_psgi $app, sub {
     my $res = $cb->( GET "/stc/css/skins/??nonexistent_abc123.css" );
 
     is( $res->code, 404, "Missing file in concat returns 404" );
+};
+
+subtest 'Concat refuses versions newer than its files' => sub {
+    my $docroot = $LJ::STATDOCS // $LJ::HTDOCS;
+    my ($newest) = sort { $b <=> $a }
+        map { ( stat("$docroot/js/$_") // stat("$docroot/max/js/$_") )->mtime }
+        qw( browserdetect.js html5.js );
+    my $path = '/js/??browserdetect.js,html5.js';
+
+    test_psgi $app, sub {
+        my $cb = shift;
+        is( $cb->( GET "$path?v=" . ( $newest + 1 ) )->code, 404, 'Newer version is refused' );
+        for my $version ( $newest, $newest - 1, '', 'abc' ) {
+            is( $cb->( GET "$path?v=$version" )->code, 200, "v=$version is served" );
+        }
+        is( $cb->( GET $path )->code, 200, 'No version is served' );
+    };
 };
 
 subtest 'Static and concatenated responses negotiate gzip' => sub {
