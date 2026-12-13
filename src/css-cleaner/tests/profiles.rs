@@ -16,7 +16,7 @@ use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet};
 
 // The Perl client expects this revision; t/css-cleaner-service.t reads it here.
 const SHIPPED_DEFAULT_REVISION: &str =
-    "css-4+lightningcss-1.0.0-alpha.72+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
+    "css-5+lightningcss-git-5cbe4bb66d2112ce9265995d6ec14af11aa294e2+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
 
 const URLS: &str = r#""urls": {"schemes": ["http", "https"], "allow_without_scheme": true}"#;
 
@@ -69,6 +69,29 @@ fn keeps_only_the_listed_at_rules() {
         &["@layer base", "@layer theme", "margin"],
         &["@media", "@supports"],
     );
+}
+
+#[test]
+fn filters_apply_on_both_sides_of_a_malformed_item() {
+    for invalid in ["*zoom: 1", "???"] {
+        let css = format!(
+            "p {{ color: green; padding: 3px !important;
+                  margin: 1px; margin-top: 2px !important;
+                  background-image: url(data:text/plain,example);
+                  cursor: url(ftp://example.com/b.cur), auto !important;
+                  {invalid}; width: 4px; height: 5px !important }}"
+        );
+        assert_kept_and_removed(
+            &clean("", r#""exclude": ["margin"]"#, &css),
+            &[
+                "color: green",
+                "padding: 3px !important",
+                "width: 4px",
+                "height: 5px !important",
+            ],
+            &["margin", "data:", "ftp:", "zoom", "???"],
+        );
+    }
 }
 
 #[test]

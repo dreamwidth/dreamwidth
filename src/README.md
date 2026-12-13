@@ -282,8 +282,10 @@ service.
 
 ### Cleaning
 
-- Parser error recovery can also drop valid declarations before an invalid
-  declaration in a style rule, or discard an entire keyframe step.
+- The workspace pins the [upstream Lightning CSS fix](https://github.com/parcel-bundler/lightningcss/pull/1374)
+  so valid declarations on either side of a malformed item in a style rule
+  survive parsing and go through the usual filters. An invalid declaration
+  in a keyframe can still cause the parser to discard the entire step.
 - The cleaner checks literal URLs in declarations and recognized URL functions.
   It removes declarations with a literal URL the profile does not allow. For
   `@property`, `@font-feature-values` and `@font-palette-values`, it removes the

@@ -264,7 +264,11 @@ fn empty_and_fully_removed_declaration_lists_succeed_with_no_output() {
 
 #[test]
 fn revision_names_the_pinned_parser() {
-    let (_, version) = ENGINE_REVISION.split_once("+lightningcss-").unwrap();
+    let (_, rev) = ENGINE_REVISION.split_once("+lightningcss-git-").unwrap();
+    assert_eq!(rev.len(), 40);
+    assert!(rev.bytes().all(|b| b.is_ascii_hexdigit()));
     let manifest = include_str!("../../Cargo.toml");
-    assert!(manifest.contains(&format!(r#"lightningcss = {{ version = "={version}""#)));
+    assert!(manifest.contains(&format!(
+        r#"lightningcss = {{ git = "https://github.com/parcel-bundler/lightningcss", rev = "{rev}""#
+    )));
 }
