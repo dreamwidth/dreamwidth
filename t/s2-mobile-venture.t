@@ -92,7 +92,7 @@ my $venture = read_style('venture/layout.s2');
 load_style_layer( 2, 'layout', $venture );
 
 my %desktop_sha = (
-    'layout defaults'     => '2f4c48294f003f5d3ae6f640f80947384a64dca4ad18ec2c1f8131733d8f6ffb',
+    'layout defaults'     => '43e04b7cdcaddb79fa4024ea3f1b5934a82cae7621a458d8457330c5ff168eaa',
     'venture/radiantaqua' => '690b21036ceed8beacc3f01d51c7a92aefe702c7726ac0a3f18fea23fcf381be',
 );
 my %themes = ( 'layout defaults' => [] );
