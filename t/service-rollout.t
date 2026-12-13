@@ -200,6 +200,14 @@ sub run_one {
     records();
 }
 
+for my $result (qw( equivalent uncomparable )) {
+    metrics();
+    run_one( { shadow_pct => 100 }, compare => sub { return { result => $result } } );
+    my @got = metrics();
+    is( scalar( grep { /\.compare:1.*result:$result/ } @got ), 1, "count $result" );
+    is( scalar( () = records() ), $result eq 'equivalent' ? 0 : 1, "logging for $result" );
+}
+
 # metrics
 {
     metrics();

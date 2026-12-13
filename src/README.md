@@ -129,6 +129,7 @@ these fields.
 | `kind` | `stylesheet` or `declarations`: the route it stands for |
 | `profile` | optional string, as `?profile=` on that route; without it the route's own default |
 | `body_base64` | the input bytes, in canonical padded standard base64 |
+| `compare` | optional boolean. When true, compare the unfiltered print of the input with the cleaned CSS |
 
 CSS is passed as bytes, which are not always valid UTF-8, and a JSON string can
 only hold text, so inputs and outputs travel as base64.
@@ -140,8 +141,13 @@ that route's headers give. A failure is `status` `400`,
 the same input. The answer to an empty request is `200` with no items; a request
 which is not this shape, or an item with a missing, repeated or non-string `id`, is
 `400`. Any other fault is that item's failure and does not fail the rest. The
-order of the answer's items is a convenience only. The existing routes are
-unchanged.
+order of the answer's items is a convenience only.
+
+With `compare: true`, a successful answer includes `comparison`. A `different`
+answer also includes `normalized_base64`, the unfiltered print for the diff.
+On the individual stylesheet and declaration routes, `X-DW-CSS-Compare: 1`
+requests the result in `X-DW-CSS-Comparison`. The body and profile are unchanged.
+Older services omit these fields and the client keeps its byte comparison.
 
 The Perl client accepts an item only if its `id` was sent and answered once, its
 status is as above, its base64 decodes and re-encodes to the same text, and the
@@ -534,17 +540,27 @@ response.
 A result is `exact` when both bodies are the same bytes and, for `/extcss`, would
 be decoded the same way: Perl output is sent without a charset and Rust output as
 UTF-8, which only matters for non-ASCII content. Stylesheets in pages have no
-response of their own, so only their bytes are compared. A result is `incomplete`
-when either cleaner failed, and `different` otherwise. The prefixes callers add
-around cleaned CSS (`/* Cleaned CSS: */` and the like) are not compared.
+response of their own, so only their bytes matter. A failure of either cleaner
+is `incomplete`. The prefixes callers add around cleaned CSS are excluded.
 
-**Expect most non-empty stylesheets to be `different`.** The Perl cleaner
-returns its input untouched (or a comment explaining a rejection), while the
-service reserializes. No equivalence rules exist yet; they should follow from
-the differences actually logged, and must not parse the Perl output with the
-Rust cleaner's parser. A `style` attribute is `exact` only if it is already
-written the way the service writes it: a trailing semicolon or an unquoted
-`url()` is a difference.
+For a sampled call where Perl passed through the original bytes, the service
+can print those bytes with Lightning CSS using the same printer settings and
+no policy filters. It compares that print to the actual Rust answer. There is
+no second request. On `/extcss` the sampling decision comes before either call
+so this also works when Rust answers first. Perl ignores the service comparison
+if it rejected the input, either output changed during URL rewriting, or the
+encoding differs.
+
+- `equivalent` means the unfiltered print matches, including changes such as
+  shorter colors, different quoting and omitted trailing semicolons.
+- `uncomparable` means the service could not safely make that print. It requires
+  valid UTF-8 without a leading BOM or literal NUL and disables error recovery.
+  An independent token check compares rule boundaries, selector text, ordered
+  property names (including duplicates), priorities and custom property values.
+  It handles style rules and `@media`. Other at-rules and changes the check
+  cannot account for remain visible for investigation.
+- `different` includes policy removals, any other mismatch with a trusted print
+  and byte differences where the service comparison is unavailable or ignored.
 
 Each Perl cleaning gets one comparison, with the parser based cleaner. The service
 does not reproduce the Perl cleaners' checks on a stylesheet's text, some of
@@ -565,7 +581,7 @@ DogStatsD distributions, in seconds.
 | `cache_hit` | of those, answered from cache | |
 | `call` | cleaner calls | `role`, `implementation`, `result`, and the classification below |
 | `call_duration_seconds` | one cleaner call, with its URL rewriting | `role`, `implementation`, `result` |
-| `compare` | comparisons | `result` (exact, different, incomplete) and both cleaners' classification |
+| `compare` | comparisons | `result` (exact, equivalent, different, uncomparable, incomplete) and both cleaners' classification |
 | `record` | discrepancy log writes | `result` (written, error) |
 | `request_duration_seconds` | the whole request in the proxy; elsewhere, one cleaning with any comparison | `mode` (paired, unpaired), `outcome` (cache_hit, success, error, origin_error) |
 
@@ -596,15 +612,15 @@ above, never a name from a style. Metrics carry no URLs, CSS or profile names.
 
 ### Discrepancy log
 
-Every comparison that is not `exact` appends one JSON object per line to
+Every comparison except `exact` and `equivalent` appends one JSON object per line to
 `<discrepancy_log>.<pid>`, one file per process, created mode 0600. It holds
 users' stylesheets, `style` attributes, S2 property values and URLs, including CSS
 from entries, comments and pages that are not public, so put it in a directory only the user
 running the site can read; the directory is not created for you, and nothing
 rotates or expires the files. A failed write is logged and counted and does not
-affect the response. Because most non-empty stylesheets differ, expect nearly
-every compared stylesheet or declaration list to run `diff` and add a record
-holding the input, both outputs and their diff.
+affect the response. The original `delta` compares the two outputs as before. When a
+batch item includes the unfiltered print, `normalized_delta` compares that
+print to the Rust output as well.
 
 Each record has the bytes given to the cleaners, each cleaner's status, output,
 profile, revision and time, and a unified diff. Records other than `extcss` ones

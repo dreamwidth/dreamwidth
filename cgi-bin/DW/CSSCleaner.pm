@@ -139,8 +139,11 @@ sub rust_outcome {
         $opts{declarations} || defined $opts{profile} ? undef : expected_revision($config);
     my %got     = ( expected_revision => $expected );
     my $outcome = eval {
-        my $reply = $opts{reply}
-            // $clean->( $config->{rust_url}, $css, profile => $opts{profile} );
+        my $reply = $opts{reply} // $clean->(
+            $config->{rust_url}, $css,
+            profile => $opts{profile},
+            compare => $opts{compare}
+        );
         @got{qw( status revision profile )} = @$reply{qw( status revision profile )};
 
         return { %got, ok => 0, error => $reply->{error}, tags => ['rust_result:error'] }
@@ -151,10 +154,18 @@ sub rust_outcome {
             'rust_revision:' . ( $reply->{revision} eq $expected ? 'expected' : 'unexpected' )
             if defined $expected;
 
+        my $body = $finish->( $reply->{body} );
+
+        # The service compared its reply before any local URL rewriting.
+        if ( $opts{compare} && $body eq $reply->{body} && defined $reply->{comparison} ) {
+            $got{compared_input} = $css;
+            $got{comparison}     = $reply->{comparison};
+            $got{normalized}     = $reply->{normalized} if defined $reply->{normalized};
+        }
         return {
             %got,
             ok           => 1,
-            body         => $finish->( $reply->{body} ),
+            body         => $body,
             content_type => $CONTENT_TYPE{rust},
             tags         => \@tags,
         };
@@ -320,6 +331,7 @@ sub _compare_held {
                 profile => _comparison_profile( $config, $call->{operation} ),
                 body    => _bytes( $call->{css} ),
             };
+            $item->{compare} = _bytes( $call->{output} ) eq $item->{body};
             push @items, $item;
             $call->{item} = $item;
             1;
@@ -380,13 +392,14 @@ sub _shadow {
     my $profile = _comparison_profile( $rollout->config, $operation );
     my $sampled = $opts{sampled} // DW::ServiceRollout::sample_shadow( $rollout->config );
 
-    my $input;
+    my ( $input, $unchanged );
     if ($sampled) {
         $input = _bytes($css);
         my $perl = $control;
         $control = sub {
             my $outcome = $perl->();
             $outcome->{body} = _bytes( $outcome->{body} );
+            $unchanged = $outcome->{body} eq $input;
             return $outcome;
         };
     }
@@ -401,6 +414,7 @@ sub _shadow {
             $rollout->config, $input, $finish,
             declarations => $opts{declarations},
             profile      => $profile,
+            compare      => $unchanged,
             reply        => $opts{rust_reply}
         );
 
@@ -455,16 +469,16 @@ sub _bytes {
 # usable.
 sub clean_stylesheet {
     my ( $url, $css, %opts ) = @_;
-    return _clean( $url, 'stylesheet', $css, $opts{profile} );
+    return _clean( $url, 'stylesheet', $css, $opts{profile}, $opts{compare} );
 }
 
 sub clean_declarations {
     my ( $url, $css, %opts ) = @_;
-    return _clean( $url, 'declarations', $css, $opts{profile} );
+    return _clean( $url, 'declarations', $css, $opts{profile}, $opts{compare} );
 }
 
 sub _clean {
-    my ( $url, $kind, $css, $wanted ) = @_;
+    my ( $url, $kind, $css, $wanted, $compare ) = @_;
 
     ( my $base = $url // '' ) =~ s!/+$!!;
     my $query = defined $wanted ? '?profile=' . uri_escape_utf8($wanted) : '';
@@ -476,6 +490,7 @@ sub _clean {
             POST => "$base/v1/css/$kind$query",
             [ 'Content-Type' => 'text/css' ], $css
         );
+        $req->header( 'X-DW-CSS-Compare' => 1 ) if $compare;
         _request_with_deadline($req);
     };
     my $error = $@;
@@ -525,6 +540,7 @@ sub _clean {
         return { %said, error => $problem, status => $status };
     }
 
+    $said{comparison} = $res->header('X-DW-CSS-Comparison') if $compare;
     return { %said, body => $res->content, status => $status };
 }
 
@@ -598,6 +614,7 @@ sub _exchange_batch {
                         id          => $_->{id},
                         kind        => $_->{kind},
                         body_base64 => encode_base64( $_->{body}, '' ),
+                        $_->{compare}         ? ( compare => JSON::true )    : (),
                         defined $_->{profile} ? ( profile => $_->{profile} ) : (),
                     }
                 } @$items
@@ -707,6 +724,14 @@ sub _batch_reply {
         unless exists $said{profile}
         && ( !defined $sent->{profile} || $said{profile} eq $sent->{profile} );
 
+    if ( $sent->{compare} ) {
+        $said{comparison} = $item->{comparison};
+        my $normalized = $item->{normalized_base64};
+        if ( defined $normalized && !ref $normalized ) {
+            my $bytes = decode_base64($normalized);
+            $said{normalized} = $bytes if encode_base64( $bytes, '' ) eq $normalized;
+        }
+    }
     return ( %said, body => $body );
 }
 
@@ -740,30 +765,34 @@ sub _request_with_deadline {
     return $res;
 }
 
-# Exact means the same bytes, read the same way. There is deliberately no
-# allowance for two serializations of the same rules.
+# An unlabelled stylesheet takes its encoding from the page. Only ASCII
+# reads the same regardless of whether the response names UTF-8.
 sub compare {
     my ( $perl, $rust ) = @_;
-
-    my @differences;
-    push @differences, 'body' if $perl->{body} ne $rust->{body};
-
-    # ASCII reads the same whether or not the response names UTF-8. Anything
-    # else might not: an unlabelled stylesheet takes its encoding from the page.
-    push @differences, 'encoding'
-        if _encoding($perl) ne _encoding($rust)
-        && "$perl->{body}$rust->{body}" =~ /[^\x00-\x7f]/;
-
-    return { result => 'exact' } unless @differences;
-    return { result => 'different', differences => \@differences };
+    if ( _encoding($perl) ne _encoding($rust)
+        && "$perl->{body}$rust->{body}" =~ /[^\x00-\x7f]/ )
+    {
+        my @differences = $perl->{body} eq $rust->{body} ? () : ('body');
+        push @differences, 'encoding';
+        return { result => 'different', differences => \@differences };
+    }
+    return compare_inline( $perl, $rust );
 }
 
-# A stylesheet inside a page has no response of its own to label it, so only the
-# bytes can differ.
+# Only use a comparison of the original input when Perl passed it unchanged.
+# Older services return no comparison, so keep reporting byte differences.
 sub compare_inline {
     my ( $perl, $rust ) = @_;
 
     return { result => 'exact' } if $perl->{body} eq $rust->{body};
+    if (   defined $rust->{compared_input}
+        && $perl->{body} eq $rust->{compared_input}
+        && !grep { $_ eq 'perl_result:reject' } @{ $perl->{tags} || [] } )
+    {
+        return { result => 'equivalent' } if $rust->{comparison} eq 'equivalent';
+        return { result => 'uncomparable', differences => ['body'] }
+            if $rust->{comparison} eq 'uncomparable';
+    }
     return { result => 'different', differences => ['body'] };
 }
 
@@ -863,6 +892,11 @@ sub replay_record {
     my @delta;
     @delta = ( delta => delta( $perl->{body}, $rust->{body}, dirname( $args{discrepancy_log} ) ) )
         if $perl->{ok} && $rust->{ok};
+
+    if ( defined $rust->{normalized} && $perl->{ok} && $perl->{body} eq $rust->{compared_input} ) {
+        push @delta, normalized_delta =>
+            delta( $rust->{normalized}, $rust->{body}, dirname( $args{discrepancy_log} ) );
+    }
 
     return {
         @delta,

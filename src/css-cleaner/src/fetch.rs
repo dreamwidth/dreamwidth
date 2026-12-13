@@ -107,7 +107,7 @@ async fn stylesheet<O: Origin>(
     let clean = move |source: &[u8], profile: &Profile| {
         clean_stylesheet(resolve_urls(source, &base).as_bytes(), profile)
     };
-    let mut response = respond(Ok(profile), Bytes::from(fetched.body), clean).await;
+    let mut response = respond(Ok(profile), Bytes::from(fetched.body), clean, None).await;
 
     if response.status() == StatusCode::OK {
         let headers = response.headers_mut();

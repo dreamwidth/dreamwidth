@@ -25,19 +25,13 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use dw_css_cleaner::compare::{compare, Kind};
 use dw_css_cleaner::{clean_declarations, clean_stylesheet, CleanError, ProfileSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::select_named;
 use crate::store::Store;
-
-/// What an item asks for.
-#[derive(Clone, Copy)]
-enum Kind {
-    Stylesheet,
-    Declarations,
-}
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -62,6 +56,10 @@ struct Done {
     id: String,
     status: u16,
     body_base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    normalized_base64: Option<String>,
     profile: String,
     revision: String,
     duration_seconds: f64,
@@ -191,7 +189,13 @@ fn run(profiles: &ProfileSet, item: &Value) -> Result<Done, Fault> {
         Kind::Declarations => clean_declarations,
     };
     let css = clean(&source, &profile).map_err(clean_fault)?;
-    Ok(finished(css.as_bytes(), profile.name(), profile.revision()))
+    let mut done = finished(css.as_bytes(), profile.name(), profile.revision());
+    if item.get("compare").and_then(Value::as_bool) == Some(true) {
+        let (result, normalized) = compare(kind, &source, &css);
+        done.comparison = Some(result);
+        done.normalized_base64 = normalized.map(|css| STANDARD.encode(css));
+    }
+    Ok(done)
 }
 
 /// A success, to which the item's ID and time are added when it is answered.
@@ -200,6 +204,8 @@ fn finished(body: &[u8], profile: &str, revision: &str) -> Done {
         id: String::new(),
         status: StatusCode::OK.as_u16(),
         body_base64: STANDARD.encode(body),
+        comparison: None,
+        normalized_base64: None,
         profile: profile.to_string(),
         revision: revision.to_string(),
         duration_seconds: 0.0,
@@ -303,6 +309,43 @@ mod tests {
             }
         }
         Value::Object(answer)
+    }
+
+    #[tokio::test]
+    async fn compares_only_requested_items_and_returns_the_control_for_differences() {
+        let file = ProfilesFile::new("batch-compare", &profiles_json());
+        let (store, _) = store::open(file.0.clone()).unwrap();
+        let plain = item("plain", "declarations", "color:#000000;");
+        let mut items = vec![
+            item("reprint", "declarations", "color:#000000;"),
+            item(
+                "filtered",
+                "stylesheet",
+                "p { background: url(http://x/a.png) }",
+            ),
+            item("invalid", "declarations", b"color: \xff"),
+        ];
+        for request in &mut items {
+            request["compare"] = true.into();
+        }
+        items.push(plain);
+        let (_, answer) = batch(&store, Value::Array(items)).await;
+        let plain = by_id(&answer, "plain");
+        let reprint = by_id(&answer, "reprint");
+        assert!(plain.get("comparison").is_none());
+        assert_eq!(decoded(plain), decoded(reprint));
+        assert_eq!(reprint["comparison"], "equivalent");
+        assert!(reprint.get("normalized_base64").is_none());
+        let filtered = by_id(&answer, "filtered");
+        assert_eq!(filtered["comparison"], "different");
+        let control = STANDARD
+            .decode(filtered["normalized_base64"].as_str().unwrap())
+            .unwrap();
+        assert!(String::from_utf8(control)
+            .unwrap()
+            .contains("http://x/a.png"));
+        assert_eq!(by_id(&answer, "invalid")["comparison"], "uncomparable");
+        assert_eq!(by_id(&answer, "invalid")["status"], 200);
     }
 
     #[tokio::test]
