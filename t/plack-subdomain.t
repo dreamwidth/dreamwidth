@@ -29,7 +29,7 @@ BEGIN {
     };
 }
 
-plan tests => 32;
+plan tests => 36;
 
 # Load the Plack app
 my $app_file = "$ENV{LJHOME}/app.psgi";
@@ -464,3 +464,22 @@ test_psgi $app, sub {
 
     like( $res->content, qr/^routed:/, "main domain root URI routes to homepage" );
 };
+
+# --- configured shop host with SUBDOMAIN_FUNCTION{shop} = 'shop' ---
+
+# A separate DOMAIN_SHOP serves the shop itself: redirecting it to the main site
+# would loop with the shop pages' redirect back to DOMAIN_SHOP
+{
+    local $LJ::DOMAIN_SHOP = 'Shop.example.org';
+
+    test_psgi $app, sub {
+        my $cb = shift;
+        for my $path ( '/account', '/shop/account' ) {
+            $routed_uri = undef;
+            my $res = $cb->( GET "http://shop.example.org$path?for=self" );
+
+            is( $res->code,  200,             "$path on DOMAIN_SHOP is not redirected" );
+            is( $routed_uri, '/shop/account', "$path on DOMAIN_SHOP routes to the shop page" );
+        }
+    };
+}

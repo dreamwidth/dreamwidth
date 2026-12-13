@@ -54,6 +54,14 @@ sub call {
 
         my $func = $LJ::SUBDOMAIN_FUNCTION{$user};
 
+        # A separate shop host serves the shop itself. Redirecting it to the main
+        # site would loop, because the shop pages redirect back to this host.
+        my $is_shop_host =
+               $LJ::DOMAIN_SHOP
+            && lc($LJ::DOMAIN_SHOP) ne lc($LJ::DOMAIN_WEB)
+            && lc($host) eq lc($LJ::DOMAIN_SHOP);
+        $func = undef if $is_shop_host && $func && $func eq 'shop';
+
         # "normal" means treat as www (ignore subdomain)
         if ( $func && $func eq 'normal' ) {
 
@@ -115,14 +123,15 @@ sub call {
         elsif ( !$func ) {
 
             # No SUBDOMAIN_FUNCTION entry: treat subdomain as username
-            if ( $user eq 'shop' ) {
+            if ( $is_shop_host || $user eq 'shop' ) {
 
                 # Preserve the external path for domain-session return URLs before
                 # rewriting the legacy shop route.
                 my $path = $r->path;
                 $env->{'dw.shop_external_path'} = $env->{PATH_INFO};
                 $path =~ s/\/$//;
-                $env->{PATH_INFO} = "/shop$path";
+                $path = "/shop$path" unless $path =~ m!^/shop(?:\.bml)?(?=/|$)!;
+                $env->{PATH_INFO} = $path;
             }
             else {
                 # User journal subdomain (username.dreamwidth.org)

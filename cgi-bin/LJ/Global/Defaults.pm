@@ -86,7 +86,7 @@ no strict "vars";
         $DOMAIN_WEB        ||= "www.$DOMAIN";
         $DOMAIN_SHOP       ||= $DOMAIN_WEB;
         $SITEROOT          ||= "$PROTOCOL://$DOMAIN_WEB";
-        $SHOPROOT          ||= "$PROTOCOL://$DOMAIN_WEB/shop";
+        $SHOPROOT          ||= "$PROTOCOL://$DOMAIN_SHOP/shop";
         $RELATIVE_SITEROOT ||= "//$DOMAIN_WEB";
     }
     $IMGPREFIX    ||= "$SITEROOT/img";
