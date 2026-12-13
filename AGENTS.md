@@ -130,6 +130,13 @@ accepted. When you use translation strings:
 
 - Site-wide strings live in `bin/upgrading/en.dat`; strings for a template
   live in the `.tt.text` file next to it.
+- Never edit the wording of a translation key that has shipped to production
+  in place, even for a typo. Production's text loader preserves existing
+  default-language text. Put the revised wording under a new key with the next
+  numeric suffix (`.label` becomes `.label2`, then `.label3`), update every
+  reference, and add the old key to `bin/upgrading/deadphrases.dat` in the same
+  change. Preserve the old wording for deployments still using the old key,
+  and run deadphrase cleanup only after the replacement is live everywhere.
 - When your change leaves a string unused, delete it and add its key to
   `bin/upgrading/deadphrases.dat` (`general <key>`, or `general /path/page.tt.<key>`
   for a page string), so deployments remove it too.
