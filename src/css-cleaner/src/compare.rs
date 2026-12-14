@@ -17,7 +17,7 @@ use lightningcss::stylesheet::{ParserOptions, StyleAttribute, StyleSheet};
 use lightningcss::traits::Parse;
 use lightningcss::values::color::CssColor;
 
-use crate::output_options;
+use crate::{empty, output_options};
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -44,6 +44,14 @@ fn normalize(kind: Kind, source: &[u8]) -> Option<String> {
     if text.starts_with('\u{feff}') || text.contains('\0') || !complete(text) {
         return None;
     }
+    // The cleaner removes an ordinary declaration with no value, as a browser
+    // ignores it, so the control does too. The checks above need the source as
+    // it was written.
+    let text = match kind {
+        Kind::Declarations => empty::drop_from_declarations(text),
+        Kind::Stylesheet => empty::drop_from_stylesheet(text),
+    };
+    let text = text.as_ref();
     let options = ParserOptions {
         error_recovery: false,
         ..Default::default()
@@ -532,7 +540,6 @@ mod tests {
             b"background: url(a",
             b"content: \"abc",
             b"color:red; /*",
-            b"color:red; color:;",
             b"--X: #000000;",
         ] {
             assert_eq!(
@@ -616,21 +623,65 @@ mod tests {
     }
 
     #[test]
-    fn refuses_values_which_are_empty_but_for_comments() {
+    fn leaves_empty_declarations_out_of_the_control() {
         assert_compared(
             Kind::Declarations,
-            "uncomparable",
+            "equivalent",
             &[
-                "background:/**/",
+                "color:red; color:;",
+                "background:;color:red",
                 "background: /* none */ ;color:red",
+                "background:/**/",
                 "color:/**/!important",
             ],
         );
         assert_compared(
             Kind::Stylesheet,
-            "uncomparable",
-            &["p{background:/**/}", "@font-face{font-family:x;src:/**/}"],
+            "equivalent",
+            &[
+                "p{background:/**/}",
+                "a{color:;}b{color:red}",
+                "@media screen{p{margin:}}",
+            ],
         );
+    }
+
+    #[test]
+    fn keeps_losses_around_empty_declarations() {
+        // Custom properties may be empty, and descriptors are not dropped.
+        assert_eq!(
+            compare(Kind::Declarations, b"--x:;color:red", "color: red").0,
+            "different"
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "uncomparable",
+            &["@font-face{font-family:x;src:/**/}"],
+        );
+        // What the cleaner took out, or made of an empty declaration.
+        for (source, actual) in [
+            ("background:;color:red", "color: blue"),
+            ("color:;background:url(ftp://a)", "background: url(\"b\")"),
+            ("background:;", "background: none"),
+        ] {
+            assert_eq!(
+                compare(Kind::Declarations, source.as_bytes(), actual).0,
+                "different",
+                "{source}"
+            );
+        }
+        // The guards see the source before anything is taken out of it.
+        for source in [
+            &b"\xef\xbb\xbfcolor:;"[..],
+            b"color:;content:\"\0\"",
+            b"color:; /*",
+        ] {
+            assert_eq!(
+                compare(Kind::Declarations, source, "").0,
+                "uncomparable",
+                "{source:?}"
+            );
+        }
     }
 
     #[test]
