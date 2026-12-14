@@ -219,6 +219,15 @@ if ($image_foreground_url != "" and $*image_foreground_header_position == "inlin
 
 
 function print_stylesheet () {
+    var string entry_link_css = generate_color_css($*color_entry_link, new Color, new Color);
+    var string entry_link_visited_css = generate_color_css($*color_entry_link_visited, new Color, new Color);
+    var string entry_link_hover_css = generate_color_css($*color_entry_link_hover, new Color, new Color);
+    var string entry_link_active_css = generate_color_css($*color_entry_link_active, new Color, new Color);
+    var string entry_title_css = generate_color_css($*color_entry_title, new Color, new Color);
+    var string entry_interaction_links_css = generate_color_css($*color_entry_interaction_links, new Color, new Color);
+    var string entry_title_background_css = $*color_entry_title_background.as_string != "" ? "background: $*color_entry_title_background;" : "";
+    var string entry_title_font_css = $*font_entry_title != "" ? "font-family: $*font_entry_title;" : "";
+
 var string medium_media_query = generate_medium_media_query();
 
     var bool inline_header_image = $*image_foreground_header_url != "" and $*image_foreground_header_position == "inline";
@@ -401,10 +410,10 @@ body {
     color:$*color_entry_text;
     }
 
-#primary .inner a { color:$*color_entry_link; }
-#primary .inner a:visited { color: $*color_entry_link_visited; }
-#primary .inner a:hover { color:$*color_entry_link_hover; }
-#primary .inner a:active { color:$*color_entry_link_active; }
+#primary .inner a { $entry_link_css }
+#primary .inner a:visited { $entry_link_visited_css }
+#primary .inner a:hover { $entry_link_hover_css }
+#primary .inner a:active { $entry_link_active_css }
 
 /*--- Journal Header ---*/
 
@@ -457,14 +466,14 @@ h1#title a {
     }
 
 #primary .entry .entry-title a{
-    color: $*color_entry_title ;
+    $entry_title_css
     }
 
 #primary .month .header, #primary .tags-container h2, #primary .icons-container h2, #primary .entry .entry-title {
     border-bottom: 5px solid $*color_entry_title_border;
-    background: $*color_entry_title_background;
-    color: $*color_entry_title;
-    font-family: $*font_entry_title;
+    $entry_title_background_css
+    $entry_title_css
+    $entry_title_font_css
 }
 
 .userpic {
@@ -536,7 +545,7 @@ ul.entry-interaction-links, .comment-interaction-links {
     }
 
 #primary .comment-management-links a, #primary .comment-interaction-links a, #primary .entry-management-links a, #primary .entry-interaction-links a {
-    color: $*color_entry_interaction_links;
+    $entry_interaction_links_css
     }
 
 .comment-wrapper {

@@ -150,6 +150,11 @@ function Page::print() {
 ##===============================
 
 function print_stylesheet () {
+    var string header_link_css = generate_color_css($*color_header_link, new Color, new Color);
+    var string header_link_visited_css = generate_color_css($*color_header_link_visited, new Color, new Color);
+    var string header_link_hover_css = generate_color_css($*color_header_link_hover, new Color, new Color);
+    var string header_link_active_css = generate_color_css($*color_header_link_active, new Color, new Color);
+
     var string medium_media_query = generate_medium_media_query();
     var string small_media_query = generate_small_media_query();
 
@@ -433,7 +438,7 @@ h2#subtitle {
     $page_subtitle_font
     background: transparent;
     border: none;
-    color: $*color_header_link;
+    $header_link_css
     font-variant: small-caps;
     font-weight: bold;
     letter-spacing: 0;
@@ -447,19 +452,19 @@ h2#subtitle {
     }
 
 #header .module-navlinks li a {
-    color: $*color_header_link;
+    $header_link_css
     }
 
 #header .module-navlinks li a:active {
-    color: $*color_header_link_active;
+    $header_link_active_css
     }
 
 #header .module-navlinks li a:hover {
-    color: $*color_header_link_hover;
+    $header_link_hover_css
     }
 
 #header .module-navlinks li a:visited {
-    color: $*color_header_link_visited;
+    $header_link_visited_css
     }
 
 /*--- Journal Navigation ---*/

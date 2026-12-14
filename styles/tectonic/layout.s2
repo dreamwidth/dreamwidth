@@ -274,6 +274,22 @@ function EntryPage::print_comment (Comment c) {
 
 
 function print_stylesheet () {
+    var string entry_interaction_links_css = generate_color_css($*color_entry_interaction_links, new Color, new Color);
+    var string entry_interaction_links_hover_css = generate_color_css($*color_entry_interaction_links_hover, new Color, new Color);
+    var string entry_interaction_links_active_css = generate_color_css($*color_entry_interaction_links_active, new Color, new Color);
+    var string entry_link_css = generate_color_css($*color_entry_link, new Color, new Color);
+    var string entry_link_visited_css = generate_color_css($*color_entry_link_visited, new Color, new Color);
+    var string entry_link_hover_css = generate_color_css($*color_entry_link_hover, new Color, new Color);
+    var string entry_link_active_css = generate_color_css($*color_entry_link_active, new Color, new Color);
+    var string calendar_link_css = generate_color_css($*color_calendar_link, new Color, new Color);
+    var string calendar_link_visited_css = generate_color_css($*color_calendar_link_visited, new Color, new Color);
+    var string calendar_link_hover_css = generate_color_css($*color_calendar_link_hover, new Color, new Color);
+    var string calendar_link_active_css = generate_color_css($*color_calendar_link_active, new Color, new Color);
+    var string calendar_text_css = generate_color_css($*color_calendar_text, new Color, new Color);
+    var string interaction_background_css = $*color_entry_interaction_links_background.as_string != "" ? "background: $*color_entry_interaction_links_background;" : "";
+    var string interaction_background_hover_css = $*color_entry_interaction_links_background_hover.as_string != "" ? "background: $*color_entry_interaction_links_background_hover;" : "";
+    var string interaction_background_active_css = $*color_entry_interaction_links_background_active.as_string != "" ? "background: $*color_entry_interaction_links_background_active;" : "";
+
     var string medium_media_query = generate_medium_media_query();
 
     var string header_colors = generate_color_css($*color_page_title, $*color_header_background, $*color_entry_border);
@@ -696,16 +712,16 @@ ul.comment-interaction-links, ul.comment-management-links {
     display:inline;
     }
 
-ul.text-links li {background: $*color_entry_interaction_links_background; padding: 0.25em;}
-.text-links a, #comments .text-links a {font-size: smaller; color: $*color_entry_interaction_links;}
-ul.text-links li:hover {background: $*color_entry_interaction_links_background_hover; padding: 0.25em;}
-.text-links li:hover a, #comments .text-links li:hover a {color: $*color_entry_interaction_links_hover; text-decoration: none;}
+ul.text-links li {$interaction_background_css padding: 0.25em;}
+.text-links a, #comments .text-links a {font-size: smaller; $entry_interaction_links_css}
+ul.text-links li:hover {$interaction_background_hover_css padding: 0.25em;}
+.text-links li:hover a, #comments .text-links li:hover a {$entry_interaction_links_hover_css text-decoration: none;}
 
-ul.text-links li:active {background: $*color_entry_interaction_links_background_active; padding: 0.25em;}
-.text-links li:active a, #comments .text-links li:active a {color: $*color_entry_interaction_links_active; text-decoration: none;}
+ul.text-links li:active {$interaction_background_active_css padding: 0.25em;}
+.text-links li:active a, #comments .text-links li:active a {$entry_interaction_links_active_css text-decoration: none;}
 
-ul.text-links li:visited {background: $*color_entry_interaction_links_background_hover; padding: 0.25em;}
-.text-links li:visited a, #comments .text-links li:visited a {color: $*color_entry_interaction_links_hover; text-decoration: none;}
+ul.text-links li:visited {$interaction_background_hover_css padding: 0.25em;}
+.text-links li:visited a, #comments .text-links li:visited a {$entry_interaction_links_hover_css text-decoration: none;}
 
 
 /*--- Comments ---*/
@@ -794,13 +810,13 @@ table.talkform {
     padding: .5em;
 }
 
-.tags-container a, .icons-container a, #archive-year a, #comments a, #archive-month a, .navigation a { color:$*color_entry_link; }
+.tags-container a, .icons-container a, #archive-year a, #comments a, #archive-month a, .navigation a { $entry_link_css }
 
-.tags-container a:active, .icons-container a:active, #archive-year a:active, #comments a:active, #archive-month a:active, .navigation:active { color:$*color_entry_link_active; }
+.tags-container a:active, .icons-container a:active, #archive-year a:active, #comments a:active, #archive-month a:active, .navigation:active { $entry_link_active_css }
 
-.tags-container a:hover, .icons-container a:hover, #archive-year a:hover, #comments a:hover, #archive-month a:hover, .navigation a:hover { color:$*color_entry_link_hover; }
+.tags-container a:hover, .icons-container a:hover, #archive-year a:hover, #comments a:hover, #archive-month a:hover, .navigation a:hover { $entry_link_hover_css }
 
-.tags-container a:visited, .icons-container a:visited, #archive-year a:visited, #comments a:visited, #archive-month a:visited, .navigation a:visited { color:$*color_entry_link_visited; }
+.tags-container a:visited, .icons-container a:visited, #archive-year a:visited, #comments a:visited, #archive-month a:visited, .navigation a:visited { $entry_link_visited_css }
 
 
 /*--- Archive Page ---*/
@@ -832,7 +848,7 @@ table.month th, table.month td, table.month td.day-empty {border: 0.2em solid $*
 
 .month td.day {
     background: $*color_calendar_background;
-    color: $*color_calendar_text;
+    $calendar_text_css
     font-weight: normal;
     padding: .5em;
     text-align: left;
@@ -846,10 +862,10 @@ table.month th, table.month td, table.month td.day-empty {border: 0.2em solid $*
     font-weight:bold;
     }
 
-.month td.day-has-entries a {color:$*color_calendar_link;}
-.month td.day-has-entries a:hover {color:$*color_calendar_link_hover;}
-.month td.day-has-entries a:active {color:$*color_calendar_link_active;}
-.month td.day-has-entries a:visited {color:$*color_calendar_link_visited;}
+.month td.day-has-entries a {$calendar_link_css}
+.month td.day-has-entries a:hover {$calendar_link_hover_css}
+.month td.day-has-entries a:active {$calendar_link_active_css}
+.month td.day-has-entries a:visited {$calendar_link_visited_css}
 
 .month dl, .month dt, .month dd {
     margin: 0;

@@ -196,6 +196,25 @@ function Page::print() {
 ##===============================
 
 function print_stylesheet () {
+    var string page_link_css = generate_color_css($*color_page_link, new Color, new Color);
+    var string page_link_visited_css = generate_color_css($*color_page_link_visited, new Color, new Color);
+    var string page_link_hover_css = generate_color_css($*color_page_link_hover, new Color, new Color);
+    var string page_link_active_css = generate_color_css($*color_page_link_active, new Color, new Color);
+    var string page_usernames_css = generate_color_css($*color_page_usernames, new Color, new Color);
+    var string page_usernames_visited_css = generate_color_css($*color_page_usernames_visited, new Color, new Color);
+    var string page_usernames_hover_css = generate_color_css($*color_page_usernames_hover, new Color, new Color);
+    var string page_usernames_active_css = generate_color_css($*color_page_usernames_active, new Color, new Color);
+    var string calendar_link_css = generate_color_css($*color_calendar_link, new Color, new Color);
+    var string calendar_link_visited_css = generate_color_css($*color_calendar_link_visited, new Color, new Color);
+    var string calendar_link_hover_css = generate_color_css($*color_calendar_link_hover, new Color, new Color);
+    var string calendar_link_active_css = generate_color_css($*color_calendar_link_active, new Color, new Color);
+    var string module_link_visited_css = generate_color_css($*color_module_link_visited, new Color, new Color);
+    var string module_link_hover_css = generate_color_css($*color_module_link_hover, new Color, new Color);
+    var string module_link_active_css = generate_color_css($*color_module_link_active, new Color, new Color);
+    var string header_accent_css = generate_color_css($*color_header_accent, new Color, new Color);
+    var string calendar_text_hover_css = generate_color_css($*color_calendar_text_hover, new Color, new Color);
+    var string calendar_background_hover_css = $*color_calendar_background_hover.as_string != "" ? "background: $*color_calendar_background_hover;" : "";
+
     var string medium_media_query = generate_medium_media_query();
     var string small_media_query = generate_small_media_query();
 
@@ -314,25 +333,25 @@ a, a:link, a:active, a:visited {
 
 /* Keep before ljuser */
 
-.comment a { color: $*color_page_link; }
-.comment a:visited { color: $*color_page_link_visited; }
-.comment a:hover { color: $*color_page_link_hover; }
-.comment a:active { color: $*color_page_link_active; }
+.comment a { $page_link_css }
+.comment a:visited { $page_link_visited_css }
+.comment a:hover { $page_link_hover_css }
+.comment a:active { $page_link_active_css }
 
 .ljuser a {
-    color: $*color_page_usernames;
+    $page_usernames_css
     }
 
 .ljuser a:visited {
-    color: $*color_page_usernames_visited;
+    $page_usernames_visited_css
     }
 
 .ljuser a:hover {
-    color: $*color_page_usernames_hover;
+    $page_usernames_hover_css
     }
 
 .ljuser a:active {
-    color: $*color_page_usernames_active;
+    $page_usernames_active_css
     }
 
 /* Page Containers
@@ -431,7 +450,7 @@ h2#pagetitle {
 
 h1#title:first-letter,
 h2#pagetitle:first-letter {
-    color: $*color_header_accent;
+    $header_accent_css
     }
 
 /* Navigation
@@ -529,7 +548,7 @@ h2#pagetitle:first-letter {
     }
 
 .entry .poster {
-    color: $*color_page_usernames;
+    $page_usernames_css
     display: block;
     padding-bottom: 2em;
     }
@@ -666,7 +685,7 @@ h2#pagetitle:first-letter {
     }
 
 .comment .comment-title a:hover {
-    color: $*color_page_link_hover;
+    $page_link_hover_css
     }
 
 .comment .header .datetime {
@@ -694,7 +713,7 @@ h2#pagetitle:first-letter {
     }
 
 .comment .poster-ip {
-    color: $*color_page_link;
+    $page_link_css
     }
 
 .comment-content {
@@ -738,11 +757,11 @@ h2#pagetitle:first-letter {
 
 .comment-interaction-links a:hover,
 .comment-management-links a:hover {
-    color: $*color_page_link_hover;
+    $page_link_hover_css
     }
 
 .edittime {
-     color: $*color_page_link;
+     $page_link_css
      padding-top: 1em;
     }
 
@@ -813,24 +832,24 @@ table.month th:first-child {
     }
 
 .month-wrapper .day-has-entries a {
-    color: $*color_calendar_link;
+    $calendar_link_css
     }
 
 .month-wrapper .day-has-entries:hover {
-    background: $*color_calendar_background_hover;
-    color: $*color_calendar_text_hover;
+    $calendar_background_hover_css
+    $calendar_text_hover_css
     }
 
 .month-wrapper .day-has-entries a:visited {
-    color: $*color_calendar_link_visited;
+    $calendar_link_visited_css
     }
 
 .month-wrapper .day-has-entries:hover p a {
-    color: $*color_calendar_link_hover;
+    $calendar_link_hover_css
     }
 
 .month-wrapper .day-has-entries a:active {
-    color: $*color_calendar_link_active;
+    $calendar_link_active_css
     }
 
 .month-wrapper .footer {
@@ -1070,22 +1089,22 @@ ul.userlite-interaction-links li {
 
 .module-calendar td a {
     background: $*color_calendar_background;
-    color: $*color_calendar_link;
+    $calendar_link_css
     display: block;
     text-align: center;
     }
 
 .module-calendar td a:visited {
-    color: $*color_calendar_link_visited;
+    $calendar_link_visited_css
     }
 
 .module-calendar td a:hover {
-    background: $*color_calendar_background_hover;
-    color: $*color_calendar_link_hover;
+    $calendar_background_hover_css
+    $calendar_link_hover_css
     }
 
 .module-calendar td a:active {
-    color: $*color_calendar_link_active;
+    $calendar_link_active_css
     }
 
 .module-tags_multilevel li {
@@ -1125,17 +1144,17 @@ ul.userlite-interaction-links li {
 
 .module-powered a:visited,
 .module .manage-link a:visited {
-    color: $*color_module_link_visited;
+    $module_link_visited_css
     }
 
 .module-powered a:hover,
 .module .manage-link a:hover {
-    color: $*color_module_link_hover;
+    $module_link_hover_css
     }
 
 .module-powered a:active,
 .module .manage-link a:active {
-    color: $*color_module_link_active;
+    $module_link_active_css
     }
 
 .module-search .search-box {

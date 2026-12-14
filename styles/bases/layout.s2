@@ -729,7 +729,7 @@ $navlinks_css
 
 /* ====================== NAVIGATION BAR ======================= */
 
-.navigation ul {margin: 0; padding: 0; none; border-top: 0.083em solid $*color_page_border; }
+.navigation ul {margin: 0; padding: 0; border-top: 0.083em solid $*color_page_border; }
 .navigation li {display: inline; padding: 0 1em 0 1em; border-right: 0.083em solid $*color_page_border; }
 li.page-separator {display: none;}
 .navigation li + li {margin-left: -0.25em;}
@@ -810,7 +810,7 @@ border-bottom: 0.083em solid $*color_entry_border; background: $*color_comment_t
 .tag ul { padding: 0; margin: 0; }
 .tag li {display: inline; margin: 0; }
 
-.metadata li, .metadata li + li + li {background: $*color_comment_title_background; color: }
+.metadata li, .metadata li + li + li {background: $*color_comment_title_background; }
 .metadata li + li , .metadata li + li + li + li {background: $*color_entry_background; }
 
 /* ====================== ENTRY TOOLS ======================= */
