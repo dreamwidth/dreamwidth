@@ -140,6 +140,9 @@ unless ($pid) {
             }
             $reply->( body => $body, no_revision => 1 );
         }
+        elsif ( $mode eq 'url-print' ) {
+            $reply->( body => qq{$body\n} );
+        }
         elsif ( $mode eq 'reprint' )  { $reply->( body        => 'p { color: red; }' ) }
         elsif ( $mode eq 'echo' )     { $reply->( body        => $body ) }
         elsif ( $mode eq 'stale' )    { $reply->( body        => $body, profile => 'extcss' ) }
@@ -243,6 +246,9 @@ unless ($pid) {
                 };
         }
 
+        if ( $mode eq 'url-print' ) {
+            $_->{comparison} = 'equivalent' for @items;
+        }
         if ( $mode eq 'batch-comparison' ) {
             $items[0]{comparison}        = 'equivalent';
             $items[1]{comparison}        = 'uncomparable';
@@ -284,7 +290,7 @@ unless ($pid) {
                 $conn, $path, $body,
                 sub {
                     push @{ $_[0]{head} }, 'X-DW-CSS-Comparison: equivalent'
-                        if $compare && $path =~ m!^reprint/!;
+                        if $compare && $path =~ m!^(?:reprint|url-print)/!;
                     $print->( $conn, $_[0] );
                 }
             );
@@ -717,6 +723,31 @@ sub css_rollout {
 }
 
 my $http_css = 'p { background: url(http://example.com/a.png) }';
+
+# An equivalent response can have undergone the same URL transform as Perl.
+# A rewrite inside a string or comment is not evidence about CSS URLs.
+{
+    local %LJ::SERVICE_ROLLOUT = css_rollout('url-print');
+    my $clean = $source{css_s2_custom_css};
+    $clean->($http_css);
+    is( scalar( () = records() ), 0, 'same proxy target on a reprint' );
+    $clean->('p{background:url()}');
+    is( scalar( () = records() ), 0, 'an empty URL can acquire quotes' );
+    my $send = DW::CSSCleaner::hold_comparisons( sub { $clean->($http_css) } );
+    $send->();
+    ok( batch_sent()->{items}[0]{compare}, 'compare the input before URL rewriting' );
+    is( scalar( () = records() ), 0, 'same proxy target in a batch' );
+
+    for my $bad ( q{p{content:'url(x)'}}, q{/* url(x) */ p{color:red}} ) {
+        $clean->($bad);
+        is( scalar( () = records() ), 1, 'URL-like text outside a URL stays visible' );
+    }
+    LJ::Hooks::are_hooks('css_cleaner_transform');
+    local $LJ::HOOKS{css_cleaner_transform} =
+        [ sub { my $ref = shift; $$ref =~ s/a\.png/b.png/ if $$ref =~ /\n\z/ } ];
+    $clean->($http_css);
+    is( scalar( () = records() ), 1, 'a different target after the hook stays visible' );
+}
 
 for my $operation ( sort keys %source ) {
     my $clean = $source{$operation};
