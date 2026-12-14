@@ -905,7 +905,7 @@ function Page::print_default_stylesheet()
 
     .tag ul {
         display: inline;
-        margin 0px;
+        margin: 0px;
         padding: 0px;
         padding-left: 0;
     }
@@ -1177,7 +1177,7 @@ function Page::print_default_stylesheet()
 
     .icon-keywords ul {
         display: inline;
-        margin 0;
+        margin: 0;
         padding-left: 0;
     }
 
