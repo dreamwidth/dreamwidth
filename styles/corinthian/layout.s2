@@ -82,6 +82,26 @@ function header_navlinks_color() : string {
 }
 
 function print_stylesheet () {
+    var string entry_link_css = generate_color_css($*color_entry_link, new Color, new Color);
+    var string entry_link_visited_css = generate_color_css($*color_entry_link_visited, new Color, new Color);
+    var string entry_link_hover_css = generate_color_css($*color_entry_link_hover, new Color, new Color);
+    var string entry_link_active_css = generate_color_css($*color_entry_link_active, new Color, new Color);
+    var string calendar_link_css = generate_color_css($*color_calendar_link, new Color, new Color);
+    var string calendar_link_visited_css = generate_color_css($*color_calendar_link_visited, new Color, new Color);
+    var string calendar_link_hover_css = generate_color_css($*color_calendar_link_hover, new Color, new Color);
+    var string calendar_link_active_css = generate_color_css($*color_calendar_link_active, new Color, new Color);
+    var string calendar_text_css = generate_color_css($*color_calendar_text, new Color, new Color);
+    var string entry_title_css = generate_color_css($*color_entry_title, new Color, new Color);
+    var string comment_title_css = generate_color_css($*color_comment_title, new Color, new Color);
+    var string page_subtitle_css = generate_color_css($*color_page_subtitle, new Color, new Color);
+    var string module_title_css = generate_color_css($*color_module_title, new Color, new Color);
+    var string calendar_background_css = $*color_calendar_background.as_string != "" ? "background-color: $*color_calendar_background;" : "";
+    var string entry_border_css = $*color_entry_border.as_string != "" ? "background-color: $*color_entry_border;" : "";
+    var string entry_title_background_css = $*color_entry_title_background.as_string != "" ? "background-color: $*color_entry_title_background;" : "";
+    var string comment_title_background_css = $*color_comment_title_background.as_string != "" ? "background-color: $*color_comment_title_background;" : "";
+    var string module_title_background_css = $*color_module_title_background.as_string != "" ? "background-color: $*color_module_title_background;" : "";
+    var string module_border_css = $*color_module_border.as_string != "" ? "background-color: $*color_module_border;" : "";
+
     var string medium_media_query = generate_medium_media_query();
 
     var string entry_title_font = generate_font_css($*font_entry_title, $*font_base, $*font_fallback, $*font_entry_title_size, $*font_entry_title_units);
@@ -149,13 +169,13 @@ input, textarea {
     }
 
 ::selection {
-    background-color: $*color_calendar_background;
-    color: $*color_calendar_text;
+    $calendar_background_css
+    $calendar_text_css
     }
 
 blockquote {
-    background-color: $*color_calendar_background;
-    color: $*color_calendar_text;
+    $calendar_background_css
+    $calendar_text_css
     margin: 15px 15px 15px 70px;
     padding: 10px;
     width: 65%;
@@ -252,10 +272,10 @@ hr,
     .two-columns #tertiary {color: $*color_page_text; background: $*color_entry_background; margin: 0;}
     .two-columns #tertiary .module { background: transparent;}
 
-    .two-columns #tertiary a { color: $*color_entry_link }
-    .two-columns #tertiary a:visited { color: $*color_entry_link_visited }
-    .two-columns #tertiary a:hover { color: $*color_entry_link_hover }
-    .two-columns #tertiary a:active { color; $*color_entry_link_active }
+    .two-columns #tertiary a { $entry_link_css }
+    .two-columns #tertiary a:visited { $entry_link_visited_css }
+    .two-columns #tertiary a:hover { $entry_link_hover_css }
+    .two-columns #tertiary a:active { $entry_link_active_css }
 
     .multiple-columns .module {
         display: block;
@@ -327,7 +347,7 @@ h1#title a {
 
 h2#subtitle,
 h2#pagetitle {
-    color: $*color_page_subtitle;
+    $page_subtitle_css
     font-weight: lighter;
     margin: 0;
     padding: 0;
@@ -356,8 +376,8 @@ h2#pagetitle {
     }
 
 .entry .header {
-    background-color: $*color_entry_title_background;
-    color: $*color_entry_title;
+    $entry_title_background_css
+    $entry_title_css
     margin-bottom: 5px;
     padding: 5px 10px;
     text-align: right;
@@ -369,13 +389,13 @@ h3.entry-title {
     }
 
 .datetime {
-    color: $*color_entry_link;
+    $entry_link_css
     font-size: .75em;
     text-transform: uppercase;
     }
 
 .entry .userpic img {
-    background-color: $*color_entry_border;
+    $entry_border_css
     padding: 10px;
     }
 
@@ -394,7 +414,7 @@ h3.entry-title {
 .metadata-item-music,
 .metadata-item-mood,
 .tag ul {
-    color: $*color_entry_link;
+    $entry_link_css
     text-align: right;
     text-transform: uppercase;
     }
@@ -454,21 +474,21 @@ ul.entry-interaction-links li {
     margin-bottom: 15px;
     }
 
-.comment-wrapper .comment a { color: $*color_entry_link; }
-.comment-wrapper .comment a:visited { color: $*color_entry_link_visited; }
-.comment-wrapper .comment a:hover { color: $*color_entry_link_hover; }
-.comment-wrapper .comment a:active { color: $*color_entry_link_active; }
+.comment-wrapper .comment a { $entry_link_css }
+.comment-wrapper .comment a:visited { $entry_link_visited_css }
+.comment-wrapper .comment a:hover { $entry_link_hover_css }
+.comment-wrapper .comment a:active { $entry_link_active_css }
 
 .comment .header {
-    background-color: $*color_comment_title_background;
-    color: $*color_comment_title;
+    $comment_title_background_css
+    $comment_title_css
     padding: 5px 10px;
     margin-bottom: 5px;
     text-align: right;
     }
 
 .comment .comment-title a {
-    color: $*color_comment_title;
+    $comment_title_css
     }
 
 .partial .comment-title {
@@ -482,7 +502,7 @@ ul.entry-interaction-links li {
     }
 
 .comment .userpic img {
-    background-color: $*color_entry_border;
+    $entry_border_css
     padding: 10px;
     }
 
@@ -512,10 +532,10 @@ ul.comment-management-links {
     padding: 10px;
     }
 
-.bottomcomment a { color: $*color_entry_link; }
-.bottomcomment a:visited { color: $*color_entry_link_visited; }
-.bottomcomment a:hover { color: $*color_entry_link_hover; }
-.bottomcomment a:active { color: $*color_entry_link_active; }
+.bottomcomment a { $entry_link_css }
+.bottomcomment a:visited { $entry_link_visited_css }
+.bottomcomment a:hover { $entry_link_hover_css }
+.bottomcomment a:active { $entry_link_active_css }
 
 #qrformdiv input {
     margin: 1px;
@@ -547,10 +567,10 @@ table.talkform input {
     padding: 20px;
     }
 
-.month a { color: $*color_entry_link; }
-.month a:visited { color: $*color_entry_link_visited; }
-.month a:hover { color: $*color_entry_link_hover; }
-.month a:active { color: $*color_entry_link_active; }
+.month a { $entry_link_css }
+.month a:visited { $entry_link_visited_css }
+.month a:hover { $entry_link_hover_css }
+.month a:active { $entry_link_active_css }
 
 .month table {
     border: none;
@@ -569,9 +589,9 @@ table.talkform input {
     }
 
 table.month th {
-    background-color: $*color_calendar_background;
+    $calendar_background_css
     border: 1px solid $*color_entry_border;
-    color: $*color_calendar_text;
+    $calendar_text_css
     margin: 0 2px;
     padding: 5px 2px;
     font-size: 1.05em;
@@ -591,8 +611,8 @@ table.month td.day {
     }
 
 .month td.day-has-entries {
-    background-color: $*color_calendar_background;
-    color: $*color_calendar_text;
+    $calendar_background_css
+    $calendar_text_css
     }
 
 .month td.day-has-entries p {
@@ -603,19 +623,19 @@ table.month td.day {
     }
 
 .month td.day-has-entries p a {
-    color: $*color_calendar_link;
+    $calendar_link_css
     }
 
 .month td.day-has-entries p a:visited {
-    color: $*color_calendar_link_visited;
+    $calendar_link_visited_css
     }
 
 .month td.day-has-entries p a:hover {
-    color: $*color_calendar_link_hover;
+    $calendar_link_hover_css
     }
 
 .month td.day-has-entries p a:active {
-    color: $*color_calendar_link_active;
+    $calendar_link_active_css
     }
 
 .month dl, .month dt, .month dd {
@@ -634,14 +654,14 @@ table.month td.day {
     margin-bottom: 10px;
     }
 
-.page-tags .tags-container a { color: $*color_entry_link; }
-.page-tags .tags-container a:visited { color: $*color_entry_link_visited; }
-.page-tags .tags-container a:hover { color: $*color_entry_link_hover; }
-.page-tags .tags-container a:active { color: $*color_entry_link_active; }
+.page-tags .tags-container a { $entry_link_css }
+.page-tags .tags-container a:visited { $entry_link_visited_css }
+.page-tags .tags-container a:hover { $entry_link_hover_css }
+.page-tags .tags-container a:active { $entry_link_active_css }
 
 .page-tags .tags-container h2 {
-    background-color: $*color_entry_title_background;
-    color: $*color_entry_title;
+    $entry_title_background_css
+    $entry_title_css
     font-size: 1.17em;
     $entry_title_font
     font-weight: normal;
@@ -668,14 +688,14 @@ table.month td.day {
     margin-bottom: 10px;
     }
 
-.icons-container a { color: $*color_entry_link; }
-.icons-container a:visited { color: $*color_entry_link_visited; }
-.icons-container a:hover { color: $*color_entry_link_hover; }
-.icons-container a:active { color: $*color_entry_link_active; }
+.icons-container a { $entry_link_css }
+.icons-container a:visited { $entry_link_visited_css }
+.icons-container a:hover { $entry_link_hover_css }
+.icons-container a:active { $entry_link_active_css }
 
 .icons-container h2 {
-    background-color: $*color_entry_title_background;
-    color: $*color_entry_title;
+    $entry_title_background_css
+    $entry_title_css
     font-size: 1.17em;
     $entry_title_font
     font-weight: normal;
@@ -729,8 +749,8 @@ table.month td.day {
     }
 
 h2.module-header {
-    background-color: $*color_module_title_background;
-    color: $*color_module_title;
+    $module_title_background_css
+    $module_title_css
     font-weight: normal;
     margin: 0 0 5px 0;
     padding: 5px 10px;
@@ -739,7 +759,7 @@ h2.module-header {
     }
 
 h2.module-header a {
-    color: $*color_module_title;
+    $module_title_css
     }
 
 .module-content {
@@ -761,7 +781,7 @@ ul.module-list-item li {
     }
 
 .module-content .userpic img {
-    background-color: $*color_module_border;
+    $module_border_css
     padding: 10px;
     }
 
@@ -815,9 +835,9 @@ line-height: 120%;
     }
 
 .module-calendar th {
-    background-color: $*color_calendar_background;
+    $calendar_background_css
     border: 1px solid $*color_module_border;
-    color: $*color_calendar_text;
+    $calendar_text_css
     margin: 0 2px;
     padding: 3px 8px;
     text-transform: uppercase;
@@ -830,27 +850,27 @@ line-height: 120%;
     }
 
 .module-calendar td.entry-day {
-    background-color: $*color_calendar_background;
+    $calendar_background_css
     border: 1px solid $*color_module_border;
-    color: $*color_calendar_text;
+    $calendar_text_css
     margin: 0 1px;
     text-transform: uppercase;
     }
 
 .module-calendar td.entry-day a {
-    color: $*color_calendar_link;
+    $calendar_link_css
     }
 
 .module-calendar td.entry-day a:visited {
-    color: $*color_calendar_link_visited;
+    $calendar_link_visited_css
     }
 
 .module-calendar td.entry-day a:hover {
-    color: $*color_calendar_link_hover;
+    $calendar_link_hover_css
     }
 
 .module-calendar td.entry-day a:active {
-    color: $*color_calendar_link_active;
+    $calendar_link_active_css
     }
 
 .module-search .search-box {
@@ -873,13 +893,13 @@ line-height: 120%;
     text-decoration: none;
     }
 
-.ContextualPopup a { color: $*color_entry_link; }
-.ContextualPopup a:visited { color: $*color_entry_link_visited; }
-.ContextualPopup a:hover { color: $*color_entry_link_hover; }
-.ContextualPopup a:active { color: $*color_entry_link_active; }
+.ContextualPopup a { $entry_link_css }
+.ContextualPopup a:visited { $entry_link_visited_css }
+.ContextualPopup a:hover { $entry_link_hover_css }
+.ContextualPopup a:active { $entry_link_active_css }
 
 .ContextualPopup .Userpic {
-    background-color: $*color_entry_border;
+    $entry_border_css
     margin: 5px;
     padding: 5px;
     }

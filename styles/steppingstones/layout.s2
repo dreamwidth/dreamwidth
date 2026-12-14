@@ -54,6 +54,15 @@ function header_navlinks_foreground() : string {
 }
 
 function print_stylesheet() {
+var string entry_link_css = generate_color_css($*color_entry_link, new Color, new Color);
+var string entry_link_visited_css = generate_color_css($*color_entry_link_visited, new Color, new Color);
+var string entry_link_hover_css = generate_color_css($*color_entry_link_hover, new Color, new Color);
+var string entry_link_active_css = generate_color_css($*color_entry_link_active, new Color, new Color);
+var string entry_title_css = generate_color_css($*color_entry_title, new Color, new Color);
+var string comment_title_css = generate_color_css($*color_comment_title, new Color, new Color);
+var string entry_interaction_links_css = generate_color_css($*color_entry_interaction_links, new Color, new Color);
+var string entry_title_height = $*font_entry_title_size != "" ? "height: $*font_entry_title_size$*font_entry_title_units;" : "";
+
 var string medium_media_query = generate_medium_media_query();
 
 var string header_colors = generate_color_css( $*color_page_title, $*color_header_background, new Color );
@@ -255,10 +264,10 @@ dl dt { font-weight: bold; }
     padding: .25em;
     }
 
-.navigation ul li a { color: $*color_entry_link; }
-.navigation ul li a:visited { color: $*color_entry_link_visited; }
-.navigation ul li a:hover { color: $*color_entry_link_hover; }
-.navigation ul li a:active { color: $*color_entry_link_active; }
+.navigation ul li a { $entry_link_css }
+.navigation ul li a:visited { $entry_link_visited_css }
+.navigation ul li a:hover { $entry_link_hover_css }
+.navigation ul li a:active { $entry_link_active_css }
 
 /* Entries
 ******************************/
@@ -287,7 +296,7 @@ dl dt { font-weight: bold; }
 /* Use H3 default font size or custom size if set */
 .no-subject .entry .entry-title {
     height: 1.17em;
-    height: $*font_entry_title_size$*font_entry_title_units;
+    $entry_title_height
     }
 
 .entry .contents { padding: .5em .5em 0; }
@@ -358,12 +367,12 @@ ul.entry-interaction-links {
     padding: .5em;
     }
 
-.comment a { color: $*color_entry_link; }
-.comment a:visited { color: $*color_entry_link_visited; }
-.comment a:hover { color: $*color_entry_link_hover; }
-.comment a:active { color: $*color_entry_link_active; }
+.comment a { $entry_link_css }
+.comment a:visited { $entry_link_visited_css }
+.comment a:hover { $entry_link_hover_css }
+.comment a:active { $entry_link_active_css }
 
-.comment .header .datetime { color: $*color_entry_title; }
+.comment .header .datetime { $entry_title_css }
 
 .comment-title {
     font-weight: bold;
@@ -373,7 +382,7 @@ ul.entry-interaction-links {
 /* Restore comment title color */
 .comment-title,
 .comment-title a {
-    color: $*color_comment_title;
+    $comment_title_css
     }
 
 .partial .comment-title {
@@ -428,13 +437,13 @@ ul.entry-interaction-links {
     }
 
 /* User color if there is one */
-.bottomcomment .entry-interaction-links a { color: $*color_entry_interaction_links; }
+.bottomcomment .entry-interaction-links a { $entry_interaction_links_css }
 
 /* Otherwise fall back on entry colors */
-.bottomcomment a { color: $*color_entry_link; }
-.bottomcomment a:visited { color: $*color_entry_link_visited; }
-.bottomcomment a:hover { color: $*color_entry_link_hover; }
-.bottomcomment a:active { color: $*color_entry_link_active; }
+.bottomcomment a { $entry_link_css }
+.bottomcomment a:visited { $entry_link_visited_css }
+.bottomcomment a:hover { $entry_link_hover_css }
+.bottomcomment a:active { $entry_link_active_css }
 
 .bottomcomment .entry-management-links,
 .bottomcomment .entry-interaction-links {
@@ -460,10 +469,10 @@ div.month {
     padding: 1em;
     }
 
-.month a { color: $*color_entry_link; }
-.month a:visited { color: $*color_entry_link_visited; }
-.month a:hover { color: $*color_entry_link_hover; }
-.month a:active { color: $*color_entry_link_active; }
+.month a { $entry_link_css }
+.month a:visited { $entry_link_visited_css }
+.month a:hover { $entry_link_hover_css }
+.month a:active { $entry_link_active_css }
 
 table.month td,
 table.month th {
@@ -497,10 +506,10 @@ table.month th {
     padding: 1em;
     }
 
-.tags-container a { color: $*color_entry_link; }
-.tags-container a:visited { color: $*color_entry_link_visited; }
-.tags-container a:hover { color: $*color_entry_link_hover; }
-.tags-container a:active { color: $*color_entry_link_active; }
+.tags-container a { $entry_link_css }
+.tags-container a:visited { $entry_link_visited_css }
+.tags-container a:hover { $entry_link_hover_css }
+.tags-container a:active { $entry_link_active_css }
 
 /* Icons Page
 ******************************/
@@ -511,10 +520,10 @@ table.month th {
     padding: 1em;
     }
 
-.icons-container a { color: $*color_entry_link; }
-.icons-container a:visited { color: $*color_entry_link_visited; }
-.icons-container a:hover { color: $*color_entry_link_hover; }
-.icons-container a:active { color: $*color_entry_link_active; }
+.icons-container a { $entry_link_css }
+.icons-container a:visited { $entry_link_visited_css }
+.icons-container a:hover { $entry_link_hover_css }
+.icons-container a:active { $entry_link_active_css }
 
 .sorting-options ul { padding-left: 0; }
 
