@@ -557,11 +557,23 @@ encoding differs.
   shorter colors, different quoting and omitted trailing semicolons.
 - `uncomparable` means the service could not safely make that print. It requires
   valid UTF-8 without a leading BOM or literal NUL and disables error recovery.
-  An independent token check compares rule boundaries, selector text, ordered
+  An independent token check compares rule boundaries, selectors, ordered
   property names (including duplicates), priorities, and values the parser treats
-  as token streams, including custom properties.
-  It handles style rules and `@media`. Other at-rules and changes the check
-  cannot account for remain visible for investigation.
+  as token streams. Except for custom properties, a value which is empty but
+  for comments is refused.
+  - In selectors, `@media` queries and those values, the check allows the same
+    string written with other quotes or escapes, `url(a)` for `url("a")`, and
+    whitespace which separates nothing.
+  - In those values it also allows hex colors, color names and opaque integer
+    `rgb()` to be respelled, only in color properties and their `var()` and
+    gradient arguments.
+  - Custom properties must be printed as written.
+  - The check handles style rules, `@media`, `@font-face` (at the top level or in
+    `@media`, with descriptors held to the same test and no `!important`) and
+    `<!--` and `-->` between top-level rules. Other at-rules and changes the
+    check cannot account for, such as respelled numbers, translucent colors in
+    token streams, or a quoted `@font-face` family name printed without quotes,
+    remain visible for investigation.
 - `different` includes policy removals, any other mismatch with a trusted print
   and byte differences where the service comparison is unavailable or ignored.
 
