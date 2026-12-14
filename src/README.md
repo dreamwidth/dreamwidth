@@ -564,11 +564,17 @@ encoding differs.
   valid UTF-8 without a leading BOM or literal NUL and disables error recovery.
   An independent token check compares rule boundaries, selectors, ordered
   property names (including duplicates), priorities, and values the parser treats
-  as token streams. Except for custom properties, a value which is empty but
+  as token streams. Within a block, the print moves `!important` declarations
+  after normal ones, so order is only compared between declarations of the same
+  priority. Comments before a rule are ignored; a comment inside a selector or
+  query is not. Except for custom properties, a value which is empty but
   for comments is refused.
   - In selectors, `@media` queries and those values, the check allows the same
     string written with other quotes or escapes, `url(a)` for `url("a")`, and
     whitespace which separates nothing.
+  - In selectors, outside brackets and parentheses, `::before`, `::after`,
+    `::first-line` and `::first-letter` may be printed with one colon, or the
+    reverse.
   - In those values it also allows hex colors, color names and opaque integer
     `rgb()` to be respelled, only in color properties and their `var()` and
     gradient arguments.
