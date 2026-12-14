@@ -25,9 +25,12 @@ use sha2::{Digest, Sha256};
 /// Identifies what this build does with a given set of rules. Change it whenever
 /// the filtering code or the pinned Lightning CSS version changes. It is part
 /// of every profile's revision.
-pub const ENGINE_REVISION: &str = "css-6+lightningcss-git-5cbe4bb66d2112ce9265995d6ec14af11aa294e2";
+pub const ENGINE_REVISION: &str = "css-7+lightningcss-git-5cbe4bb66d2112ce9265995d6ec14af11aa294e2";
 
 const SCHEMA: u32 = 1;
+
+/// Properties which attach script to an element. No profile keeps them.
+const SCRIPT_PROPERTIES: [&str; 3] = ["behavior", "-ms-behavior", "-moz-binding"];
 
 /// The name which selects every custom property.
 const CUSTOM_PROPERTIES: &str = "--*";
@@ -309,10 +312,17 @@ impl Profile {
         self.rules.urls.allow_without_scheme
     }
 
-    /// Whether the property filters keep a declaration. An include list keeps a
-    /// declaration only if it covers everything the property sets; an exclude
-    /// list removes one which sets anything it names.
+    /// Whether a declaration's property is kept. Script properties never are.
+    /// Beyond those, an include list keeps a declaration only if it covers
+    /// everything the property sets; an exclude list removes one which sets
+    /// anything it names.
     pub(crate) fn allows_property(&self, id: &PropertyId<'_>) -> bool {
+        if SCRIPT_PROPERTIES
+            .iter()
+            .any(|name| id.name().eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
         if self.include.is_none() && self.exclude.is_none() {
             return true;
         }

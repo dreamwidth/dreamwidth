@@ -302,25 +302,72 @@ service.
   Classic ignores. Image sets also use `x`.
 - Output is reserialized, not minified. Comments are dropped (except `/*!` ones
   at the top) and some values are written differently.
-- It does not look for script-capable properties or functions such as
-  `behavior`, `-moz-binding` or `expression()`.
+- Every profile drops declarations named `behavior`, `-ms-behavior` or
+  `-moz-binding`. The value check rejects the `expression()` function wherever
+  it checks URLs, with the same scope of removal. These checks use decoded CSS
+  names and ignore ASCII case. Ordinary text and names such as
+  `scroll-behavior` remain available.
+- After printing a stylesheet, Rust escapes the slash in HTML `style` end tags,
+  including those in strings and preserved comments. This can change the tokens
+  of a bare custom property. Declaration lists are CSS for a caller to escape
+  when writing an HTML attribute.
 
 ### Before Rust answers real users
 
-The Rust cleaner is given the stylesheet itself, not the Perl cleaner's output,
-so where it answers (`rust_primary_pct`), none of the Perl cleaner's checks
-apply. These differences need a decision before that happens outside local
-testing:
+With `rust_primary_pct` at zero, Perl supplies every response. Shadow agreement
+measures compatibility. Both cleaners can agree on a result that violates the
+[site policy](../doc/CLEANER-POLICY.md).
 
-- The Perl cleaner rejects a whole stylesheet that mentions `expression`,
-  `behavior`, `-moz-binding`, `javascript` and similar, hex escapes, HTML tags
-  or control bytes. The Rust policy only removes at-rules and literal URL
-  schemes, so these pass through.
-- Values assembled through custom-property substitution are not checked.
+#### What replaces the Perl checks
 
-Shadow calls (`rust_primary_pct` 0) serve only Perl output.
+- Perl can reject the entire input. Rust removes a denied declaration or rule
+  and keeps its neighbors. It drops imports and charset directives, reads
+  UTF-8 with replacement, and applies the profile to literal URL schemes.
+  The shipped profiles allow HTTP, HTTPS and references without a scheme.
+- CSS parsing handles escapes, whitespace and comments. Rust does not reject
+  every hex escape, control byte or piece of HTML-looking text. It does not
+  repeat Perl's numeric entity decoding or reject leftover entity syntax.
+  The HTML parser handles entities in attributes. Stylesheet text and external
+  CSS have different parsing rules.
+- Rust checks specific properties and functions. It does not strip slashes or
+  search reduced text for scripting words like `eval`, `cookie`, `window` or
+  `parent`. It needs no exception for `comment-bake-cookie`. The checks above
+  do not cover every historical browser extension.
+- The separate HTML attribute checks remain. The word checks in
+  `LJ::CleanHTML` depend on `cleancss`. Neither those checks nor the attribute
+  checks in `HTMLCleaner` cover stylesheets. When Rust answers `/extcss`, the
+  Perl cleaner never filters that answer. The same would apply to an inline
+  stylesheet if Rust supplied it.
 
-Roll the service out before the site: a service without
+#### Conditions for serving Rust output
+
+1. For each surface, verify the final embedded result after URL rewriting and
+   HTML escaping. The Perl URL hook edits text after cleaning. Check it
+   separately, including any markup and URLs it can introduce. Decide how to
+   constrain resources whose targets depend on variable substitution.
+   S2 checks braces in `css-attrib` but stores the result for the layout to
+   print. HTML attribute escaping at that point remains unverified.
+2. Keep entry, comment and anonymous restrictions in place. The shipped CSS
+   profiles alone do not enforce them. Check containment, resource loading,
+   and access to controls on journal and site pages at narrow widths and zoom.
+3. Keep the Perl setup pass for S2 templates and arbitrary CSS fragments until
+   they have a defined cleaning context. Layouts can print them outside the
+   final stylesheet buffer.
+4. Inline calls only compare today. Before serving their results, define and
+   test failure handling for individual items, whole batches and S2 deadlines.
+   Never substitute raw input on failure. A failed Rust-primary `/extcss`
+   request already returns empty, uncacheable CSS.
+
+Run the [Rust policy tests](css-cleaner/tests/policy.rs) directly. The
+[HTML XSS suite](../t/cleaner-xss.t) can pass without reaching a CSS cleaner
+because earlier filters handle its cases. Verify actual calls through each
+surface and check decoded attributes as well as the service response.
+
+Deploy the service first. The fixed checks above require `css-7`. A revision
+mismatch still serves a Rust-primary response on a cache miss and skips caching
+it. Update any `rust_revision` override to match the service.
+
+A service without
 [`/v1/css/batch`](#batch-route) answers it with an error, which makes every
 comparison made in a scope `incomplete`. Perl output is unchanged, but nothing is learned
 until the service is newer.

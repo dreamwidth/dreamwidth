@@ -16,7 +16,7 @@ use dw_css_cleaner::{clean_declarations, clean_stylesheet, ProfileSet};
 
 // The Perl client expects this revision; t/css-cleaner-service.t reads it here.
 const SHIPPED_DEFAULT_REVISION: &str =
-    "css-6+lightningcss-git-5cbe4bb66d2112ce9265995d6ec14af11aa294e2+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
+    "css-7+lightningcss-git-5cbe4bb66d2112ce9265995d6ec14af11aa294e2+extcss+ba99c1a6d62df94f66c44ddb0659c0bfe07a72b4cf852e2c33c5acc2ea6eb14a";
 
 const URLS: &str = r#""urls": {"schemes": ["http", "https"], "allow_without_scheme": true}"#;
 
@@ -365,6 +365,37 @@ fn a_revision_follows_the_rules_and_not_how_they_are_written() {
     for (i, a) in all.iter().enumerate() {
         for b in &all[i + 1..] {
             assert_ne!(a, b);
+        }
+    }
+}
+
+#[test]
+fn script_properties_are_removed_whatever_a_profile_lists() {
+    let css = r"color: green; behavior: example; -ms-Behavior: example !important;
+                -moz-bind\69ng: example; --behavior: a";
+    for properties in [
+        "",
+        r#""exclude": []"#,
+        r#""exclude": ["margin"]"#,
+        r#""include": ["color", "--*"]"#,
+    ] {
+        let profiles = parse(&format!(
+            r#"{{"at_rules": ["page", "keyframes"], {URLS}, "properties": {{{properties}}}}}"#
+        ));
+        let profile = profiles.default_stylesheet();
+        let sheet = format!(
+            "p {{ {css} }} @keyframes k {{ to {{ {css} }} }}
+             @page {{ {css}; @top-left {{ {css} }} }}"
+        );
+        for output in [
+            clean_stylesheet(sheet.as_bytes(), profile).unwrap(),
+            clean_declarations(css.as_bytes(), profile).unwrap(),
+        ] {
+            assert_kept_and_removed(
+                &output.to_ascii_lowercase(),
+                &["color: green", "--behavior: a"],
+                &[" behavior:", "-ms-behavior", "binding"],
+            );
         }
     }
 }
