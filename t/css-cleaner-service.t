@@ -1032,6 +1032,18 @@ for my $operation ( sort keys %attribute ) {
     $attribute{css_comment_style_attr}->('color: red; margin: 0');
     is( received(), 'color: red; ', 'comments also drop positioning first' );
 
+    # Byte input can contain literal UTF-8 alongside HTML character references.
+    for my $operation (qw( css_event_style_attr css_comment_style_attr css_html_style_attr )) {
+        $attribute{$operation}->("--separator: '\xc3\xa9 &#183; &amp;#183;'");
+        is(
+            received(),
+            "--separator: '\xc3\xa9 \xc2\xb7 &#183;'",
+            "$operation: decode once and preserve literal UTF-8"
+        );
+    }
+    $attribute{css_event_style_attr}->("--separator: '\xff &#183;'");
+    is( received(), "--separator: '\xff \xb7'", 'leave invalid input bytes alone' );
+
     my $before = hits('echo');
     $attribute{css_comment_style_attr}->('position: absolute');
     {

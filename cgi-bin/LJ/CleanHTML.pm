@@ -787,6 +787,30 @@ TOKEN:
                     delete $hash->{$_};
                 }
 
+                # HTML::Parser in byte mode can mix a single Latin-1 byte
+                # from an entity with literal UTF-8 in the same attribute.
+                # Read style from the original tag in UTF-8 mode before the
+                # normal attribute checks. Never decode an entity twice.
+                if (   exists $hash->{style}
+                    && !utf8::is_utf8($$data)
+                    && $token->[4] =~ /&/
+                    && $hash->{style} =~ /[^\x00-\x7f]/ )
+                {
+                    my $raw  = $token->[4];
+                    my $rest = $raw;
+                    decode( 'UTF-8', $rest, Encode::FB_QUIET );
+                    if ( !length $rest ) {
+                        my $parser = HTML::TokeParser->new( \$raw );
+                        $parser->utf8_mode(1);
+                        my $start_tag = $parser->get_token;
+                        $hash->{style} = $start_tag->[2]{style}
+                            if $start_tag
+                            && $start_tag->[0] eq 'S'
+                            && $start_tag->[1] eq $token->[1]
+                            && exists $start_tag->[2]{style};
+                    }
+                }
+
                 if ( $tag eq "form" ) {
                     my $action = lc( $hash->{'action'} );
                     my $deny   = 0;
