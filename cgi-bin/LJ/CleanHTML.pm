@@ -898,9 +898,10 @@ TOKEN:
                             if ($remove_positioning) {
                                 $hash->{style} =~ s/margin.*?(?:;|$)//gi;
 
-                                # whole property names only, so line-height survives
+                                # match whole property names, so no prefix is left behind
+                                # to damage the next declaration
                                 $hash->{style} =~
-                                    s/(?<![\w-])(?:(?:min|max)-)?height\s*?:.*?(?:;|$)//gi;
+                                    s/(?<![\w-])(?:(?:min|max|line)-)?height\s*?:.*?(?:;|$)//gi;
                                 $hash->{style} =~ s/display\s*?:\s*?none\s*?(?:;|$)//gi;
 
                                 my $too_large = 0;

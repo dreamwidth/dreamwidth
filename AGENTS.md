@@ -11,6 +11,9 @@ This file is for people and their coding agents alike. If an agent helped write
 your change, you are still its author: read the whole diff, run the checks below,
 and be ready to explain every line.
 
+Changes to what HTML or CSS cleaning allows follow
+[the cleaner policy](doc/CLEANER-POLICY.md).
+
 ## Development environment
 
 Edit code and run Git on the host. Run tests, formatting, and builds inside the

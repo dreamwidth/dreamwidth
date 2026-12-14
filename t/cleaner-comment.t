@@ -47,16 +47,15 @@ $clean->( { remove_positioning => 1 } );
 ok( $orig_comment =~ /^$clean_comment$/, "Removed height" );
 
 $orig_comment  = qq{<span style="line-height: 1.5; color: red;">foo</span>};
-$clean_comment = $orig_comment;
+$clean_comment = qq{<span style=" color: red;">foo</span>};
 $clean->( { remove_positioning => 1 } );
-is( $orig_comment, $clean_comment, "line-height and the declaration after it are kept" );
+is( $orig_comment, $clean_comment, "line-height removed, the declaration after it is kept" );
 
 $orig_comment =
-qq{<span style="HEIGHT : 1px; Min-Height:2px; max-height :3px; Line-Height : 2; Height: 4px">foo</span>};
-$clean_comment = qq{<span style="   Line-Height : 2; ">foo</span>};
+qq{<span style="HEIGHT : 1px; Min-Height:2px; max-height :3px; color: red; Line-Height : 500px">foo</span>};
+$clean_comment = qq{<span style="   color: red; ">foo</span>};
 $clean->( { remove_positioning => 1 } );
-is( $orig_comment, $clean_comment,
-    "height, min-height and max-height removed as whole properties" );
+is( $orig_comment, $clean_comment, "height properties removed as whole declarations" );
 
 # handle unreasonably large padding values
 $orig_comment =
