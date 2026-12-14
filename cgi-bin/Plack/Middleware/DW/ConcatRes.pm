@@ -45,8 +45,9 @@ sub call {
     return _404()
         unless -d $dir || -d $maxdir;
 
-    # Strip cache buster ?v=... suffix
-    $query =~ s/\?v=.*$//;
+    # Split off the cache buster ?v=... suffix
+    my $version;
+    $version = $1 if $query =~ s/\?v=(.*)$//;
 
     # Collect each file
     my ( $body, $size, $mtime, $mime ) = ( '', 0, 0, undef );
@@ -68,6 +69,11 @@ sub call {
 
     return _404()
         unless $body;
+
+    # During a rolling deploy, a page from a newer server can ask us for a version we
+    # don't have yet. Refuse it, so the CDN doesn't cache old files under the new URL.
+    return _404()
+        if defined $version && $version =~ /\A[0-9]+\z/ && $version > $mtime;
 
     my @headers = (
         'Content-Type'   => $mime,
