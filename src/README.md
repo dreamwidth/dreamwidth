@@ -555,36 +555,49 @@ can print those bytes with Lightning CSS using the same printer settings and
 no policy filters. It compares that print to the actual Rust answer. There is
 no second request. When Rust serves `/extcss`, comparisons stay byte-based so the
 extra parse cannot use up the serving deadline. Perl ignores the service comparison
-if it rejected the input, either output changed during URL rewriting, or the
-encoding differs.
+if it rejected the input or the encoding differs. For shadow calls, Perl can also
+recognize a reprint across the URL hook. Both cleaners must start with the same
+ordered URL targets and end with the same ordered targets, and the hook must
+leave everything outside those calls unchanged. URL-like text in a string or
+comment and ambiguous escapes keep the discrepancy visible.
 
 - `equivalent` means the unfiltered print matches, including changes such as
   shorter colors, different quoting and omitted trailing semicolons.
 - `uncomparable` means the service could not safely make that print. It requires
   valid UTF-8 without a leading BOM or literal NUL and disables error recovery.
-  An independent token check compares rule boundaries, selectors, ordered
-  property names (including duplicates), priorities, and values the parser treats
-  as token streams. Within a block, the print moves `!important` declarations
-  after normal ones, so order is only compared between declarations of the same
-  priority. Comments before a rule are ignored; a comment inside a selector or
-  query is not. Except for custom properties, a value which is empty but
-  for comments is refused.
+  As in cleaning, ordinary declarations with no value are removed before the
+  print; custom properties and descriptors are not. An independent token check
+  compares rule boundaries, selectors, ordered property names (including
+  duplicates), priorities, and values the parser treats as token streams. Within
+  a block, the print moves `!important` declarations after normal ones, so order
+  is only compared between declarations of the same priority. Comments before a
+  rule are ignored; a comment inside a selector or query is not. Except for
+  custom properties, a value which is empty but for comments, and was not
+  removed, is refused.
   - In selectors, `@media` queries and those values, the check allows the same
     string written with other quotes or escapes, `url(a)` for `url("a")`, and
     whitespace which separates nothing.
   - In selectors, outside brackets and parentheses, `::before`, `::after`,
     `::first-line` and `::first-letter` may be printed with one colon, or the
-    reverse.
+    reverse. The check also recognizes `:nth-child(1)` as `:first-child` and
+    quotes around an identifier used as an attribute selector value.
   - In those values it also allows hex colors, color names and opaque integer
     `rgb()` to be respelled, only in color properties and their `var()` and
-    gradient arguments.
+    gradient arguments, and for `-webkit-text-stroke-color`.
+  - For top-level numbers in opaque property values, leading and trailing
+    zeros may change (`0.50s` and `.5s`). Sign and unit must match. A dimension
+    such as `12.0pt` can print as `12pt`, but unitless `1.0` stays distinct
+    from `1`. Exponents and numbers inside functions stay as written.
+  - In `@font-face`, plain ASCII names in `font-family` and `local()` may gain
+    or lose quotes unless they are generic families or contain CSS-wide
+    keywords or `default`. Known `format()` keywords may be quoted. Each
+    `unicode-range` must have the same bounds in the same order.
   - Custom properties must be printed as written.
-  - The check handles style rules, `@media`, `@font-face` (at the top level or in
-    `@media`, with descriptors held to the same test and no `!important`) and
+  - The check handles style rules, `@media`, `@font-face` (at the top level or
+    in `@media`, with descriptors held to the same test and no `!important`) and
     `<!--` and `-->` between top-level rules. Other at-rules and changes the
-    check cannot account for, such as respelled numbers, translucent colors in
-    token streams, or a quoted `@font-face` family name printed without quotes,
-    remain visible for investigation.
+    check cannot account for, such as other respelled numbers or translucent
+    colors in token streams, remain visible for investigation.
 - `different` includes policy removals, any other mismatch with a trusted print
   and byte differences where the service comparison is unavailable or ignored.
 

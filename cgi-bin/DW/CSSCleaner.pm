@@ -157,10 +157,22 @@ sub rust_outcome {
         my $body = $finish->( $reply->{body} );
 
         # The service compared its reply before any local URL rewriting.
-        if ( $opts{compare} && $body eq $reply->{body} && defined $reply->{comparison} ) {
+        if (   $opts{compare}
+            && $body eq $reply->{body}
+            && defined $reply->{comparison}
+            && ( !defined $opts{rewritten_control} || $opts{rewritten_control} eq $css ) )
+        {
             $got{compared_input} = $css;
             $got{comparison}     = $reply->{comparison};
             $got{normalized}     = $reply->{normalized} if defined $reply->{normalized};
+        }
+        elsif ($opts{compare}
+            && defined $opts{rewritten_control}
+            && ( $reply->{comparison} // '' ) eq 'equivalent'
+            && _same_url_rewrite( $css, $reply->{body}, $opts{rewritten_control}, $body ) )
+        {
+            $got{compared_input} = $opts{rewritten_control};
+            $got{comparison}     = 'equivalent';
         }
         return {
             %got,
@@ -175,6 +187,50 @@ sub rust_outcome {
     my $error = "$@";
     $log->warn("CSS cleaner failed: $error");
     return { %got, ok => 0, error => $error, tags => ['rust_result:error'] };
+}
+
+# ProxyCSSLinks rewrites text, including URL lookalikes in comments and strings.
+# Recognize only simple calls outside those contexts. Keep all intervening bytes
+# so a hook changing anything besides the URLs cannot inherit equivalence.
+sub _url_parts {
+    my ($css) = @_;
+    my ( @targets, @pieces );
+    my $start = 0;
+    while ( $css =~ m{(/\*|["'\\]|\burl\()}gi ) {
+        my $at    = $-[0];
+        my $token = lc $1;
+        if ( $token eq 'url(' ) {
+            return unless $css =~ /\G\s*(['"]?)([^\s"'()\\]*)\1\s*\)/gc;
+            push @targets, $2;
+            push @pieces, substr( $css, $start, $at - $start );
+            $start = pos($css);
+        }
+        else {
+            return if $token eq '\\';
+            my $end  = $token eq '/*' ? '*/' : $token;
+            my $stop = index( $css, $end, pos($css) );
+            return if $stop < 0;
+            my $inside = substr( $css, pos($css), $stop - pos($css) );
+            return if $inside =~ /\\|url\(/i;
+            pos($css) = $stop + length $end;
+        }
+    }
+    return unless @targets;
+    push @pieces, substr( $css, $start );
+
+    # The comparison rejects NUL in the input. Reject it in hook output too.
+    return if index( $css, "\0" ) >= 0;
+    return [ join( "\0", @targets ), join( "\0", @pieces ) ];
+}
+
+sub _same_url_rewrite {
+    my ( $source, $printed, $perl, $rust ) = map { scalar _url_parts($_) } @_;
+    return unless $source && $printed && $perl && $rust;
+    return
+           $source->[0] eq $printed->[0]
+        && $perl->[0] eq $rust->[0]
+        && $source->[1] eq $perl->[1]
+        && $printed->[1] eq $rust->[1];
 }
 
 sub _rewrite_urls {
@@ -204,10 +260,13 @@ sub clean_inline {
     my ( $operation, $css, $cleaner, %opts ) = @_;
 
     my $method = $opts{declarations} ? 'clean_property' : 'clean';
-    my $tags;
+    my ( $tags, $passed );
     my $perl = sub {
         my $clean = $cleaner->$method($css);
-        $tags = _perl_tags( $css, $clean ) if defined $css;
+        if ( defined $css ) {
+            $tags   = _perl_tags( $css, $clean );
+            $passed = $clean eq $css;
+        }
         return $opts{rewrite_urls} ? _rewrite_urls($clean) : $clean;
     };
 
@@ -230,7 +289,11 @@ sub clean_inline {
             css       => $sampled ? $css : undef,
             output    => $sampled ? $output : undef,
             tags      => $tags,
-            opts      => { %opts, primary_seconds => clock_gettime(CLOCK_MONOTONIC) - $started },
+            opts      => {
+                %opts,
+                passed          => $passed,
+                primary_seconds => clock_gettime(CLOCK_MONOTONIC) - $started
+            },
             };
         return $output;
     }
@@ -252,7 +315,11 @@ sub clean_inline {
         };
 
         my $shadowed = eval {
-            _shadow( $operation, $css, $control, %opts, primary_seconds => $seconds );
+            _shadow(
+                $operation, $css, $control, %opts,
+                passed          => $passed,
+                primary_seconds => $seconds
+            );
             1;
         };
         $log->warn("$operation: comparison not run: $@") if $ran && !$shadowed;
@@ -331,7 +398,7 @@ sub _compare_held {
                 profile => _comparison_profile( $config, $call->{operation} ),
                 body    => _bytes( $call->{css} ),
             };
-            $item->{compare} = _bytes( $call->{output} ) eq $item->{body};
+            $item->{compare} = $call->{opts}{passed};
             push @items, $item;
             $call->{item} = $item;
             1;
@@ -392,14 +459,14 @@ sub _shadow {
     my $profile = _comparison_profile( $rollout->config, $operation );
     my $sampled = $opts{sampled} // DW::ServiceRollout::sample_shadow( $rollout->config );
 
-    my ( $input, $unchanged );
+    my ( $input, $perl_body );
     if ($sampled) {
         $input = _bytes($css);
         my $perl = $control;
         $control = sub {
             my $outcome = $perl->();
             $outcome->{body} = _bytes( $outcome->{body} );
-            $unchanged = $outcome->{body} eq $input;
+            $perl_body = $outcome->{body};
             return $outcome;
         };
     }
@@ -412,10 +479,11 @@ sub _shadow {
         };
         my $outcome = rust_outcome(
             $rollout->config, $input, $finish,
-            declarations => $opts{declarations},
-            profile      => $profile,
-            compare      => $unchanged,
-            reply        => $opts{rust_reply}
+            declarations      => $opts{declarations},
+            profile           => $profile,
+            compare           => $opts{passed},
+            rewritten_control => $opts{rewrite_urls} ? $perl_body : undef,
+            reply             => $opts{rust_reply}
         );
 
         # nothing is served over HTTP here
@@ -779,7 +847,7 @@ sub compare {
     return compare_inline( $perl, $rust );
 }
 
-# Only use a comparison of the original input when Perl passed it unchanged.
+# compared_input is the control body covered by the service and any verified URL rewrite.
 # Older services return no comparison, so keep reporting byte differences.
 sub compare_inline {
     my ( $perl, $rust ) = @_;
