@@ -900,8 +900,11 @@ TOKEN:
 
                                 # match whole property names, so no prefix is left behind
                                 # to damage the next declaration
-                                $hash->{style} =~
-                                    s/(?<![\w-])(?:(?:min|max|line)-)?height\s*?:.*?(?:;|$)//gi;
+                                $hash->{style} =~ s/
+                                    (?<![\w-])
+                                    (?:(?:min|max|line|column|contain-intrinsic)-)?
+                                    height\s*?:.*?(?:;|$)
+                                //gix;
                                 $hash->{style} =~ s/display\s*?:\s*?none\s*?(?:;|$)//gi;
 
                                 my $too_large = 0;

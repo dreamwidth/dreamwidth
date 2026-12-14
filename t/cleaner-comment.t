@@ -52,8 +52,8 @@ $clean->( { remove_positioning => 1 } );
 is( $orig_comment, $clean_comment, "line-height removed, the declaration after it is kept" );
 
 $orig_comment =
-qq{<span style="HEIGHT : 1px; Min-Height:2px; max-height :3px; color: red; Line-Height : 500px">foo</span>};
-$clean_comment = qq{<span style="   color: red; ">foo</span>};
+qq{<span style="HEIGHT : 1px; Min-Height:2px; max-height :3px; column-height: 4px; Contain-Intrinsic-Height: 5px; color: red; Line-Height : 500px">foo</span>};
+$clean_comment = qq{<span style="     color: red; ">foo</span>};
 $clean->( { remove_positioning => 1 } );
 is( $orig_comment, $clean_comment, "height properties removed as whole declarations" );
 
