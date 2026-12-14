@@ -117,6 +117,11 @@ enum Atom<'a> {
     String(CowRcStr<'a>),
     Url(CowRcStr<'a>),
     Color(u8, u8, u8),
+    /// A number's sign, its digits without leading zeros, its fraction, if it
+    /// has one, without trailing zeros, and its unit or `%`.
+    Number(&'a str, &'a str, Option<&'a str>, &'a str),
+    /// An `@font-face` family name which may be quoted or not.
+    Family(String),
     BlockEnd,
 }
 
@@ -157,6 +162,7 @@ impl Syntax {
             | "text-shadow"
             | "text-decoration"
             | "text-decoration-color"
+            | "-webkit-text-stroke-color"
             | "column-rule"
             | "column-rule-color"
             | "caret-color"
@@ -312,6 +318,147 @@ fn opaque_rgb<'i>(p: &mut Parser<'i, '_>) -> Result<Atom<'i>, ParseError<'i, ()>
     Ok(Atom::Color(red, green, blue))
 }
 
+/// The parts of a number, percentage or dimension which the print's zeros
+/// cannot change. Whether it has a fraction is kept, as `1.0` is not an integer
+/// where `1` is. A number with an exponent is left as written.
+fn number(token: &str) -> Option<Atom<'_>> {
+    fn digits(text: &str) -> (&str, &str) {
+        let end = text.find(|c: char| !c.is_ascii_digit());
+        text.split_at(end.unwrap_or(text.len()))
+    }
+    let (sign, unsigned) = token.split_at(usize::from(token.starts_with(['+', '-'])));
+    let (whole, rest) = digits(unsigned);
+    let (fraction, unit) = match rest.strip_prefix('.').map(digits) {
+        Some((fraction, unit)) if !fraction.is_empty() => (Some(fraction), unit),
+        _ => (None, rest),
+    };
+    let exponent = unit.strip_prefix(['e', 'E']).is_some_and(|power| {
+        let power = power.strip_prefix(['+', '-']).unwrap_or(power);
+        power.starts_with(|c: char| c.is_ascii_digit())
+    });
+    if (whole.is_empty() && fraction.is_none()) || exponent {
+        return None;
+    }
+    Some(Atom::Number(
+        sign,
+        whole.trim_start_matches('0'),
+        fraction.map(|digits| digits.trim_end_matches('0')),
+        unit,
+    ))
+}
+
+/// Lets numbers in a property's value differ by redundant zeros. A value which
+/// uses `var()` or `env()`, and a Unicode range, are kept as written.
+fn fold_numbers(property: &str, value: &mut [Atom<'_>]) {
+    let substitutes = |atom: &Atom<'_>| matches!(atom, Atom::Token(t) if t.eq_ignore_ascii_case("var(") || t.eq_ignore_ascii_case("env("));
+    if property == "unicode-range" || value.iter().any(substitutes) {
+        return;
+    }
+    for atom in value {
+        if let Atom::Token(raw) = *atom {
+            if let Some(number) = number(raw) {
+                *atom = number;
+            }
+        }
+    }
+}
+
+/// The `format()` keywords, which may also be written as strings.
+const FONT_FORMATS: [&str; 7] = [
+    "collection",
+    "embedded-opentype",
+    "opentype",
+    "svg",
+    "truetype",
+    "woff",
+    "woff2",
+];
+
+/// Allows the quotes which the print adds to or removes from `@font-face`
+/// descriptors. Their numbers are kept as written.
+fn fold_descriptor(descriptor: &str, value: &mut Vec<Atom<'_>>) {
+    match descriptor {
+        "font-family" => {
+            if let Some(name) = family_name(value) {
+                *value = vec![Atom::Family(name)];
+            }
+        }
+        "src" => {
+            for end in 2..value.len() {
+                let [Atom::Token(function), hint, Atom::BlockEnd] = &value[end - 2..=end] else {
+                    continue;
+                };
+                if !function.eq_ignore_ascii_case("format(") {
+                    continue;
+                }
+                let hint = match hint {
+                    Atom::Token(word) => word,
+                    Atom::String(string) => string.as_ref(),
+                    _ => continue,
+                };
+                if let Some(format) = FONT_FORMATS.iter().find(|format| **format == hint) {
+                    value[end - 1] = Atom::Token(format);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A family name which means the same quoted or not: plain identifiers, one
+/// space apart, which are neither a CSS-wide keyword nor a generic family.
+fn family_name(value: &[Atom<'_>]) -> Option<String> {
+    let name = match value {
+        [Atom::String(name)] => name.to_string(),
+        _ => value
+            .iter()
+            .map(|atom| match atom {
+                Atom::Token(word) => Some(*word),
+                Atom::Space => Some(" "),
+                _ => None,
+            })
+            .collect::<Option<String>>()?,
+    };
+    let is_one_of =
+        |word: &str, keywords: &[&str]| keywords.iter().any(|k| word.eq_ignore_ascii_case(k));
+    let plain = name.split(' ').all(|word| {
+        word.starts_with(|c: char| c.is_ascii_alphabetic())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            && !is_one_of(
+                word,
+                &[
+                    "default",
+                    "inherit",
+                    "initial",
+                    "revert",
+                    "revert-layer",
+                    "unset",
+                ],
+            )
+    });
+    let generic = is_one_of(
+        &name,
+        &[
+            "cursive",
+            "emoji",
+            "fangsong",
+            "fantasy",
+            "math",
+            "monospace",
+            "sans-serif",
+            "serif",
+            "system-ui",
+            "ui-monospace",
+            "ui-rounded",
+            "ui-sans-serif",
+            "ui-serif",
+        ],
+    );
+    (plain && !generic).then_some(name)
+}
+
 fn structure(kind: Kind, text: &str) -> Option<Vec<Part<'_>>> {
     let mut input = ParserInput::new(text);
     let mut parser = Parser::new(&mut input);
@@ -431,7 +578,13 @@ fn declarations<'i>(
             } else {
                 Syntax::of_property(&name)
             };
-            Some(atoms(raw, syntax).ok_or_else(|| p.new_custom_error(()))?)
+            let mut value = atoms(raw, syntax).ok_or_else(|| p.new_custom_error(()))?;
+            if descriptors {
+                fold_descriptor(&name, &mut value);
+            } else {
+                fold_numbers(&name, &mut value);
+            }
+            Some(value)
         } else {
             None
         };
@@ -714,7 +867,6 @@ mod tests {
                 "@font-face{font-family:x;src:url(a)!important}",
                 "@font-face{font-family:x;font-weight:400 400}",
                 "@font-face{font-family:x;unicode-range:U+0000-00FF}",
-                "@font-face{font-family:x;src:url(a) format(woff)}",
                 "@font-face name{font-family:x}",
                 "@supports (display:grid){@font-face{font-family:x}}",
                 "p{@font-face{font-family:x}}",
@@ -848,6 +1000,93 @@ mod tests {
             (Syntax::Value, "a : b", "a:b"),
         ] {
             assert_ne!(atoms(one, syntax), atoms(other, syntax), "{one} {other}");
+        }
+    }
+
+    #[test]
+    fn forgives_redundant_zeros_quotes_and_stroke_colors() {
+        assert_compared(
+            Kind::Declarations,
+            "equivalent",
+            &[
+                "-o-transition: all .5s; -o-transition: all 0.5s",
+                "-o-transition: all 00.50s",
+                "-khtml-border-radius: 0.5em",
+                "tab-stops: list 0.5in left 007pt",
+                "unknown: -0.50% 1.50",
+                "-webkit-text-stroke-color: #000000",
+                "-webkit-text-stroke-color: rgb(0,0,0)",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "equivalent",
+            &[
+                "p{-o-transition: opacity 0.50s}",
+                "@font-face{font-family:'Foo';src:url(a) format(woff)}",
+                "@font-face{font-family:\"PT Serif\";src:url(a) format('woff2')}",
+                "@font-face{font-family:x;src:url(a) format(embedded-opentype), url(b) format(svg)}",
+            ],
+        );
+    }
+
+    #[test]
+    fn keeps_numbers_and_quotes_which_may_matter() {
+        assert_compared(
+            Kind::Declarations,
+            "uncomparable",
+            &[
+                // The print makes integers of these.
+                "z-index:01.0",
+                "mso-bidi-font-size: 12.0pt",
+                "unknown: 1.0e3",
+                "unknown: +.5",
+                "unknown: var(--a) 0.5s",
+                "unknown: var(--a, 0.5s)",
+                "unicode-range: U+0025-00FF",
+            ],
+        );
+        let differ = |kind, one: &str, other: &str| {
+            assert!(
+                structure(kind, one).unwrap() != structure(kind, other).unwrap(),
+                "{one} {other}"
+            );
+        };
+        for (one, other) in [
+            ("1.0", "1"),
+            ("10", "1"),
+            ("+.5", ".5"),
+            ("-0", "0"),
+            (".5s", ".5S"),
+            (".5em", ".5ex"),
+            (".5%", ".5"),
+        ] {
+            differ(
+                Kind::Declarations,
+                &format!("unknown: {one}"),
+                &format!("unknown: {other}"),
+            );
+        }
+        differ(Kind::Declarations, "--x: 0.5s", "--x: .5s");
+        differ(Kind::Stylesheet, "a:nth-child(01){}", "a:nth-child(1){}");
+        for (one, other) in [
+            ("font-family:'serif'", "font-family:serif"),
+            ("font-family:'Inherit'", "font-family:Inherit"),
+            ("font-family:'Foo default'", "font-family:Foo default"),
+            ("font-family:'Foo  Bar'", "font-family:Foo Bar"),
+            ("font-family:'Foo Bar'", "font-family:Foo/**/Bar"),
+            ("font-family:'1a'", "font-family:1a"),
+            ("font-family:'a,b'", "font-family:a,b"),
+            ("src:local('Foo')", "src:local(Foo)"),
+            ("src:url(a) format(WOFF)", "src:url(a) format('woff')"),
+            ("src:url(a) format(other)", "src:url(a) format('other')"),
+            ("font-weight:0.5", "font-weight:.5"),
+        ] {
+            differ(
+                Kind::Stylesheet,
+                &format!("@font-face{{{one}}}"),
+                &format!("@font-face{{{other}}}"),
+            );
         }
     }
 

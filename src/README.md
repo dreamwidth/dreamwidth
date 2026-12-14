@@ -582,14 +582,21 @@ comment and ambiguous escapes keep the discrepancy visible.
     reverse.
   - In those values it also allows hex colors, color names and opaque integer
     `rgb()` to be respelled, only in color properties and their `var()` and
-    gradient arguments.
+    gradient arguments, and for `-webkit-text-stroke-color`.
+  - In properties' values which the parser treats as token streams, numbers may
+    differ by leading zeros and by trailing zeros of a fraction (`0.50s` and
+    `.5s`). Sign, unit and whether there is a fraction must match, so `1.0` is
+    not `1` and `12.0pt` is not `12pt`. Values using `var()` or `env()`, numbers
+    with exponents and `unicode-range` are compared as written.
+  - In `@font-face`, a `font-family` of plain ASCII names one space apart may be
+    quoted or not, unless it is a generic family or holds a CSS-wide keyword or
+    `default`. In `src`, a known `format()` keyword may be quoted or not.
   - Custom properties must be printed as written.
-  - The check handles style rules, `@media`, `@font-face` (at the top level or in
-    `@media`, with descriptors held to the same test and no `!important`) and
+  - The check handles style rules, `@media`, `@font-face` (at the top level or
+    in `@media`, with descriptors held to the same test and no `!important`) and
     `<!--` and `-->` between top-level rules. Other at-rules and changes the
-    check cannot account for, such as respelled numbers, translucent colors in
-    token streams, or a quoted `@font-face` family name printed without quotes,
-    remain visible for investigation.
+    check cannot account for, such as other respelled numbers or translucent
+    colors in token streams, remain visible for investigation.
 - `different` includes policy removals, any other mismatch with a trusted print
   and byte differences where the service comparison is unavailable or ignored.
 
