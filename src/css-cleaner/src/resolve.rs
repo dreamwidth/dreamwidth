@@ -15,7 +15,7 @@
 use cssparser::{Parser, ParserInput, ToCss, Token};
 use url::Url;
 
-use crate::{as_browsers_read, scheme_of, StringContext};
+use crate::urls::{as_browsers_read, scheme_of, StringContext};
 
 /// Makes the relative URLs in a stylesheet absolute against `base`. It reads the
 /// tokens the URL rules check and replaces only those which name a relative URL;

@@ -1,8 +1,8 @@
 // src/css-cleaner/src/main.rs
 //
 // HTTP front end for the dw-css-cleaner library. Meant for private callers on a
-// trusted network: it has no authentication. Only the route in fetch.rs fetches
-// anything.
+// trusted network, with no authentication. Only the route in fetch.rs makes
+// outbound requests. The routes share the cleaning logic in service.rs.
 //
 // Authors:
 //      Mark Smith <mark@dreamwidth.org>
@@ -15,6 +15,7 @@
 
 mod batch;
 mod fetch;
+mod service;
 mod store;
 
 use std::path::PathBuf;
@@ -22,18 +23,15 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use dw_css_cleaner::compare::{compare, Kind};
-use dw_css_cleaner::{
-    clean_declarations, clean_stylesheet, is_profile_name, CleanError, Profile, ProfileSet,
-    ENGINE_REVISION,
-};
+use dw_css_cleaner::{Kind, ENGINE_REVISION};
 use dw_fetch::Fetcher;
 
 use fetch::Origin;
+use service::{respond, select_profile};
 use store::Store;
 
 const BIND_VARIABLE: &str = "DW_CSS_CLEANER_BIND";
@@ -41,11 +39,9 @@ const DEFAULT_BIND: &str = "127.0.0.1:8190";
 const PROFILES_VARIABLE: &str = "DW_CSS_CLEANER_PROFILES";
 /// Where the file is when running from `src/`.
 const DEFAULT_PROFILES: &str = "css-cleaner/profiles.json";
+/// A request header: `1` asks for the answer to be compared with the input.
 const COMPARE_HEADER: &str = "x-dw-css-compare";
-const COMPARISON_HEADER: &str = "x-dw-css-comparison";
-const REVISION_HEADER: &str = "x-dw-css-policy-revision";
-const PROFILE_HEADER: &str = "x-dw-css-profile";
-const PROFILE_REVISION_HEADER: &str = "x-dw-css-profile-revision";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::var_os(PROFILES_VARIABLE)
@@ -81,50 +77,13 @@ fn router(store: Arc<Store>, origin: impl Origin) -> Router {
         .layer(DefaultBodyLimit::disable())
 }
 
-/// The profile the query asks for, or the route's configured default. A request
-/// which names none, where there is no default, is incomplete.
-fn select_profile(
-    profiles: &ProfileSet,
-    query: &[(String, String)],
-    default: Option<&Arc<Profile>>,
-) -> Result<Arc<Profile>, StatusCode> {
-    let mut named = query.iter().filter(|(key, _)| key == "profile");
-    match (named.next(), named.next()) {
-        (None, _) => select_named(profiles, None, default),
-        (Some((_, name)), None) => select_named(profiles, Some(name), default),
-        _ => Err(StatusCode::BAD_REQUEST),
-    }
-}
-
-/// [`select_profile`] once the request is down to the one name, or none.
-fn select_named(
-    profiles: &ProfileSet,
-    name: Option<&str>,
-    default: Option<&Arc<Profile>>,
-) -> Result<Arc<Profile>, StatusCode> {
-    match name {
-        None => default.cloned().ok_or(StatusCode::BAD_REQUEST),
-        Some(name) if is_profile_name(name) => {
-            profiles.get(name).cloned().ok_or(StatusCode::NOT_FOUND)
-        }
-        Some(_) => Err(StatusCode::BAD_REQUEST),
-    }
-}
-
 async fn stylesheet(
     State(store): State<Arc<Store>>,
     Query(query): Query<Vec<(String, String)>>,
     headers: HeaderMap,
     source: Bytes,
 ) -> Response {
-    let profiles = store.snapshot();
-    let default = Some(profiles.default_stylesheet());
-    let profile = select_profile(&profiles, &query, default);
-    let comparison = headers
-        .get(COMPARE_HEADER)
-        .is_some_and(|v| v == "1")
-        .then_some(Kind::Stylesheet);
-    respond(profile, source, clean_stylesheet, comparison).await
+    posted(Kind::Stylesheet, &store, &query, &headers, source).await
 }
 
 async fn declarations(
@@ -133,76 +92,35 @@ async fn declarations(
     headers: HeaderMap,
     source: Bytes,
 ) -> Response {
-    let profiles = store.snapshot();
-    let default = profiles.default_declarations();
-    let profile = select_profile(&profiles, &query, default);
-    let comparison = headers
-        .get(COMPARE_HEADER)
-        .is_some_and(|v| v == "1")
-        .then_some(Kind::Declarations);
-    respond(profile, source, clean_declarations, comparison).await
+    posted(Kind::Declarations, &store, &query, &headers, source).await
 }
 
-/// One profile from one snapshot does the cleaning and names itself in the
-/// headers, whatever is loaded meanwhile.
-async fn respond(
-    profile: Result<Arc<Profile>, StatusCode>,
+/// Answers for CSS which is the body of the request.
+async fn posted(
+    kind: Kind,
+    store: &Store,
+    query: &[(String, String)],
+    headers: &HeaderMap,
     source: Bytes,
-    clean: impl FnOnce(&[u8], &Profile) -> Result<String, CleanError> + Send + 'static,
-    comparison: Option<Kind>,
 ) -> Response {
-    let profile = match profile {
+    let profiles = store.snapshot();
+    let profile = match select_profile(&profiles, query, kind) {
         Ok(profile) => profile,
         Err(status) => return status.into_response(),
     };
-
-    // Parsing is CPU bound, so keep it off the threads that serve connections.
-    let cleaner = profile.clone();
-    let work = move || {
-        let css = clean(&source, &cleaner)?;
-        let comparison = comparison.map(|kind| compare(kind, &source, &css).0);
-        Ok((css, comparison))
-    };
-    match tokio::task::spawn_blocking(work).await {
-        Ok(Ok((css, comparison))) => {
-            let mut response = (
-                [
-                    (header::CONTENT_TYPE.as_str(), "text/css; charset=utf-8"),
-                    (REVISION_HEADER, profile.revision()),
-                    (PROFILE_HEADER, profile.name()),
-                    (PROFILE_REVISION_HEADER, profile.revision()),
-                ],
-                css,
-            )
-                .into_response();
-            if let Some(result) = comparison {
-                response.headers_mut().insert(
-                    COMPARISON_HEADER,
-                    axum::http::HeaderValue::from_static(result),
-                );
-            }
-            response
-        }
-        Ok(Err(error)) => {
-            eprintln!("{error}");
-            let status = match error {
-                CleanError::Parse(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                CleanError::Serialize(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            status.into_response()
-        }
-        Err(error) => {
-            eprintln!("cleaner task failed: {error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+    let compare = headers.get(COMPARE_HEADER).is_some_and(|v| v == "1");
+    respond(profile, move |profile| {
+        service::clean(kind, &source, profile, compare)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::{PROFILE_HEADER, PROFILE_REVISION_HEADER, REVISION_HEADER};
     use axum::body::{to_bytes, Body};
-    use axum::http::{HeaderMap, Request};
+    use axum::http::{header, HeaderMap, Request, StatusCode};
     use tower::ServiceExt;
 
     /// A profiles file in a directory of its own, removed when dropped.

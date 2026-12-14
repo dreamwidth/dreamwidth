@@ -25,12 +25,11 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use dw_css_cleaner::compare::{compare, Kind};
-use dw_css_cleaner::{clean_declarations, clean_stylesheet, CleanError, ProfileSet};
+use dw_css_cleaner::{CleanError, Kind, ProfileSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::select_named;
+use crate::service::{self, select_named};
 use crate::store::Store;
 
 #[derive(Deserialize)]
@@ -159,13 +158,21 @@ fn answer(id: &str, run: impl FnOnce() -> Result<Done, Fault>) -> Item {
     }
 }
 
-fn run(profiles: &ProfileSet, item: &Value) -> Result<Done, Fault> {
+struct Request<'a> {
+    kind: Kind,
+    profile: Option<&'a str>,
+    source: Vec<u8>,
+    compare: bool,
+}
+
+/// Report the first invalid field in protocol order before looking up the profile.
+fn decode_item(item: &Value) -> Result<Request<'_>, Fault> {
     let kind = match item.get("kind").and_then(Value::as_str) {
         Some("stylesheet") => Kind::Stylesheet,
         Some("declarations") => Kind::Declarations,
         _ => return Err(Fault(StatusCode::BAD_REQUEST, "invalid_kind")),
     };
-    let name = match item.get("profile") {
+    let profile = match item.get("profile") {
         None => None,
         Some(Value::String(name)) => Some(name.as_str()),
         Some(_) => return Err(Fault(StatusCode::BAD_REQUEST, "invalid_profile")),
@@ -177,21 +184,22 @@ fn run(profiles: &ProfileSet, item: &Value) -> Result<Done, Fault> {
             .map_err(|_| Fault(StatusCode::BAD_REQUEST, "invalid_body"))?,
         _ => return Err(Fault(StatusCode::BAD_REQUEST, "invalid_body")),
     };
+    Ok(Request {
+        kind,
+        profile,
+        source,
+        compare: item.get("compare").and_then(Value::as_bool) == Some(true),
+    })
+}
 
-    let default = match kind {
-        Kind::Stylesheet => Some(profiles.default_stylesheet()),
-        Kind::Declarations => profiles.default_declarations(),
-    };
-    let profile =
-        select_named(profiles, name, default).map_err(|status| profile_fault(status, name))?;
-    let clean = match kind {
-        Kind::Stylesheet => clean_stylesheet,
-        Kind::Declarations => clean_declarations,
-    };
-    let css = clean(&source, &profile).map_err(clean_fault)?;
-    let mut done = finished(css.as_bytes(), profile.name(), profile.revision());
-    if item.get("compare").and_then(Value::as_bool) == Some(true) {
-        let (result, normalized) = compare(kind, &source, &css);
+fn run(profiles: &ProfileSet, item: &Value) -> Result<Done, Fault> {
+    let request = decode_item(item)?;
+    let profile = select_named(profiles, request.profile, request.kind)
+        .map_err(|status| profile_fault(status, request.profile))?;
+    let cleaned = service::clean(request.kind, &request.source, &profile, request.compare)
+        .map_err(clean_fault)?;
+    let mut done = finished(cleaned.css.as_bytes(), profile.name(), profile.revision());
+    if let Some((result, normalized)) = cleaned.comparison {
         done.comparison = Some(result);
         done.normalized_base64 = normalized.map(|css| STANDARD.encode(css));
     }
@@ -221,11 +229,8 @@ fn profile_fault(status: StatusCode, name: Option<&str>) -> Fault {
 }
 
 fn clean_fault(error: CleanError) -> Fault {
-    eprintln!("{error}");
-    match error {
-        CleanError::Parse(_) => Fault(StatusCode::UNPROCESSABLE_ENTITY, "unparseable_css"),
-        CleanError::Serialize(_) => Fault(StatusCode::INTERNAL_SERVER_ERROR, "serialize_failed"),
-    }
+    let (status, code) = service::clean_failure(&error);
+    Fault(status, code)
 }
 
 #[cfg(test)]
@@ -233,9 +238,9 @@ mod tests {
     use serde_json::{json, Map};
 
     use super::*;
+    use crate::service::{PROFILE_HEADER, REVISION_HEADER};
     use crate::store;
     use crate::tests::{post_to, two_profiles, ProfilesFile};
-    use crate::{PROFILE_HEADER, REVISION_HEADER};
 
     fn profiles_json() -> String {
         two_profiles(r#""https""#).replace(

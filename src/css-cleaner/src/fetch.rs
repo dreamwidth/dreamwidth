@@ -22,12 +22,12 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use dw_css_cleaner::{clean_stylesheet, resolve_urls, Profile};
+use dw_css_cleaner::{resolve_urls, Kind};
 use dw_fetch::{FetchError, Fetched, Fetcher, Limits, Url};
 use serde::Deserialize;
 
+use crate::service::{self, respond, select_profile};
 use crate::store::Store;
-use crate::{respond, select_profile};
 
 // What the Perl proxy's fetch allows (DW::Controller::CSSProxy and LWP).
 const DEFAULT_TIMEOUT_MS: u64 = 2000;
@@ -81,8 +81,7 @@ async fn stylesheet<O: Origin>(
 ) -> Response {
     // Chosen before waiting on the origin, so a reload meanwhile changes nothing.
     let profiles = fetching.store.snapshot();
-    let default = Some(profiles.default_stylesheet());
-    let profile = match select_profile(&profiles, &query, default) {
+    let profile = match select_profile(&profiles, &query, Kind::Stylesheet) {
         Ok(profile) => profile,
         Err(status) => return status.into_response(),
     };
@@ -104,10 +103,12 @@ async fn stylesheet<O: Origin>(
     };
 
     let base = fetched.url.clone();
-    let clean = move |source: &[u8], profile: &Profile| {
-        clean_stylesheet(resolve_urls(source, &base).as_bytes(), profile)
-    };
-    let mut response = respond(Ok(profile), Bytes::from(fetched.body), clean, None).await;
+    let source = fetched.body;
+    let mut response = respond(profile, move |profile| {
+        let resolved = resolve_urls(&source, &base);
+        service::clean(Kind::Stylesheet, resolved.as_bytes(), profile, false)
+    })
+    .await;
 
     if response.status() == StatusCode::OK {
         let headers = response.headers_mut();
@@ -186,9 +187,9 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+    use crate::service::{PROFILE_HEADER, PROFILE_REVISION_HEADER, REVISION_HEADER};
     use crate::store;
     use crate::tests::{post_to, two_profiles, ProfilesFile};
-    use crate::{PROFILE_HEADER, PROFILE_REVISION_HEADER, REVISION_HEADER};
 
     type Reply = dyn Fn(&str, &Limits) -> Result<Fetched, FetchError> + Send + Sync;
 
