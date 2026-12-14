@@ -441,10 +441,10 @@ the string the Perl cleaner was given, which is not always what the user wrote:
   value a style took from a `css-attrib` property.
 - A `css-attrib` value with braces is refused before the cleaner, so it is not
   compared. No shipped style declares a `css-attrib` property.
-- Inputs are compared as the bytes Perl holds, which are not always valid UTF-8:
-  in an entry or comment held as bytes, `LJ::CleanHTML` decodes an entity such as
-  `&#233;` to a single Latin-1 byte. The declaration route replaces it, so it
-  shows as a difference there.
+- For UTF-8 HTML supplied as bytes, `LJ::CleanHTML` reads the original style
+  attribute in UTF-8 mode when it contains non-ASCII text and the tag has
+  character references. This keeps literal text and decoded references in the
+  same encoding. Invalid source bytes still follow the original parser path.
 - Comparison is of the two cleaners' output, before the caller escapes it into
   HTML or applies its own later checks. `css_cleaner_transform` runs on neither.
 - Absent and empty values are not compared.
