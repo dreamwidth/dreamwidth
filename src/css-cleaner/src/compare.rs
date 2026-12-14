@@ -11,9 +11,11 @@
 // the same terms as Perl itself. For a copy of the license, please reference
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
-use cssparser::{parse_important, Delimiter, ParseError, Parser, ParserInput, Token};
+use cssparser::{parse_important, CowRcStr, Delimiter, ParseError, Parser, ParserInput, Token};
 use lightningcss::properties::{Property, PropertyId};
 use lightningcss::stylesheet::{ParserOptions, StyleAttribute, StyleSheet};
+use lightningcss::traits::Parse;
+use lightningcss::values::color::CssColor;
 
 use crate::output_options;
 
@@ -67,7 +69,8 @@ fn normalize(kind: Kind, source: &[u8]) -> Option<String> {
             }
         }
     };
-    (structure(kind, text)? == structure(kind, &css)?).then_some(css)
+    let same = structure(kind, text)? == structure(kind, &css)?;
+    same.then_some(css)
 }
 
 // CSS tokenization implicitly closes strings, comments, URLs and blocks at
@@ -90,9 +93,202 @@ fn complete(text: &str) -> bool {
 // independently, keeping order, duplicate declarations and priorities.
 #[derive(PartialEq)]
 enum Part<'a> {
-    Rule(&'a str),
-    Declaration(String, bool, Option<&'a str>),
+    Rule(Vec<Atom<'a>>),
+    Declaration(String, bool, Option<Vec<Atom<'a>>>),
     End,
+}
+
+/// One piece of a selector, prelude or value, without the spellings which the
+/// print is allowed to change.
+#[derive(Debug, PartialEq)]
+enum Atom<'a> {
+    Token(&'a str),
+    Space,
+    String(CowRcStr<'a>),
+    Url(CowRcStr<'a>),
+    Color(u8, u8, u8),
+    BlockEnd,
+}
+
+/// What a piece of CSS is, which decides what may change in it.
+#[derive(Clone, Copy, PartialEq)]
+enum Syntax {
+    Value,
+    /// A value in which a hex color, color name or `rgb()` is a color.
+    Color,
+    Selector,
+    Media,
+}
+
+impl Syntax {
+    /// The syntax of a declaration's value. The print shortens colors in any
+    /// token stream, but only these properties are known to read them as colors.
+    fn of_property(name: &str) -> Self {
+        match name {
+            "color"
+            | "background"
+            | "background-color"
+            | "background-image"
+            | "border"
+            | "border-color"
+            | "border-top"
+            | "border-right"
+            | "border-bottom"
+            | "border-left"
+            | "border-top-color"
+            | "border-right-color"
+            | "border-bottom-color"
+            | "border-left-color"
+            | "outline"
+            | "outline-color"
+            | "box-shadow"
+            | "-moz-box-shadow"
+            | "-webkit-box-shadow"
+            | "text-shadow"
+            | "text-decoration"
+            | "text-decoration-color"
+            | "column-rule"
+            | "column-rule-color"
+            | "caret-color"
+            | "fill"
+            | "stroke" => Self::Color,
+            _ => Self::Value,
+        }
+    }
+
+    /// The syntax inside a block, which a function's name may open.
+    fn inside(self, function: Option<&str>) -> Self {
+        match (self, function) {
+            (Self::Color, Some(name)) => {
+                let name = name.to_ascii_lowercase();
+                let colors = matches!(
+                    name.as_str(),
+                    "var"
+                        | "linear-gradient"
+                        | "radial-gradient"
+                        | "conic-gradient"
+                        | "repeating-linear-gradient"
+                        | "repeating-radial-gradient"
+                        | "repeating-conic-gradient"
+                );
+                if colors {
+                    Self::Color
+                } else {
+                    Self::Value
+                }
+            }
+            (Self::Media, None) => Self::Media,
+            _ => Self::Value,
+        }
+    }
+
+    /// Whether whitespace on either side of this token means nothing.
+    fn absorbs_space(self, token: &str) -> bool {
+        match token {
+            "," => true,
+            ">" | "+" | "~" => self == Self::Selector,
+            ":" => self == Self::Media,
+            _ => false,
+        }
+    }
+}
+
+/// Splits text into atoms. Strings and URLs are kept by value, so their quotes
+/// and escapes may differ, and whitespace which cannot separate anything is
+/// dropped. Numbers, names and comments stay as they are written.
+fn atoms(text: &str, syntax: Syntax) -> Option<Vec<Atom<'_>>> {
+    let mut input = ParserInput::new(text);
+    let mut atoms = vec![];
+    collect(&mut Parser::new(&mut input), syntax, &mut atoms).ok()?;
+    Some(atoms)
+}
+
+fn collect<'i>(
+    p: &mut Parser<'i, '_>,
+    syntax: Syntax,
+    atoms: &mut Vec<Atom<'i>>,
+) -> Result<(), ParseError<'i, ()>> {
+    let first = atoms.len();
+    let mut space = false;
+    loop {
+        let start = p.position();
+        let Ok(token) = p.next_including_whitespace_and_comments().cloned() else {
+            return Ok(());
+        };
+        if matches!(token, Token::WhiteSpace(_)) {
+            space = true;
+            continue;
+        }
+        let raw = p.slice_from(start);
+        // Whitespace at the start or end of a block is never pushed.
+        if space
+            && atoms.len() > first
+            && !syntax.absorbs_space(raw)
+            && !matches!(atoms.last(), Some(Atom::Token(last)) if syntax.absorbs_space(last))
+        {
+            atoms.push(Atom::Space);
+        }
+        space = false;
+        match token {
+            Token::QuotedString(string) => atoms.push(Atom::String(string)),
+            Token::UnquotedUrl(url) => atoms.push(Atom::Url(url)),
+            Token::Function(name) => {
+                if name.eq_ignore_ascii_case("url") {
+                    let url = p.try_parse(|p| p.parse_nested_block(quoted_url));
+                    if let Ok(url) = url {
+                        atoms.push(Atom::Url(url));
+                        continue;
+                    }
+                }
+                if syntax == Syntax::Color
+                    && (name.eq_ignore_ascii_case("rgb") || name.eq_ignore_ascii_case("rgba"))
+                {
+                    let color = p.try_parse(|p| p.parse_nested_block(opaque_rgb));
+                    if let Ok(color) = color {
+                        atoms.push(color);
+                        continue;
+                    }
+                }
+                atoms.push(Atom::Token(raw));
+                p.parse_nested_block(|block| collect(block, syntax.inside(Some(&name)), atoms))?;
+                atoms.push(Atom::BlockEnd);
+            }
+            Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
+                atoms.push(Atom::Token(raw));
+                p.parse_nested_block(|block| collect(block, syntax.inside(None), atoms))?;
+                atoms.push(Atom::BlockEnd);
+            }
+            Token::Hash(_) | Token::IDHash(_) | Token::Ident(_) if syntax == Syntax::Color => {
+                atoms.push(match CssColor::parse_string(raw) {
+                    Ok(CssColor::RGBA(c)) if c.alpha == 255 => Atom::Color(c.red, c.green, c.blue),
+                    _ => Atom::Token(raw),
+                });
+            }
+            _ => atoms.push(Atom::Token(raw)),
+        }
+    }
+}
+
+/// The whole of a `url()` block which holds only a string.
+fn quoted_url<'i>(p: &mut Parser<'i, '_>) -> Result<CowRcStr<'i>, ParseError<'i, ()>> {
+    Ok(p.expect_string()?.clone())
+}
+
+/// An `rgb()` block which converts to hex without rounding: three integers and
+/// no alpha.
+fn opaque_rgb<'i>(p: &mut Parser<'i, '_>) -> Result<Atom<'i>, ParseError<'i, ()>> {
+    fn channel<'i>(p: &mut Parser<'i, '_>) -> Result<u8, ParseError<'i, ()>> {
+        let value = p.expect_integer()?;
+        u8::try_from(value).map_err(|_| p.new_custom_error(()))
+    }
+    let red = channel(p)?;
+    let commas = p.try_parse(Parser::expect_comma).is_ok();
+    let green = channel(p)?;
+    if commas {
+        p.expect_comma()?;
+    }
+    let blue = channel(p)?;
+    Ok(Atom::Color(red, green, blue))
 }
 
 fn structure(kind: Kind, text: &str) -> Option<Vec<Part<'_>>> {
@@ -100,33 +296,61 @@ fn structure(kind: Kind, text: &str) -> Option<Vec<Part<'_>>> {
     let mut parser = Parser::new(&mut input);
     let mut parts = vec![];
     match kind {
-        Kind::Stylesheet => rules(&mut parser, &mut parts),
-        Kind::Declarations => declarations(&mut parser, &mut parts),
+        Kind::Stylesheet => rules(&mut parser, true, &mut parts),
+        Kind::Declarations => declarations(&mut parser, false, &mut parts),
     }
     .ok()?;
     Some(parts)
 }
 
-fn rules<'i>(p: &mut Parser<'i, '_>, parts: &mut Vec<Part<'i>>) -> Result<(), ParseError<'i, ()>> {
+#[derive(Clone, Copy)]
+enum Block {
+    Style,
+    Media,
+    FontFace,
+}
+
+fn rules<'i>(
+    p: &mut Parser<'i, '_>,
+    top_level: bool,
+    parts: &mut Vec<Part<'i>>,
+) -> Result<(), ParseError<'i, ()>> {
     while !p.is_exhausted() {
+        // HTML comment delimiters mean nothing between a stylesheet's own rules.
+        let delimiter = |p: &mut Parser<'i, '_>| match p.next() {
+            Ok(Token::CDO | Token::CDC) => Ok(()),
+            _ => Err(()),
+        };
+        if top_level && p.try_parse(delimiter).is_ok() {
+            continue;
+        }
         let start = p.position();
-        let media = p.parse_until_before(Delimiter::CurlyBracketBlock, |prelude| {
-            let media = match prelude.next()? {
-                Token::AtKeyword(name) if name.eq_ignore_ascii_case("media") => true,
+        let block = p.parse_until_before(Delimiter::CurlyBracketBlock, |prelude| {
+            let block = match prelude.next()? {
+                Token::AtKeyword(name) if name.eq_ignore_ascii_case("media") => Block::Media,
+                Token::AtKeyword(name) if name.eq_ignore_ascii_case("font-face") => {
+                    // Its prelude is empty.
+                    prelude.expect_exhausted()?;
+                    Block::FontFace
+                }
                 Token::AtKeyword(_) => return Err(prelude.new_custom_error(())),
-                _ => false,
+                _ => Block::Style,
             };
             prelude.expect_no_error_token()?;
-            Ok(media)
+            Ok(block)
         })?;
-        parts.push(Part::Rule(p.slice_from(start).trim_ascii()));
+        let syntax = match block {
+            Block::Style => Syntax::Selector,
+            Block::Media => Syntax::Media,
+            Block::FontFace => Syntax::Value,
+        };
+        let prelude = atoms(p.slice_from(start), syntax).ok_or_else(|| p.new_custom_error(()))?;
+        parts.push(Part::Rule(prelude));
         p.expect_curly_bracket_block()?;
-        p.parse_nested_block(|block| {
-            if media {
-                rules(block, parts)
-            } else {
-                declarations(block, parts)
-            }
+        p.parse_nested_block(|body| match block {
+            Block::Style => declarations(body, false, parts),
+            Block::Media => rules(body, false, parts),
+            Block::FontFace => declarations(body, true, parts),
         })?;
         parts.push(Part::End);
     }
@@ -135,6 +359,7 @@ fn rules<'i>(p: &mut Parser<'i, '_>, parts: &mut Vec<Part<'i>>) -> Result<(), Pa
 
 fn declarations<'i>(
     p: &mut Parser<'i, '_>,
+    descriptors: bool,
     parts: &mut Vec<Part<'i>>,
 ) -> Result<(), ParseError<'i, ()>> {
     while !p.is_exhausted() {
@@ -143,43 +368,58 @@ fn declarations<'i>(
         }
         let name = p.expect_ident_cloned()?;
         p.expect_colon()?;
-        let start = p.position();
-        p.parse_until_before(Delimiter::Semicolon | Delimiter::Bang, |value| {
-            value.expect_no_error_token()?;
-            Ok(())
-        })?;
         // A custom property's value is an arbitrary token stream, even
         // when it happens to look like a color or a dimension.
         let custom = name.starts_with("--");
-        let raw = p.slice_from(start).trim_ascii();
-        if !custom && raw.is_empty() {
-            return Err(p.new_custom_error(()));
-        }
+        let start = p.position();
+        p.parse_until_before(Delimiter::Semicolon | Delimiter::Bang, |value| {
+            // Comments are not a value.
+            if !custom && value.is_exhausted() {
+                return Err(value.new_custom_error(()));
+            }
+            value.expect_no_error_token()?;
+            Ok(())
+        })?;
+        let raw = p.slice_from(start);
+        let name = if custom {
+            name.to_string()
+        } else {
+            name.to_ascii_lowercase()
+        };
         // Strict mode still accepts generic token streams for unknown
         // properties and values that fail a property's grammar. Reprinting
         // such a value can change its validity (e.g. z-index:1.0 to 1).
-        let opaque = matches!(
-            Property::parse_string(
-                PropertyId::from(name.as_ref()),
-                raw,
-                ParserOptions::default()
-            ),
-            Ok(Property::Unparsed(_) | Property::Custom(_)) | Err(_)
-        );
-        let value = opaque.then_some(raw);
+        // Descriptors are not properties, so their types do not apply.
+        let opaque = descriptors
+            || matches!(
+                Property::parse_string(
+                    PropertyId::from(name.as_str()),
+                    raw.trim_ascii(),
+                    ParserOptions::default()
+                ),
+                Ok(Property::Unparsed(_) | Property::Custom(_)) | Err(_)
+            );
+        let value = if custom {
+            Some(vec![Atom::Token(raw.trim_ascii())])
+        } else if opaque {
+            let syntax = if descriptors {
+                Syntax::Value
+            } else {
+                Syntax::of_property(&name)
+            };
+            Some(atoms(raw, syntax).ok_or_else(|| p.new_custom_error(()))?)
+        } else {
+            None
+        };
         let important = p.try_parse(parse_important).is_ok();
+        // A descriptor cannot have a priority.
+        if important && descriptors {
+            return Err(p.new_custom_error(()));
+        }
         if !p.is_exhausted() {
             p.expect_semicolon()?;
         }
-        parts.push(Part::Declaration(
-            if custom {
-                name.to_string()
-            } else {
-                name.to_ascii_lowercase()
-            },
-            important,
-            value,
-        ));
+        parts.push(Part::Declaration(name, important, value));
     }
     Ok(())
 }
@@ -296,6 +536,158 @@ mod tests {
                 "uncomparable",
                 "{source}"
             );
+        }
+    }
+
+    /// The comparison of a source with what the default profiles make of it.
+    fn compared(kind: Kind, source: &str) -> &'static str {
+        let profiles = ProfileSet::parse(include_bytes!("../profiles.json")).unwrap();
+        let input = source.as_bytes();
+        let clean = match kind {
+            Kind::Stylesheet => clean_stylesheet(input, profiles.default_stylesheet()),
+            Kind::Declarations => {
+                clean_declarations(input, profiles.default_declarations().unwrap())
+            }
+        }
+        .unwrap();
+        compare(kind, input, &clean).0
+    }
+
+    fn assert_compared(kind: Kind, expected: &str, sources: &[&str]) {
+        for source in sources {
+            assert_eq!(compared(kind, source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn forgives_reprints_which_cannot_change_the_meaning() {
+        assert_compared(
+            Kind::Declarations,
+            "equivalent",
+            &[
+                "background:url(foo) var(--x)",
+                "font-family:'A',var(--x)",
+                "width:calc( 100% - var(--x) )",
+                "width:var( --a , 2px )",
+                "width:var(--a,)",
+                "color:var(--x) #FF0000",
+                "box-shadow:0 0 var(--x) #000000",
+                "box-shadow:0 0 var(--x) black, 0 0 1px #FFFFFF",
+                "border:1px solid var(--c, rgb(0, 0, 0))",
+                "color:var(--x) rgb(255 0 0)",
+                "background:linear-gradient(#000000, var(--x))",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "equivalent",
+            &[
+                "a[title='x']{color:red}",
+                "p[ data-x='y' i ]{color:red}",
+                "ul>li{color:red}",
+                "a~b+c , d{color:red}",
+                "@media screen and (max-width:100px), print{p{color:red}}",
+                "@media only screen and ( max-width : 100px ){p{color:red}}",
+                "@font-face{font-family:x;src:url(a.woff) format('woff'), url(b)}",
+                "@font-face { font-family: x; font-weight: bold; }",
+                "@media screen{@font-face{font-family:x;src:url(a)}}",
+                "<!--\np{color:red}\n-->",
+                "<!--p{color:red}-->q{color:red}<!---->",
+                "<!--\n@media screen{p{color:red}}\n-->",
+            ],
+        );
+    }
+
+    #[test]
+    fn refuses_values_which_are_empty_but_for_comments() {
+        assert_compared(
+            Kind::Declarations,
+            "uncomparable",
+            &[
+                "background:/**/",
+                "background: /* none */ ;color:red",
+                "color:/**/!important",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "uncomparable",
+            &["p{background:/**/}", "@font-face{font-family:x;src:/**/}"],
+        );
+    }
+
+    #[test]
+    fn refuses_rewrites_which_are_not_proven_equivalent() {
+        assert_compared(
+            Kind::Declarations,
+            "uncomparable",
+            &[
+                // Not color contexts, though the print rewrites them.
+                "font-family:var(--x) #000000",
+                "content:var(--x) rgb(0,0,0)",
+                "background:foo(#000000) var(--x)",
+                "background:--theme-linear-gradient(#ff0000)",
+                "unknown:#000000",
+                // Colors which lose precision or are spelled with other numbers.
+                "color:var(--x) #1234",
+                "color:var(--x) rgb(0 0 0 / 50%)",
+                "color:var(--x) rgba(0,0,0,0.5)",
+                "color:var(--x) hsl(0,100%,50%)",
+                // Custom properties are kept as written.
+                "--x:'a'",
+                "--x:url(a)",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "uncomparable",
+            &[
+                "a::after{color:red}",
+                "@font-face{font-family:x;broken descriptor;src:url(a)}",
+                "@font-face{font-family:x;src:url(a)!important}",
+                "@font-face{font-family:x;font-weight:400 400}",
+                "@font-face{font-family:x;unicode-range:U+0000-00FF}",
+                "@font-face{font-family:x;src:url(a) format(woff)}",
+                "@font-face name{font-family:x}",
+                "@supports (display:grid){@font-face{font-family:x}}",
+                "p{@font-face{font-family:x}}",
+                "p <!-- q{color:red}",
+                "p{<!--color:red}",
+                "p{color:red;-->}",
+                "@media screen{<!-- p{color:red} -->}",
+            ],
+        );
+    }
+
+    #[test]
+    fn keeps_whitespace_which_separates_things() {
+        for (syntax, one, other) in [
+            (Syntax::Selector, "a :hover", "a:hover"),
+            (Syntax::Selector, "a .b", "a.b"),
+            (Syntax::Selector, ":not(a .b)", ":not(a.b)"),
+            (Syntax::Selector, "a[x] [y]", "a[x][y]"),
+            (Syntax::Media, "screen and (color)", "screen and(color)"),
+            (Syntax::Value, "a b", "a/**/b"),
+            (Syntax::Value, "f (a)", "f(a)"),
+            (Syntax::Value, "var(--a) + 1px", "var(--a)+ 1px"),
+            (Syntax::Value, "a > b", "a>b"),
+            (Syntax::Value, "a : b", "a:b"),
+        ] {
+            assert_ne!(atoms(one, syntax), atoms(other, syntax), "{one} {other}");
+        }
+    }
+
+    #[test]
+    fn still_shows_what_the_policy_removed() {
+        for (kind, source) in [
+            (Kind::Declarations, "background:url(ftp://a) var(--x)"),
+            (
+                Kind::Stylesheet,
+                "@font-face{font-family:x;src:url(data:,x)}",
+            ),
+            (Kind::Stylesheet, "<!-- p{background:url(ftp://a)} -->"),
+        ] {
+            assert_eq!(compared(kind, source), "different", "{source}");
         }
     }
 }
