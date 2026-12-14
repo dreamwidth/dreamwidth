@@ -90,7 +90,9 @@ fn complete(text: &str) -> bool {
 
 // Even strict parsing can silently discard parts of a forgiving selector,
 // descriptors or whole rules. Check the source against the unfiltered print
-// independently, keeping order, duplicate declarations and priorities.
+// independently, keeping duplicate declarations, priorities and order. The
+// print moves a block's `!important` declarations after its normal ones, so
+// order is only compared between declarations of the same priority.
 #[derive(PartialEq)]
 enum Part<'a> {
     Rule(Vec<Atom<'a>>),
@@ -264,6 +266,17 @@ fn collect<'i>(
                     _ => Atom::Token(raw),
                 });
             }
+            Token::Ident(_) if syntax == Syntax::Selector => {
+                // These four may be written with one colon or two.
+                let legacy = ["before", "after", "first-line", "first-letter"]
+                    .iter()
+                    .any(|name| raw.eq_ignore_ascii_case(name));
+                let colons = [Atom::Token(":"), Atom::Token(":")];
+                if legacy && atoms[first..].ends_with(&colons) {
+                    atoms.pop();
+                }
+                atoms.push(Atom::Token(raw));
+            }
             _ => atoms.push(Atom::Token(raw)),
         }
     }
@@ -324,6 +337,8 @@ fn rules<'i>(
         if top_level && p.try_parse(delimiter).is_ok() {
             continue;
         }
+        // Comments before a rule are not part of its prelude.
+        p.skip_whitespace();
         let start = p.position();
         let block = p.parse_until_before(Delimiter::CurlyBracketBlock, |prelude| {
             let block = match prelude.next()? {
@@ -362,6 +377,7 @@ fn declarations<'i>(
     descriptors: bool,
     parts: &mut Vec<Part<'i>>,
 ) -> Result<(), ParseError<'i, ()>> {
+    let first = parts.len();
     while !p.is_exhausted() {
         if p.try_parse(Parser::expect_semicolon).is_ok() {
             continue;
@@ -421,6 +437,8 @@ fn declarations<'i>(
         }
         parts.push(Part::Declaration(name, important, value));
     }
+    // A stable sort, so each priority keeps its own order and duplicates.
+    parts[first..].sort_by_key(|part| matches!(part, Part::Declaration(_, true, _)));
     Ok(())
 }
 
@@ -516,7 +534,6 @@ mod tests {
             b"color:red; /*",
             b"color:red; color:;",
             b"--X: #000000;",
-            b"color:red!important;display:block",
         ] {
             assert_eq!(
                 compare(Kind::Declarations, source, "color: red").0,
@@ -642,7 +659,6 @@ mod tests {
             Kind::Stylesheet,
             "uncomparable",
             &[
-                "a::after{color:red}",
                 "@font-face{font-family:x;broken descriptor;src:url(a)}",
                 "@font-face{font-family:x;src:url(a)!important}",
                 "@font-face{font-family:x;font-weight:400 400}",
@@ -657,6 +673,113 @@ mod tests {
                 "@media screen{<!-- p{color:red} -->}",
             ],
         );
+    }
+
+    #[test]
+    fn forgives_priority_grouping_rule_comments_and_legacy_colons() {
+        assert_compared(
+            Kind::Declarations,
+            "equivalent",
+            &[
+                "color:red!important;display:block",
+                "color:red!important;margin:0;color:blue!important;color:green;color:black",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "equivalent",
+            &[
+                "p{color:red!important;display:block}",
+                "@media screen{p{color:red!important;display:block}q{margin:0}}",
+                "/* one */ p{color:red}",
+                "p{color:red}\n/* two */\n/* three */ q{color:red}",
+                "/* one */ @media screen{/* two */ p{color:red}}",
+                "/* one */ <!-- /* two */ p{color:red} -->",
+                "a::after{color:red}",
+                "a::before, p::first-line, p::first-letter{color:red}",
+                "a:after{color:red}",
+                "/* header */\na::after{color:#ff0000!important;display:block}\n\
+                 /* body */\n@media screen{p::first-line{margin:0px}}",
+            ],
+        );
+    }
+
+    #[test]
+    fn keeps_losses_and_order_within_a_priority() {
+        let profiles = ProfileSet::parse(include_bytes!("../profiles.json")).unwrap();
+        for source in [
+            "margin:1px!important;display:block;margin:2px!important",
+            "margin:1px;display:block!important;margin:2px",
+        ] {
+            let input = source.as_bytes();
+            let clean =
+                clean_declarations(input, profiles.default_declarations().unwrap()).unwrap();
+            let reversed = clean
+                .replace("1px", "3px")
+                .replace("2px", "1px")
+                .replace("3px", "2px");
+            assert_ne!(clean, reversed);
+            assert_eq!(
+                compare(Kind::Declarations, input, &reversed).0,
+                "different",
+                "{source} -> {reversed}"
+            );
+        }
+        for actual in ["color: red", "display: block; color: red"] {
+            assert_eq!(
+                compare(
+                    Kind::Declarations,
+                    b"color:red!important;display:block",
+                    actual
+                )
+                .0,
+                "different",
+                "{actual}"
+            );
+        }
+        assert_compared(
+            Kind::Stylesheet,
+            "different",
+            &[
+                "/* one */ p{background:url(ftp://a)}",
+                "a::after{background:url(ftp://a)}",
+            ],
+        );
+    }
+
+    #[test]
+    fn keeps_comments_and_colons_elsewhere() {
+        assert_compared(
+            Kind::Stylesheet,
+            "uncomparable",
+            &[
+                "p /* x */{color:red}",
+                "p /* x */ q{color:red}",
+                "p,/* x */q{color:red}",
+                "a:/**/:after{color:red}",
+            ],
+        );
+        for (syntax, one, other) in [
+            (Syntax::Selector, "a::selection", "a:selection"),
+            (Syntax::Selector, "a[x=\"::after\"]", "a[x=\":after\"]"),
+            (Syntax::Selector, "a[::after]", "a[:after]"),
+            (Syntax::Selector, ":not(::after)", ":not(:after)"),
+            (Syntax::Selector, "a::after(x)", "a:after(x)"),
+            (Syntax::Selector, "a ::after", "a:after"),
+            (Syntax::Selector, "a:::after", "a::after"),
+            (Syntax::Media, "::after", ":after"),
+            (Syntax::Value, "::after", ":after"),
+            (Syntax::Color, "::before", ":before"),
+        ] {
+            assert_ne!(atoms(one, syntax), atoms(other, syntax), "{one} {other}");
+        }
+        for name in ["before", "AFTER", "first-line", "First-Letter"] {
+            assert_eq!(
+                atoms(&format!("a::{name}"), Syntax::Selector),
+                atoms(&format!("a:{name}"), Syntax::Selector),
+                "{name}"
+            );
+        }
     }
 
     #[test]
