@@ -340,3 +340,197 @@ fn reads_past_braces_nested_to_any_depth_in_an_invalid_rule() {
     let css = format!("!{{{}", "a{".repeat(100_000));
     assert_eq!(clean(&css), "");
 }
+
+/// Puts one declaration wherever a stylesheet holds declarations, each time beside
+/// one which must survive.
+fn in_every_declaration_context(declaration: &str) -> [String; 7] {
+    let both = format!("{declaration}; color: green");
+    [
+        format!("p {{ {both} }}"),
+        format!("p {{ & a {{ {both} }} }}"),
+        format!("p {{ @media screen {{ {both} }} }}"),
+        format!("@layer a {{ @supports (display: grid) {{ p {{ {both} }} }} }}"),
+        format!("@keyframes k {{ to {{ {both} }} }}"),
+        format!("@page {{ {both} }}"),
+        format!("@page {{ @top-left {{ {both} }} }}"),
+    ]
+}
+
+/// The declaration goes from stylesheets and declaration lists, and its neighbor
+/// stays.
+fn assert_removed_everywhere(declaration: &str, gone: &str) {
+    for css in in_every_declaration_context(declaration) {
+        let output = clean(&css);
+        assert!(output.contains("color: green"), "{css}\n{output}");
+        assert!(
+            !output.to_ascii_lowercase().contains(gone),
+            "{css}\n{output}"
+        );
+    }
+    let list = format!("{declaration}; color: green");
+    assert_eq!(clean_list(list.as_bytes()), "color: green", "{list}");
+}
+
+#[test]
+fn removes_properties_which_attach_script() {
+    for (declaration, gone) in [
+        ("behavior: example", "behavior"),
+        ("BeHaViOr: example !important", "behavior"),
+        (r"beh\61 vior: example", "behavior"),
+        (r"\42 EHAVIOR: example", "behavior"),
+        ("-ms-behavior: example", "behavior"),
+        ("-MS-Behavior: var(--x)", "behavior"),
+        ("-moz-binding: example", "binding"),
+        (r"-MOZ-bind\69ng: none !important", "binding"),
+    ] {
+        assert_removed_everywhere(declaration, gone);
+    }
+}
+
+#[test]
+fn keeps_properties_which_only_resemble_them() {
+    let css = "scroll-behavior: smooth; overscroll-behavior: contain; \
+               transition-behavior: allow-discrete; --behavior: a; --ms-behavior: b; \
+               --moz-binding: c";
+    let in_rule = clean(&format!("p {{ {css} }}"));
+    let in_list = clean_list(css.as_bytes());
+    for expected in css.split(';').map(str::trim) {
+        assert!(in_rule.contains(expected), "missing {expected}:\n{in_rule}");
+        assert!(in_list.contains(expected), "missing {expected}:\n{in_list}");
+    }
+}
+
+#[test]
+fn removes_declarations_which_call_expression() {
+    for declaration in [
+        "width: expression(1)",
+        "width: ExPrEsSiOn(1) !important",
+        r"width: e\78 pression(1)",
+        r"width: \45 XPRESSION(1)",
+        "width: calc(1px + expression(1))",
+        "width: var(--x, expression(1))",
+        "width: var(--x, var(--y, [expression(1)]))",
+        "--x: expression(1)",
+        "--x: { nested: expression(1) }",
+    ] {
+        assert_removed_everywhere(declaration, "pression");
+    }
+}
+
+#[test]
+fn removes_descriptors_and_descriptor_rules_which_call_expression() {
+    for css in [
+        "@font-face { font-family: green; src: expression(1) }",
+        "@counter-style green { system: cyclic; symbols: expression(1) }",
+        "@property --x { syntax: \"*\"; inherits: false; initial-value: expression(1) }
+         p { color: green }",
+    ] {
+        let output = clean(css);
+        assert!(output.contains("green"), "{css}\n{output}");
+        assert!(!output.contains("expression"), "{css}\n{output}");
+    }
+}
+
+#[test]
+fn keeps_text_which_only_mentions_script() {
+    let css = r#"content: "expression(1) behavior: x"; --note: "-moz-binding: expression(1)";
+                 --expression: 1; font-family: Expression;
+                 background: url("https://example.com/expression(1).png")"#;
+    let in_rule = clean(&format!(
+        r#".expression[title="expression(1)"] {{ {css} }}"#
+    ));
+    let in_list = clean_list(css.as_bytes());
+    for output in [&in_rule, &in_list] {
+        for expected in [
+            r#""expression(1) behavior: x""#,
+            r#""-moz-binding: expression(1)""#,
+            "--expression: 1",
+            "font-family: Expression",
+            "https://example.com/expression(1).png",
+        ] {
+            assert!(output.contains(expected), "missing {expected}:\n{output}");
+        }
+    }
+    assert!(
+        in_rule.contains(r#".expression[title="expression(1)"]"#),
+        "{in_rule}"
+    );
+}
+
+#[test]
+fn applies_the_url_rules_to_variable_fallbacks() {
+    let output = clean(
+        r#"p { background: var(--a, url("https://example.com/a.png"));
+               list-style-image: var(--b, var(--c, url("data:text/plain,example")));
+               cursor: var(--d, image-set("data:text/plain,example" 1x)) !important }"#,
+    );
+    assert!(
+        output.contains(r#"var(--a, url("https://example.com/a.png"))"#),
+        "{output}"
+    );
+    assert!(!output.contains("data:"), "{output}");
+}
+
+/// Whether HTML would end a `<style>` element somewhere in this.
+fn ends_a_style_element(css: &str) -> bool {
+    let lower = css.to_ascii_lowercase();
+    lower.match_indices("</style").any(|(at, tag)| {
+        lower[at + tag.len()..]
+            .chars()
+            .next()
+            .is_none_or(|next| "\t\n\x0c\r />".contains(next))
+    })
+}
+
+#[test]
+fn a_stylesheet_cannot_end_the_style_element_holding_it() {
+    for (css, expected) in [
+        ("/*! </style> */ p { color: green }", r"<\/style> "),
+        ("/*! </StYlE\n*/ p { color: green }", "<\\/StYlE\n"),
+        (r#"p { content: "</STYLE>" }"#, r#""<\/STYLE>""#),
+        (
+            r#"p { content: "</style </style/" }"#,
+            r#""<\/style <\/style/""#,
+        ),
+        (r#"p { content: "\3c /style>" }"#, r#""<\/style>""#),
+        // Every character which ends the tag name.
+        (
+            "/*! </style\t</style\x0c</style\r</style </style/ */ p { color: green }",
+            "<\\/style\t<\\/style\x0c<\\/style\r<\\/style <\\/style/",
+        ),
+        (r#"a[title="</style>"] { color: green }"#, r"<\/style>"),
+        (r#"p { --x: "</style>" }"#, r#""<\/style>""#),
+        (
+            r#"p { background: url("https://example.com/</style>.png") }"#,
+            r#"url("https://example.com/<\/style>.png")"#,
+        ),
+        (
+            r#"@media screen { p { content: "</style>" } }"#,
+            r"<\/style>",
+        ),
+    ] {
+        let output = clean(css);
+        assert!(!ends_a_style_element(&output), "{css:?}\n{output}");
+        assert!(output.contains(expected), "{css:?}\n{output}");
+        // The escape means the same to CSS, so cleaning again changes nothing.
+        assert_eq!(clean(&output), output, "{css:?}");
+    }
+}
+
+#[test]
+fn leaves_other_closing_tags_alone() {
+    let output = clean(r#"p { content: "</styles> </style-x> </p> < /style> </ style>" }"#);
+    assert!(
+        output.contains(r#""</styles> </style-x> </p> < /style> </ style>""#),
+        "{output}"
+    );
+}
+
+#[test]
+fn keeps_ordinary_unicode_and_escapes() {
+    let output =
+        clean(r#".caf\e9 { \63olor: green; content: "é ☃ \2603 \a next"; font-family: "ノート" }"#);
+    for expected in [".café", "color: green", "é ☃ ☃", "next", "ノート"] {
+        assert!(output.contains(expected), "missing {expected}:\n{output}");
+    }
+}

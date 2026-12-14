@@ -53,7 +53,8 @@ impl std::error::Error for CleanError {}
 /// Cleans a whole stylesheet by one profile's rules. Malformed UTF-8 is replaced
 /// and a leading BOM is dropped. Invalid rules and declarations are skipped by
 /// parser recovery, and ordinary declarations with no value are removed. An
-/// empty string is a successful result: nothing in the input was kept.
+/// empty string is a successful result: nothing in the input was kept. The
+/// result cannot end an HTML `<style>` element which holds it.
 pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, CleanError> {
     let decoded = decode(source);
     let text = empty::drop_from_stylesheet(&decoded);
@@ -70,7 +71,35 @@ pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, Clea
     if output.code.trim().is_empty() {
         return Ok(String::new());
     }
-    Ok(output.code)
+    Ok(escape_style_end_tags(output.code))
+}
+
+/// HTML ends a `<style>` element at `</style`, in any case, before whitespace,
+/// `/` or `>`, even inside a CSS string or comment. `<\/style` does not, and CSS
+/// reads `\/` as `/` in strings and URLs.
+fn escape_style_end_tags(css: String) -> String {
+    let mut output = String::new();
+    let mut copied = 0;
+    for (at, _) in css.match_indices("</") {
+        let name = &css.as_bytes()[at + 2..];
+        let ends_style = name
+            .get(..5)
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"style"))
+            && matches!(
+                name.get(5),
+                None | Some(b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')
+            );
+        if ends_style {
+            output.push_str(&css[copied..=at]);
+            output.push('\\');
+            copied = at + 1;
+        }
+    }
+    if copied == 0 {
+        return css;
+    }
+    output.push_str(&css[copied..]);
+    output
 }
 
 /// Cleans a declaration list, such as the value of a `style` attribute, by one
@@ -234,7 +263,7 @@ fn filter_style(style: &mut StyleRule<'_>, profile: &Profile) {
     filter_rules(&mut style.rules.0, profile);
 }
 
-/// For declarations of CSS properties: the property filters and the URL rules.
+/// For declarations of CSS properties: the property filters and the value rules.
 fn filter_declarations(block: &mut DeclarationBlock<'_>, profile: &Profile) {
     retain_declarations(block, |property| {
         profile.allows_property(&property.property_id())
@@ -242,7 +271,7 @@ fn filter_declarations(block: &mut DeclarationBlock<'_>, profile: &Profile) {
     filter_descriptors(block, profile);
 }
 
-/// For descriptors, which the property filters do not name: the URL rules only.
+/// For descriptors, which the property filters do not name: the value rules only.
 fn filter_descriptors(block: &mut DeclarationBlock<'_>, profile: &Profile) {
     block.declarations.retain(|property| {
         allowed(
@@ -266,9 +295,9 @@ fn retain_declarations<'i>(
     block.important_declarations.retain(&mut keep);
 }
 
-/// Checks the URLs in one serialized declaration or rule. Working from the
-/// serialized form treats typed values, unparsed values and custom property
-/// token lists alike, and checks what the browser will actually receive.
+/// Checks the URLs and functions in one serialized declaration or rule. Working
+/// from the serialized form treats typed values, unparsed values and custom
+/// property token lists alike, and checks what the browser will actually receive.
 fn allowed<E>(serialized: Result<String, E>, profile: &Profile) -> bool {
     let Ok(css) = serialized else {
         return false;
@@ -311,6 +340,8 @@ fn tokens_allowed(parser: &mut Parser<'_, '_>, strings: StringContext, profile: 
                 strings == StringContext::Text || url_allowed(&string, profile)
             }
             Token::BadUrl(_) | Token::BadString(_) => false,
+            // Old Internet Explorer runs its argument as script.
+            Token::Function(name) if name.eq_ignore_ascii_case("expression") => false,
             Token::Function(name) => block_allowed(parser, strings.in_function(&name), profile),
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
                 block_allowed(parser, strings, profile)
