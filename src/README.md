@@ -282,6 +282,11 @@ service.
 
 ### Cleaning
 
+- Before parsing, both routes remove ordinary declarations with no value, such as
+  `background:;`, `color: !important` or one holding only a comment. Lightning CSS
+  would otherwise print some of them with one (`background: none`), overriding
+  what a browser would have kept. Custom properties (`--x:;` is a value) and
+  descriptors are not touched, and nothing is removed from a rule's selector.
 - The workspace pins the [upstream Lightning CSS fix](https://github.com/parcel-bundler/lightningcss/pull/1374)
   so valid declarations on either side of a malformed item in a style rule
   survive parsing and go through the usual filters. An invalid declaration

@@ -272,3 +272,71 @@ fn revision_names_the_pinned_parser() {
         r#"lightningcss = {{ git = "https://github.com/parcel-bundler/lightningcss", rev = "{rev}""#
     )));
 }
+
+#[test]
+fn removes_empty_declarations_from_a_list() {
+    for (css, kept) in [
+        ("background: ;", ""),
+        (
+            "color: red; background:; margin: 0",
+            "color: red; margin: 0",
+        ),
+        ("background: none; BACKGROUND :", "background: none"),
+        ("background: /* none */; top: 0", "top: 0"),
+        ("background: ! /* */ important; top: 0", "top: 0"),
+        ("zoom:; color:;", ""),
+        // An empty custom property is a value.
+        ("--x:; color: red", "--x: ; color: red"),
+    ] {
+        assert_eq!(clean_list(css.as_bytes()), kept, "{css}");
+    }
+}
+
+#[test]
+fn removes_empty_declarations_wherever_a_stylesheet_has_declarations() {
+    for (with, without) in [
+        ("p { color: red; background: }", "p { color: red }"),
+        (
+            "p { a { background:; top: 0 } background:; }",
+            "p { a { top: 0 } }",
+        ),
+        (
+            "p { @media screen { background:; color: red } }",
+            "p { @media screen { color: red } }",
+        ),
+        (
+            "@media screen { @supports (display: grid) { p { background:; top: 0 } } }",
+            "@media screen { @supports (display: grid) { p { top: 0 } } }",
+        ),
+        (
+            "@keyframes k { from { background:; opacity: 0 } to { color:; top: 0 } }",
+            "@keyframes k { from { opacity: 0 } to { top: 0 } }",
+        ),
+        (
+            "@page { margin:; @top-left { color:; top: 0 } }",
+            "@page { @top-left { top: 0 } }",
+        ),
+    ] {
+        assert_eq!(clean(with), clean(without), "{with}");
+    }
+}
+
+#[test]
+fn removing_empty_declarations_does_not_revive_a_rule() {
+    // In each, `name:;` is part of an invalid rule's prelude, not a declaration.
+    for css in [
+        "a:;b { color: red }",
+        "background:; b { color: red }",
+        "@media screen { a:;b { color: red } }",
+        "@keyframes k { from:; to { color: red } }",
+    ] {
+        let output = clean(css);
+        assert!(!output.contains("red"), "{css}:\n{output}");
+    }
+}
+
+#[test]
+fn reads_past_braces_nested_to_any_depth_in_an_invalid_rule() {
+    let css = format!("!{{{}", "a{".repeat(100_000));
+    assert_eq!(clean(&css), "");
+}

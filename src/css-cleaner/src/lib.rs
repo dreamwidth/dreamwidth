@@ -13,6 +13,7 @@
 // 'perldoc perlartistic' or 'perldoc perlgpl'.
 
 pub mod compare;
+mod empty;
 mod profile;
 mod resolve;
 
@@ -51,10 +52,11 @@ impl std::error::Error for CleanError {}
 
 /// Cleans a whole stylesheet by one profile's rules. Malformed UTF-8 is replaced
 /// and a leading BOM is dropped. Invalid rules and declarations are skipped by
-/// parser recovery. An empty string is a successful result: nothing in the input
-/// was kept.
+/// parser recovery, and ordinary declarations with no value are removed. An
+/// empty string is a successful result: nothing in the input was kept.
 pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, CleanError> {
-    let text = decode(source);
+    let decoded = decode(source);
+    let text = empty::drop_from_stylesheet(&decoded);
     let mut sheet =
         StyleSheet::parse(&text, parser_options()).map_err(|e| CleanError::Parse(e.to_string()))?;
 
@@ -76,7 +78,8 @@ pub fn clean_stylesheet(source: &[u8], profile: &Profile) -> Result<String, Clea
 /// as for a stylesheet. Rules and at-rules do not belong in the list and are
 /// skipped.
 pub fn clean_declarations(source: &[u8], profile: &Profile) -> Result<String, CleanError> {
-    let text = decode(source);
+    let decoded = decode(source);
+    let text = empty::drop_from_declarations(&decoded);
     let mut attribute = StyleAttribute::parse(&text, parser_options())
         .map_err(|e| CleanError::Parse(e.to_string()))?;
 
@@ -197,9 +200,8 @@ fn filter_rules(rules: &mut Vec<CssRule<'_>>, profile: &Profile) {
             }
             CssRule::Page(page) => {
                 retain_declarations(&mut page.declarations, |property| {
-                    // These are descriptors of the page, not properties.
                     let id = property.property_id();
-                    ["size", "marks", "bleed", "page-orientation"]
+                    empty::PAGE_DESCRIPTORS
                         .iter()
                         .any(|descriptor| id.name().eq_ignore_ascii_case(descriptor))
                         || profile.allows_property(&id)
