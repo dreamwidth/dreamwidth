@@ -456,6 +456,20 @@ var Color element_background = $*color_page_background->lighter();
         else {
             $navlinks_css = "";
         }
+    var string columns_background = "";
+    if ($*color_entry_background.as_string != "") {
+        $columns_background = "background: $*color_entry_background;";
+    }
+
+    var string secondary_sidebar_margins = "";
+    var string primary_sidebar_margin = "";
+    var string primary_sidebar_offset = "";
+    if ($sidebar_position != "") {
+        $secondary_sidebar_margins = "margin-$sidebar_position: auto; margin-$sidebar_position_opposite: 66.4%;";
+        $primary_sidebar_margin = "margin-$sidebar_position_opposite: 5%;";
+        $primary_sidebar_offset = "$sidebar_position_opposite: 0;";
+    }
+
     print_custom_control_strip_css();
 
     """
@@ -478,23 +492,22 @@ body {$page_font $page_background color: $*color_page_text; width: 100%; margin:
 
 @media $medium_media_query {
     .two-columns #secondary {
-        background: $*color_entry_background;
+        $columns_background
         border: .083em solid $*color_page_border;
         border-bottom: 0;
-        margin-$sidebar_position: auto;
-        margin-$sidebar_position_opposite: 66.4%;
+        $secondary_sidebar_margins
         width: 16.667em;
         }
 
     .two-columns #primary {
-        background: $*color_entry_background;
+        $columns_background
         border: .083em solid $*color_page_border;
         border-top: 0;
-        margin-$sidebar_position_opposite: 5%;
+        $primary_sidebar_margin
         padding: 0;
         position: absolute;
         width: 60.4%;
-        $sidebar_position_opposite: 0;
+        $primary_sidebar_offset
         }
 
     .two-columns #header {

@@ -3610,24 +3610,26 @@ function Page::print_contextual_stylesheet()
 "Adds CSS for contextual popups to ensure readability. Style tags will be automatically added around it. Overriding this function is NOT RECOMMENDED. Use Page::print_default_stylesheet or print_stylesheet instead."
 {
 
-var Color background = isnull $*color_entry_background ? $*color_page_background : $*color_entry_background;
-var Color text = isnull $*color_entry_text ? $*color_page_text : $*color_entry_text;
-var Color link = isnull $*color_entry_link ? $*color_page_link : $*color_entry_link;
-var Color visited = isnull $*color_entry_link_visited ? $*color_page_link_visited : $*color_entry_link_visited;
-var Color hover = isnull $*color_entry_link_hover ? $*color_page_link_hover : $*color_entry_link_hover;
-var Color active = isnull $*color_entry_link_active ? $*color_page_link_active : $*color_entry_link_active;
+# A cleared color is an empty string rather than null, so test the printed value.
+var Color background = $*color_entry_background.as_string != "" ? $*color_entry_background : $*color_page_background;
+var Color text = $*color_entry_text.as_string != "" ? $*color_entry_text : $*color_page_text;
+var Color link = $*color_entry_link.as_string != "" ? $*color_entry_link : $*color_page_link;
+var Color visited = $*color_entry_link_visited.as_string != "" ? $*color_entry_link_visited : $*color_page_link_visited;
+var Color hover = $*color_entry_link_hover.as_string != "" ? $*color_entry_link_hover : $*color_page_link_hover;
+var Color active = $*color_entry_link_active.as_string != "" ? $*color_entry_link_active : $*color_page_link_active;
 
 """
 .ContextualPopup, .icon-browser {
-    background: $background;
-    color: $text;
-    }
-
-.ContextualPopup a, .icon-browser a { color: $link; }
-.ContextualPopup a:visited { color: $visited; }
-.ContextualPopup a:hover { color: $hover; }
-.ContextualPopup a:active { color: $active; }
 """;
+    if ($background.as_string != "") { """    background: $background;\n"""; }
+    if ($text.as_string != "") { """    color: $text;\n"""; }
+"""    }
+
+""";
+    if ($link.as_string != "") { """.ContextualPopup a, .icon-browser a { color: $link; }\n"""; }
+    if ($visited.as_string != "") { """.ContextualPopup a:visited { color: $visited; }\n"""; }
+    if ($hover.as_string != "") { """.ContextualPopup a:hover { color: $hover; }\n"""; }
+    if ($active.as_string != "") { """.ContextualPopup a:active { color: $active; }\n"""; }
 }
 
 function Page::print_theme_stylesheet()
