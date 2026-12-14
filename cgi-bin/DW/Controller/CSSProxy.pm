@@ -121,7 +121,12 @@ sub extcss_handler {
     $unclean =~ s/\burl\(([\"\']?)(.+?)\1\)/ 'url('.URI::URL->new($2, $url)->abs().')' /egi;
 
     # Both implementations start from these bytes, never from each other's output.
-    my $perl = sub { return DW::CSSCleaner::perl_outcome($unclean) };
+    my $perl_body;
+    my $perl = sub {
+        my $result = DW::CSSCleaner::perl_outcome($unclean);
+        $perl_body = $result->{body};
+        return $result;
+    };
 
     my $sampled = $rollout && DW::ServiceRollout::sample_shadow( $rollout->config );
     my $result  = !$rollout ? $perl->() : $rollout->run(
@@ -133,7 +138,8 @@ sub extcss_handler {
                     $rollout->config, $unclean, undef,
 
                     # Keep the extra parse out of the serving deadline.
-                    compare => $sampled && $primary eq 'perl'
+                    compare           => $sampled && $primary eq 'perl',
+                    rewritten_control => $perl_body
                 );
             },
         },

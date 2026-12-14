@@ -555,12 +555,11 @@ can print those bytes with Lightning CSS using the same printer settings and
 no policy filters. It compares that print to the actual Rust answer. There is
 no second request. When Rust serves `/extcss`, comparisons stay byte-based so the
 extra parse cannot use up the serving deadline. Perl ignores the service comparison
-if it rejected the input or the encoding differs. For inline CSS it can also
+if it rejected the input or the encoding differs. When Rust is sampled as the shadow it can also
 recognize a reprint across the URL hook. Both cleaners must start with the same
 ordered URL targets and end with the same ordered targets, and the hook must
 leave everything outside those calls unchanged. URL-like text in a string or
-comment and ambiguous escapes keep the discrepancy visible. The external
-proxy still compares bytes whenever the hook changes either output.
+comment and ambiguous escapes keep the discrepancy visible.
 
 - `equivalent` means the unfiltered print matches, including changes such as
   shorter colors, different quoting and omitted trailing semicolons.

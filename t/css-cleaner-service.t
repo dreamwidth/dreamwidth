@@ -549,6 +549,13 @@ with_fake_memcache {
             'a Perl URL rewrite overrides equivalence' );
     }
 
+    {
+        local %LJ::SERVICE_ROLLOUT = rollout( 'url-print', 0, 100 );
+        like( extcss('same-hook')->response_content, qr/\Q$rewritten\E/,
+            'proxy still serves Perl' );
+        is( scalar( () = records() ), 0, 'same external URL rewrite on both sides' );
+    }
+
     # Perl answers, Rust is compared
     {
         local %LJ::SERVICE_ROLLOUT = rollout( 'echo', 0, 100 );
