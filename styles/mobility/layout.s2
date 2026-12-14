@@ -87,6 +87,11 @@ function Page::print_header() {
 
 function print_stylesheet () {
     var string small_media_query = generate_small_media_query();
+    var string medium_media_query = generate_medium_media_query();
+    # Obsolete, but custom layers may still set it.
+    if ($*desktop_media_query != "") {
+        $medium_media_query = $*desktop_media_query;
+    }
 
     var string page_background = generate_background_css ($*image_background_page_url, $*image_background_page_repeat, $*image_background_page_position, $*color_page_background);
     var string header_background = generate_background_css ($*image_background_header_url, $*image_background_header_repeat, $*image_background_header_position, $*color_header_background);
@@ -238,7 +243,7 @@ function print_stylesheet () {
     #module-jump-link a:hover { color: $*color_header_link_hover; }
     #module-jump-link a:active { color: $*color_header_link_active; }
 
-    @media $*desktop_media_query {
+    @media $medium_media_query {
         .multiple-columns #module-jump-link { display: none; }
     }
 
