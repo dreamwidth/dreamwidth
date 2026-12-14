@@ -122,6 +122,7 @@ enum Atom<'a> {
     Number(&'a str, &'a str, Option<&'a str>, &'a str),
     /// An `@font-face` family name which may be quoted or not.
     Family(String),
+    Range(u32, u32),
     BlockEnd,
 }
 
@@ -129,9 +130,12 @@ enum Atom<'a> {
 #[derive(Clone, Copy, PartialEq)]
 enum Syntax {
     Value,
+    Property,
     /// A value in which a hex color, color name or `rgb()` is a color.
     Color,
     Selector,
+    Attribute,
+    FontSource,
     Media,
 }
 
@@ -168,7 +172,8 @@ impl Syntax {
             | "caret-color"
             | "fill"
             | "stroke" => Self::Color,
-            _ => Self::Value,
+            "unicode-range" => Self::Value,
+            _ => Self::Property,
         }
     }
 
@@ -239,6 +244,9 @@ fn collect<'i>(
         // Whitespace at the start or end of a block is never pushed.
         if space
             && atoms.len() > first
+            && !(syntax == Syntax::Media
+                && raw == "("
+                && matches!(&atoms[first..], [Atom::Token("@media")]))
             && !syntax.absorbs_space(raw)
             && !matches!(atoms.last(), Some(Atom::Token(last)) if syntax.absorbs_space(last))
         {
@@ -246,6 +254,22 @@ fn collect<'i>(
         }
         space = false;
         match token {
+            // A top-level dimension can lose a zero fraction. Preserve
+            // numbers inside functions (including variable fallbacks).
+            Token::Dimension { .. } | Token::Percentage { .. } | Token::Number { .. }
+                if first == 0 && matches!(syntax, Syntax::Property | Syntax::Color) =>
+            {
+                atoms.push(number(raw).unwrap_or(Atom::Token(raw)))
+            }
+            Token::Ident(word)
+                if syntax == Syntax::Attribute
+                    && matches!(
+                        atoms.last(),
+                        Some(Atom::Token("=" | "*=" | "$=" | "^=" | "~=" | "|="))
+                    ) =>
+            {
+                atoms.push(Atom::String(word))
+            }
             Token::QuotedString(string) => atoms.push(Atom::String(string)),
             Token::UnquotedUrl(url) => atoms.push(Atom::Url(url)),
             Token::Function(name) => {
@@ -265,13 +289,35 @@ fn collect<'i>(
                         continue;
                     }
                 }
+                let index = atoms.len();
                 atoms.push(Atom::Token(raw));
                 p.parse_nested_block(|block| collect(block, syntax.inside(Some(&name)), atoms))?;
+                if syntax == Syntax::Selector
+                    && raw == "nth-child("
+                    && index > first
+                    && atoms[index - 1] == Atom::Token(":")
+                    && atoms[index + 1..] == [Atom::Token("1")]
+                {
+                    atoms.truncate(index);
+                    atoms.push(Atom::Token("first-child"));
+                    continue;
+                }
+                if syntax == Syntax::FontSource && raw == "local(" {
+                    if let Some(name) = family_name(&atoms[index + 1..]) {
+                        atoms.truncate(index + 1);
+                        atoms.push(Atom::Family(name));
+                    }
+                }
                 atoms.push(Atom::BlockEnd);
             }
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
                 atoms.push(Atom::Token(raw));
-                p.parse_nested_block(|block| collect(block, syntax.inside(None), atoms))?;
+                let inner = if syntax == Syntax::Selector && raw == "[" {
+                    Syntax::Attribute
+                } else {
+                    syntax.inside(None)
+                };
+                p.parse_nested_block(|block| collect(block, inner, atoms))?;
                 atoms.push(Atom::BlockEnd);
             }
             Token::Hash(_) | Token::IDHash(_) | Token::Ident(_) if syntax == Syntax::Color => {
@@ -319,8 +365,8 @@ fn opaque_rgb<'i>(p: &mut Parser<'i, '_>) -> Result<Atom<'i>, ParseError<'i, ()>
 }
 
 /// The parts of a number, percentage or dimension which the print's zeros
-/// cannot change. Whether it has a fraction is kept, as `1.0` is not an integer
-/// where `1` is. A number with an exponent is left as written.
+/// cannot change. A unitless `1.0` is not an integer where `1` is. A number
+/// with an exponent is left as written.
 fn number(token: &str) -> Option<Atom<'_>> {
     fn digits(text: &str) -> (&str, &str) {
         let end = text.find(|c: char| !c.is_ascii_digit());
@@ -342,25 +388,11 @@ fn number(token: &str) -> Option<Atom<'_>> {
     Some(Atom::Number(
         sign,
         whole.trim_start_matches('0'),
-        fraction.map(|digits| digits.trim_end_matches('0')),
+        fraction
+            .map(|digits| digits.trim_end_matches('0'))
+            .filter(|digits| !digits.is_empty() || unit.is_empty()),
         unit,
     ))
-}
-
-/// Lets numbers in a property's value differ by redundant zeros. A value which
-/// uses `var()` or `env()`, and a Unicode range, are kept as written.
-fn fold_numbers(property: &str, value: &mut [Atom<'_>]) {
-    let substitutes = |atom: &Atom<'_>| matches!(atom, Atom::Token(t) if t.eq_ignore_ascii_case("var(") || t.eq_ignore_ascii_case("env("));
-    if property == "unicode-range" || value.iter().any(substitutes) {
-        return;
-    }
-    for atom in value {
-        if let Atom::Token(raw) = *atom {
-            if let Some(number) = number(raw) {
-                *atom = number;
-            }
-        }
-    }
 }
 
 /// The `format()` keywords, which may also be written as strings.
@@ -572,8 +604,17 @@ fn declarations<'i>(
             );
         let value = if custom {
             Some(vec![Atom::Token(raw.trim_ascii())])
+        } else if descriptors && name == "unicode-range" {
+            // Compare each interval in order, including wildcard spellings.
+            let mut input = ParserInput::new(raw);
+            Some(Parser::new(&mut input).parse_comma_separated(|value| {
+                let range = cssparser::UnicodeRange::parse(value)?;
+                Ok(Atom::Range(range.start, range.end))
+            })?)
         } else if opaque {
-            let syntax = if descriptors {
+            let syntax = if descriptors && name == "src" {
+                Syntax::FontSource
+            } else if descriptors {
                 Syntax::Value
             } else {
                 Syntax::of_property(&name)
@@ -581,8 +622,6 @@ fn declarations<'i>(
             let mut value = atoms(raw, syntax).ok_or_else(|| p.new_custom_error(()))?;
             if descriptors {
                 fold_descriptor(&name, &mut value);
-            } else {
-                fold_numbers(&name, &mut value);
             }
             Some(value)
         } else {
@@ -866,7 +905,6 @@ mod tests {
                 "@font-face{font-family:x;broken descriptor;src:url(a)}",
                 "@font-face{font-family:x;src:url(a)!important}",
                 "@font-face{font-family:x;font-weight:400 400}",
-                "@font-face{font-family:x;unicode-range:U+0000-00FF}",
                 "@font-face name{font-family:x}",
                 "@supports (display:grid){@font-face{font-family:x}}",
                 "p{@font-face{font-family:x}}",
@@ -1031,6 +1069,34 @@ mod tests {
     }
 
     #[test]
+    fn compares_font_ranges_selector_spelling_and_dimensions() {
+        assert_compared(
+            Kind::Stylesheet,
+            "equivalent",
+            &[
+                "@font-face{font-family:x;unicode-range:U+0000-00FF,U+0400-045F}",
+                "@font-face{font-family:x;src:local('Open Sans'),url(a) format(woff)}",
+                "@media(max-width:1100px){a[href*=reply]:nth-child(1){color:red}}",
+            ],
+        );
+        assert_compared(
+            Kind::Declarations,
+            "equivalent",
+            &[
+                "mso-bidi-font-size: 12.0pt",
+                "tab-stops:list 36.0pt",
+                "padding:0.5em calc(2 * var(--size))",
+            ],
+        );
+        for (a, b) in [
+            ("a[href*=reply]{}", "a[href*=other]{}"),
+            ("a:nth-child(2){}", "a:first-child{}"),
+        ] {
+            assert!(structure(Kind::Stylesheet, a) != structure(Kind::Stylesheet, b));
+        }
+    }
+
+    #[test]
     fn keeps_numbers_and_quotes_which_may_matter() {
         assert_compared(
             Kind::Declarations,
@@ -1038,10 +1104,8 @@ mod tests {
             &[
                 // The print makes integers of these.
                 "z-index:01.0",
-                "mso-bidi-font-size: 12.0pt",
                 "unknown: 1.0e3",
                 "unknown: +.5",
-                "unknown: var(--a) 0.5s",
                 "unknown: var(--a, 0.5s)",
                 "unicode-range: U+0025-00FF",
             ],
@@ -1077,7 +1141,8 @@ mod tests {
             ("font-family:'Foo Bar'", "font-family:Foo/**/Bar"),
             ("font-family:'1a'", "font-family:1a"),
             ("font-family:'a,b'", "font-family:a,b"),
-            ("src:local('Foo')", "src:local(Foo)"),
+            ("src:local('serif')", "src:local(serif)"),
+            ("unicode-range:U+00-FF", "unicode-range:U+00-FE"),
             ("src:url(a) format(WOFF)", "src:url(a) format('woff')"),
             ("src:url(a) format(other)", "src:url(a) format('other')"),
             ("font-weight:0.5", "font-weight:.5"),

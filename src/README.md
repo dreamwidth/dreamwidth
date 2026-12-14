@@ -555,7 +555,7 @@ can print those bytes with Lightning CSS using the same printer settings and
 no policy filters. It compares that print to the actual Rust answer. There is
 no second request. When Rust serves `/extcss`, comparisons stay byte-based so the
 extra parse cannot use up the serving deadline. Perl ignores the service comparison
-if it rejected the input or the encoding differs. When Rust is sampled as the shadow it can also
+if it rejected the input or the encoding differs. For shadow calls, Perl can also
 recognize a reprint across the URL hook. Both cleaners must start with the same
 ordered URL targets and end with the same ordered targets, and the hook must
 leave everything outside those calls unchanged. URL-like text in a string or
@@ -579,18 +579,19 @@ comment and ambiguous escapes keep the discrepancy visible.
     whitespace which separates nothing.
   - In selectors, outside brackets and parentheses, `::before`, `::after`,
     `::first-line` and `::first-letter` may be printed with one colon, or the
-    reverse.
+    reverse. The check also recognizes `:nth-child(1)` as `:first-child` and
+    quotes around an identifier used as an attribute selector value.
   - In those values it also allows hex colors, color names and opaque integer
     `rgb()` to be respelled, only in color properties and their `var()` and
     gradient arguments, and for `-webkit-text-stroke-color`.
-  - In properties' values which the parser treats as token streams, numbers may
-    differ by leading zeros and by trailing zeros of a fraction (`0.50s` and
-    `.5s`). Sign, unit and whether there is a fraction must match, so `1.0` is
-    not `1` and `12.0pt` is not `12pt`. Values using `var()` or `env()`, numbers
-    with exponents and `unicode-range` are compared as written.
-  - In `@font-face`, a `font-family` of plain ASCII names one space apart may be
-    quoted or not, unless it is a generic family or holds a CSS-wide keyword or
-    `default`. In `src`, a known `format()` keyword may be quoted or not.
+  - For top-level numbers in opaque property values, leading and trailing
+    zeros may change (`0.50s` and `.5s`). Sign and unit must match. A dimension
+    such as `12.0pt` can print as `12pt`, but unitless `1.0` stays distinct
+    from `1`. Exponents and numbers inside functions stay as written.
+  - In `@font-face`, plain ASCII names in `font-family` and `local()` may gain
+    or lose quotes unless they are generic families or contain CSS-wide
+    keywords or `default`. Known `format()` keywords may be quoted. Each
+    `unicode-range` must have the same bounds in the same order.
   - Custom properties must be printed as written.
   - The check handles style rules, `@media`, `@font-face` (at the top level or
     in `@media`, with descriptors held to the same test and no `!important`) and
