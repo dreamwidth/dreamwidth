@@ -310,6 +310,22 @@ function Page::print_default_stylesheet() {
     if ($*layout_type == "two-columns-right") { $sidebar_position = "right"; $sidebar_position_alt = "left"; $image_background_page_position = "0% 70px"; }
     elseif ($*layout_type == "two-columns-left") { $sidebar_position = "left"; $sidebar_position_alt = "right"; }
 
+    # Only layouts with a sidebar side can use properties named after that side.
+    var string wrap_side_css = "";
+    var string module_side_css = "";
+    var string navlinks_side_css = "";
+    if ($sidebar_position != "") {
+        $wrap_side_css = """
+        margin-$sidebar_position: $*sidebar_width;
+        padding-$sidebar_position_alt: 200px; /* Fixed: to display the bkg image */
+        padding-$sidebar_position: 60px;""";
+        $module_side_css = "$sidebar_position: 2em;";
+        $navlinks_side_css = """
+        margin-$sidebar_position: $*sidebar_width;
+        padding-$sidebar_position: 60px;
+        padding-$sidebar_position_alt: 0;""";
+    }
+
     var string page_background_colors = generate_color_css( new Color, $*color_page_background, new Color );
     var string page_colors = generate_color_css( $*color_page_text, new Color, new Color );
     var string page_link_colors = generate_color_css( $*color_page_link, new Color, new Color );
@@ -473,9 +489,7 @@ q { font-style: italic;
 @media $medium_media_query {
     .two-columns #wrap, .two-columns #bottom {
         margin: 0;
-        margin-$sidebar_position: $*sidebar_width;
-        padding-$sidebar_position_alt: 200px; /* Fixed: to display the bkg image */
-        padding-$sidebar_position: 60px;
+        $wrap_side_css
     }
 
     .two-columns #bottom {
@@ -513,7 +527,7 @@ q { font-style: italic;
         width: $*sidebar_width;
         max-width: $*sidebar_width;
         position: absolute;
-        $sidebar_position: 2em;
+        $module_side_css
         top: 9em;
     }
 }
@@ -531,9 +545,7 @@ q { font-style: italic;
 @media $medium_media_query {
     .two-columns .module-section-one ul {
         margin-left: 0;
-        margin-$sidebar_position: $*sidebar_width;
-        padding-$sidebar_position: 60px;
-        padding-$sidebar_position_alt: 0;
+        $navlinks_side_css
     }
 
     .two-columns-right .module-section-one ul {
@@ -1010,7 +1022,7 @@ $userpic_css
     color: $*color_entry_link;
     }
 
-.icons-container a;visited {
+.icons-container a:visited {
     color: $*color_entry_link_visited;
     }
 

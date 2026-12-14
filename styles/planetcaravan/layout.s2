@@ -341,7 +341,6 @@ blockquote {
     font-style: italic;
     padding: 1em 1em .5em 2em;
     border-size: 0 0 0 10px; border-color: $*color_entry_text; border-style:solid;}
-    }
 
 blockquote > p:first-child {
     margin-top: 0;
