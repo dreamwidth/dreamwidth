@@ -579,11 +579,14 @@ comment and ambiguous escapes keep the discrepancy visible.
     whitespace which separates nothing.
   - In selectors, outside brackets and parentheses, `::before`, `::after`,
     `::first-line` and `::first-letter` may be printed with one colon, or the
-    reverse. The check also recognizes `:nth-child(1)` as `:first-child` and
-    quotes around an identifier used as an attribute selector value.
+    reverse. `*:before` and `*:after`, with one colon or two, may lose the `*`
+    when it starts a member of the selector list. The check also recognizes
+    `:nth-child(1)` as `:first-child` and quotes around an identifier used as
+    an attribute selector value.
   - In those values it also allows hex colors, color names and opaque integer
     `rgb()` to be respelled, only in color properties and their `var()` and
-    gradient arguments, and for `-webkit-text-stroke-color`.
+    gradient arguments. The `rule` shorthand, `-webkit-text-fill-color` and
+    `-webkit-text-stroke-color` count as color properties.
   - For top-level numbers in opaque property values, leading and trailing
     zeros may change (`0.50s` and `.5s`). Sign and unit must match. A dimension
     such as `12.0pt` can print as `12pt`, but unitless `1.0` stays distinct
@@ -592,7 +595,19 @@ comment and ambiguous escapes keep the discrepancy visible.
     or lose quotes unless they are generic families or contain CSS-wide
     keywords or `default`. Known `format()` keywords may be quoted. Each
     `unicode-range` must have the same bounds in the same order.
-  - Custom properties must be printed as written.
+  - Custom properties keep their whitespace and comments. A string may be
+    written with other quotes or escapes. Outside any function or block:
+    - `url(a)` may become `url("a")` when the target has no spaces, escapes,
+      parentheses, quotes or control characters, and there is no modifier;
+    - a 3 or 6 digit hex color may change case or length, but not become a
+      name or gain alpha;
+    - `rgba()` with three integers and a decimal alpha, separated by commas,
+      may change the spaces around the commas and the zeros of the alpha;
+    - in relative `rgb(from …)`, a decimal opacity after the slash may
+      change only by redundant zeros.
+
+    Nothing else in them may change. `scrollbar-color` allows the same
+    `rgba()` respelling.
   - The check handles style rules, `@media`, `@font-face` (at the top level or
     in `@media`, with descriptors held to the same test and no `!important`) and
     `<!--` and `-->` between top-level rules. Other at-rules and changes the

@@ -133,6 +133,13 @@ enum Syntax {
     Property,
     /// A value in which a hex color, color name or `rgb()` is a color.
     Color,
+    /// `scrollbar-color`, whose translucent colors may be respelled.
+    ScrollbarColor,
+    /// The top level of a custom property's value, where whitespace and
+    /// comments are kept as written.
+    Custom,
+    /// Inside a block of such a value, where only a string's quotes may change.
+    CustomBlock,
     Selector,
     Attribute,
     FontSource,
@@ -166,12 +173,15 @@ impl Syntax {
             | "text-shadow"
             | "text-decoration"
             | "text-decoration-color"
+            | "-webkit-text-fill-color"
             | "-webkit-text-stroke-color"
+            | "rule"
             | "column-rule"
             | "column-rule-color"
             | "caret-color"
             | "fill"
             | "stroke" => Self::Color,
+            "scrollbar-color" => Self::ScrollbarColor,
             "unicode-range" => Self::Value,
             _ => Self::Property,
         }
@@ -199,6 +209,7 @@ impl Syntax {
                 }
             }
             (Self::Media, None) => Self::Media,
+            (Self::Custom | Self::CustomBlock, _) => Self::CustomBlock,
             _ => Self::Value,
         }
     }
@@ -216,7 +227,8 @@ impl Syntax {
 
 /// Splits text into atoms. Strings and URLs are kept by value, so their quotes
 /// and escapes may differ, and whitespace which cannot separate anything is
-/// dropped. Numbers, names and comments stay as they are written.
+/// dropped. Numbers, names and comments stay as they are written. A custom
+/// property's value keeps its whitespace and, but for plain ones, its URLs.
 fn atoms(text: &str, syntax: Syntax) -> Option<Vec<Atom<'_>>> {
     let mut input = ParserInput::new(text);
     let mut atoms = vec![];
@@ -231,16 +243,21 @@ fn collect<'i>(
 ) -> Result<(), ParseError<'i, ()>> {
     let first = atoms.len();
     let mut space = false;
+    let custom = matches!(syntax, Syntax::Custom | Syntax::CustomBlock);
     loop {
         let start = p.position();
         let Ok(token) = p.next_including_whitespace_and_comments().cloned() else {
             return Ok(());
         };
+        let raw = p.slice_from(start);
         if matches!(token, Token::WhiteSpace(_)) {
-            space = true;
+            if custom {
+                atoms.push(Atom::Token(raw));
+            } else {
+                space = true;
+            }
             continue;
         }
-        let raw = p.slice_from(start);
         // Whitespace at the start or end of a block is never pushed.
         if space
             && atoms.len() > first
@@ -257,7 +274,11 @@ fn collect<'i>(
             // A top-level dimension can lose a zero fraction. Preserve
             // numbers inside functions (including variable fallbacks).
             Token::Dimension { .. } | Token::Percentage { .. } | Token::Number { .. }
-                if first == 0 && matches!(syntax, Syntax::Property | Syntax::Color) =>
+                if first == 0
+                    && matches!(
+                        syntax,
+                        Syntax::Property | Syntax::Color | Syntax::ScrollbarColor
+                    ) =>
             {
                 atoms.push(number(raw).unwrap_or(Atom::Token(raw)))
             }
@@ -271,12 +292,36 @@ fn collect<'i>(
                 atoms.push(Atom::String(word))
             }
             Token::QuotedString(string) => atoms.push(Atom::String(string)),
+            Token::UnquotedUrl(url) if custom => {
+                let written = raw
+                    .strip_prefix("url(")
+                    .and_then(|rest| rest.strip_suffix(')'));
+                let plain = syntax == Syntax::Custom && written == Some(&url) && plain_target(&url);
+                atoms.push(if plain {
+                    Atom::Url(url)
+                } else {
+                    Atom::Token(raw)
+                });
+            }
             Token::UnquotedUrl(url) => atoms.push(Atom::Url(url)),
             Token::Function(name) => {
-                if name.eq_ignore_ascii_case("url") {
-                    let url = p.try_parse(|p| p.parse_nested_block(quoted_url));
-                    if let Ok(url) = url {
-                        atoms.push(Atom::Url(url));
+                let url = if !custom && name.eq_ignore_ascii_case("url") {
+                    p.try_parse(|p| p.parse_nested_block(quoted_url)).ok()
+                } else if syntax == Syntax::Custom && raw == "url(" {
+                    p.try_parse(|p| p.parse_nested_block(plain_quoted_url)).ok()
+                } else {
+                    None
+                };
+                if let Some(url) = url {
+                    atoms.push(Atom::Url(url));
+                    continue;
+                }
+                if matches!(syntax, Syntax::Custom | Syntax::ScrollbarColor) && raw == "rgba(" {
+                    let arguments = p.try_parse(|p| p.parse_nested_block(comma_rgba));
+                    if let Ok(arguments) = arguments {
+                        atoms.push(Atom::Token(raw));
+                        atoms.extend(arguments);
+                        atoms.push(Atom::BlockEnd);
                         continue;
                     }
                 }
@@ -292,6 +337,19 @@ fn collect<'i>(
                 let index = atoms.len();
                 atoms.push(Atom::Token(raw));
                 p.parse_nested_block(|block| collect(block, syntax.inside(Some(&name)), atoms))?;
+                // In relative rgb(), only the final opacity may lose decimal
+                // zeros. Keep the source color and channel expressions intact.
+                if syntax == Syntax::Custom && raw == "rgb(" {
+                    if let [Atom::Token("from"), .., Atom::Token("/"), alpha] =
+                        &mut atoms[index + 1..]
+                    {
+                        if let Atom::Token(text) = alpha {
+                            if let Some(decimal @ Atom::Number("", _, _, "")) = number(text) {
+                                *alpha = decimal;
+                            }
+                        }
+                    }
+                }
                 if syntax == Syntax::Selector
                     && raw == "nth-child("
                     && index > first
@@ -321,10 +379,15 @@ fn collect<'i>(
                 atoms.push(Atom::BlockEnd);
             }
             Token::Hash(_) | Token::IDHash(_) | Token::Ident(_) if syntax == Syntax::Color => {
-                atoms.push(match CssColor::parse_string(raw) {
-                    Ok(CssColor::RGBA(c)) if c.alpha == 255 => Atom::Color(c.red, c.green, c.blue),
-                    _ => Atom::Token(raw),
-                });
+                atoms.push(opaque_color(raw));
+            }
+            // Case and length only: a name or an alpha digit stays different.
+            Token::Hash(digits) | Token::IDHash(digits)
+                if syntax == Syntax::Custom
+                    && matches!(digits.len(), 3 | 6)
+                    && raw.strip_prefix('#') == Some(&digits) =>
+            {
+                atoms.push(opaque_color(raw));
             }
             Token::Ident(_) if syntax == Syntax::Selector => {
                 // These four may be written with one colon or two.
@@ -334,6 +397,16 @@ fn collect<'i>(
                 let colons = [Atom::Token(":"), Atom::Token(":")];
                 if legacy && atoms[first..].ends_with(&colons) {
                     atoms.pop();
+                }
+                // `*:before` is `:before`. Only a `*` which starts a member of
+                // the selector list has no namespace or combinator before it.
+                if (raw.eq_ignore_ascii_case("before") || raw.eq_ignore_ascii_case("after"))
+                    && atoms[first..].ends_with(&[Atom::Token("*"), Atom::Token(":")])
+                {
+                    let star = atoms.len() - 2;
+                    if matches!(atoms[first..star].last(), None | Some(Atom::Token(","))) {
+                        atoms.remove(star);
+                    }
                 }
                 atoms.push(Atom::Token(raw));
             }
@@ -345,6 +418,66 @@ fn collect<'i>(
 /// The whole of a `url()` block which holds only a string.
 fn quoted_url<'i>(p: &mut Parser<'i, '_>) -> Result<CowRcStr<'i>, ParseError<'i, ()>> {
     Ok(p.expect_string()?.clone())
+}
+
+/// The whole of a `url()` block which holds only a plain target in quotes, with
+/// no spaces, escapes or modifiers.
+fn plain_quoted_url<'i>(p: &mut Parser<'i, '_>) -> Result<CowRcStr<'i>, ParseError<'i, ()>> {
+    let start = p.position();
+    let Token::QuotedString(url) = p.next_including_whitespace_and_comments()?.clone() else {
+        return Err(p.new_custom_error(()));
+    };
+    let written = p
+        .slice_from(start)
+        .strip_prefix(['"', '\''])
+        .and_then(|rest| rest.strip_suffix(['"', '\'']));
+    let alone = p.next_including_whitespace_and_comments().is_err();
+    if alone && written == Some(&url) && plain_target(&url) {
+        Ok(url)
+    } else {
+        Err(p.new_custom_error(()))
+    }
+}
+
+/// Whether a URL reads the same with or without quotes.
+fn plain_target(url: &str) -> bool {
+    !url.contains(|c: char| {
+        c.is_whitespace() || c.is_control() || matches!(c, '(' | ')' | '"' | '\'' | '\\')
+    })
+}
+
+/// The arguments of an `rgba()` block written as three integers and a decimal
+/// alpha with commas between them. Only the spaces around the commas and the
+/// zeros of the alpha are left out; the channels are kept as written.
+fn comma_rgba<'i>(p: &mut Parser<'i, '_>) -> Result<[Atom<'i>; 4], ParseError<'i, ()>> {
+    fn arguments(text: &str) -> Option<[Atom<'_>; 4]> {
+        let space = [' ', '\t', '\n', '\r', '\x0c'];
+        if text.starts_with(space) || text.ends_with(space) {
+            return None;
+        }
+        let mut parts = text.split(',').map(|part| part.trim_matches(space));
+        let mut channel = || {
+            parts
+                .next()
+                .filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                .map(Atom::Token)
+        };
+        let (red, green, blue) = (channel()?, channel()?, channel()?);
+        let alpha = number(parts.next()?)?;
+        let decimal = matches!(alpha, Atom::Number("", _, _, ""));
+        (decimal && parts.next().is_none()).then_some([red, green, blue, alpha])
+    }
+    let start = p.position();
+    while p.next_including_whitespace_and_comments().is_ok() {}
+    arguments(p.slice_from(start)).ok_or_else(|| p.new_custom_error(()))
+}
+
+/// A color name or hex color without alpha, by its channels.
+fn opaque_color(token: &str) -> Atom<'_> {
+    match CssColor::parse_string(token) {
+        Ok(CssColor::RGBA(c)) if c.alpha == 255 => Atom::Color(c.red, c.green, c.blue),
+        _ => Atom::Token(token),
+    }
 }
 
 /// An `rgb()` block which converts to hex without rounding: three integers and
@@ -572,7 +705,8 @@ fn declarations<'i>(
         let name = p.expect_ident_cloned()?;
         p.expect_colon()?;
         // A custom property's value is an arbitrary token stream, even
-        // when it happens to look like a color or a dimension.
+        // when it happens to look like a color or a dimension, so little of
+        // it may be respelled.
         let custom = name.starts_with("--");
         let start = p.position();
         p.parse_until_before(Delimiter::Semicolon | Delimiter::Bang, |value| {
@@ -603,7 +737,8 @@ fn declarations<'i>(
                 Ok(Property::Unparsed(_) | Property::Custom(_)) | Err(_)
             );
         let value = if custom {
-            Some(vec![Atom::Token(raw.trim_ascii())])
+            let value = atoms(raw.trim_ascii(), Syntax::Custom);
+            Some(value.ok_or_else(|| p.new_custom_error(()))?)
         } else if descriptors && name == "unicode-range" {
             // Compare each interval in order, including wildcard spellings.
             let mut input = ParserInput::new(raw);
@@ -651,6 +786,8 @@ mod tests {
     fn recognizes_reprints_without_changing_the_cleaner() {
         let profiles = ProfileSet::parse(include_bytes!("../profiles.json")).unwrap();
         for source in [
+            "rule:3px rgb(31,31,31)",
+            "rule:2.82353px rgb(31,31,31)",
             "padding:5px 10px 5px 3%;",
             "white-space: nowrap;",
             "border: 1px solid transparent",
@@ -720,6 +857,15 @@ mod tests {
     #[test]
     fn refuses_recovery_and_loss() {
         assert_eq!(
+            compare(
+                Kind::Declarations,
+                b"rule:3px rgb(31,31,31)",
+                "rule: 3px #202020"
+            )
+            .0,
+            "different"
+        );
+        assert_eq!(
             compare(Kind::Declarations, b"z-index:1.0", "z-index: 1").0,
             "uncomparable"
         );
@@ -732,7 +878,6 @@ mod tests {
             b"background: url(a",
             b"content: \"abc",
             b"color:red; /*",
-            b"--X: #000000;",
         ] {
             assert_eq!(
                 compare(Kind::Declarations, source, "color: red").0,
@@ -893,9 +1038,8 @@ mod tests {
                 "color:var(--x) rgb(0 0 0 / 50%)",
                 "color:var(--x) rgba(0,0,0,0.5)",
                 "color:var(--x) hsl(0,100%,50%)",
-                // Custom properties are kept as written.
-                "--x:'a'",
-                "--x:url(a)",
+                // A custom property's color may not become a name.
+                "--x:#ff0000",
             ],
         );
         assert_compared(
@@ -1167,5 +1311,145 @@ mod tests {
         ] {
             assert_eq!(compared(kind, source), "different", "{source}");
         }
+    }
+
+    #[test]
+    fn forgives_narrow_respellings_in_custom_properties_and_selectors() {
+        assert_compared(
+            Kind::Declarations,
+            "equivalent",
+            &[
+                "--x:'a'",
+                "--x:\"a\" 'b' f('c')",
+                "--x:url(a)",
+                "--x:url()center",
+                "--x:rgb(from var(--base) r g b/0.2)",
+                "--x:url(a.png?b=1&c=2#d)  /* kept */ 0",
+                "--X: #000000;",
+                "--x:#FfF",
+                "--x:#AABBCC solid",
+                "--x:rgba(0,0,0,0.1)",
+                "--x:0 0 rgba(0 , 0,  0 , 0.50)",
+                "scrollbar-color:rgba(0,0,0,0.1) rgba(255,255,255,0.50)",
+                "-webkit-text-fill-color:#000000",
+                "-webkit-text-fill-color:rgb(0,0,0)",
+            ],
+        );
+        assert_compared(
+            Kind::Stylesheet,
+            "equivalent",
+            &[
+                "*:before{color:red}",
+                "*::after{color:red}",
+                "a, *::before:hover, *:after{color:red}",
+                "@media screen{*::before,*::after{margin:0}}",
+            ],
+        );
+    }
+
+    #[test]
+    fn keeps_other_custom_property_and_selector_differences() {
+        for (one, other) in [
+            ("a  b", "a b"),
+            ("a/**/b", "a b"),
+            ("a/* x */b", "a/* y */b"),
+            ("a,b", "a, b"),
+            ("f( 'a' )", "f(\"a\")"),
+            ("'a'", "a"),
+            ("'a'", "'b'"),
+            (
+                "rgb(from var(--c) r g b/0.2)",
+                "rgb(from var(--c) r g b/.3)",
+            ),
+            (
+                "rgb(from var(--c) r g b/0.2)",
+                "rgb(from var(--d) r g b/.2)",
+            ),
+            // URLs
+            ("url()", "url(a)"),
+            ("url(a)", "url(\"b\")"),
+            ("url( a )", "url(\"a\")"),
+            ("url(a)", "url( \"a\" )"),
+            ("url(a)", "url(\"a\" mod)"),
+            ("url(a\\62)", "url(\"ab\")"),
+            ("url(a\\ b)", "url(\"a b\")"),
+            ("url(a)", "url(\"\\61\")"),
+            ("URL(a)", "url(\"a\")"),
+            ("f(url(a))", "f(url(\"a\"))"),
+            // Hex colors
+            ("#abc", "#abd"),
+            ("#abc", "#aabbcd"),
+            ("#000", "black"),
+            ("#f00", "red"),
+            ("#000", "#0000"),
+            ("#000000", "#000000ff"),
+            ("#fff", "rgb(255,255,255)"),
+            ("element(#abc)", "element(#aabbcc)"),
+            ("var(--a, #FFF)", "var(--a, #fff)"),
+            ("(#FFF)", "(#fff)"),
+            // Translucent colors
+            ("rgba(0,0,0,0.1)", "rgba(0,0,0,.2)"),
+            ("rgba(0,0,0,0.1)", "rgba(1,0,0,.1)"),
+            ("rgba(00,0,0,.1)", "rgba(0,0,0,.1)"),
+            ("rgba(0,0,0,.1)", "rgb(0,0,0,.1)"),
+            ("RGBA(0,0,0,0.1)", "rgba(0,0,0,.1)"),
+            ("rgba(0 0 0 / 0.1)", "rgba(0,0,0,.1)"),
+            ("rgba( 0,0,0,0.1)", "rgba(0,0,0,.1)"),
+            ("rgba(0,0,0,0.1 )", "rgba(0,0,0,.1)"),
+            ("rgba(0,0,0,10%)", "rgba(0,0,0,.1)"),
+            ("rgba(0,0,0,1.0)", "rgba(0,0,0,1)"),
+            ("rgba(0,0,0,0.1)", "#0000001a"),
+            ("var(--a, rgba(0,0,0,0.1))", "var(--a, rgba(0,0,0,.1))"),
+            // Numbers
+            ("0.5", ".5"),
+            ("1.0em", "1em"),
+        ] {
+            assert!(
+                structure(Kind::Declarations, &format!("--x: {one}")).unwrap()
+                    != structure(Kind::Declarations, &format!("--x: {other}")).unwrap(),
+                "{one} {other}"
+            );
+        }
+        for (one, other) in [
+            ("scrollbar-color:#FFF red", "scrollbar-color:#fff red"),
+            (
+                "scrollbar-color:f(rgba(0,0,0,0.1))",
+                "scrollbar-color:f(rgba(0,0,0,.1))",
+            ),
+            ("unknown:rgba(0,0,0,0.1)", "unknown:rgba(0,0,0,.1)"),
+            ("unknown:#000000", "unknown:#000"),
+        ] {
+            assert!(
+                structure(Kind::Declarations, one).unwrap()
+                    != structure(Kind::Declarations, other).unwrap(),
+                "{one} {other}"
+            );
+        }
+        for (one, other) in [
+            ("* :before", ":before"),
+            ("a *:before", "a :before"),
+            ("a>*:before", "a>:before"),
+            ("a~*::after", "a~::after"),
+            ("ns|*:before", "ns|:before"),
+            ("*|*:before", "*|:before"),
+            (":not(*:before)", ":not(:before)"),
+            ("a,/**/*:before", "a,/**/:before"),
+            ("*:hover", ":hover"),
+            ("*::selection", "::selection"),
+            ("*::first-line", "::first-line"),
+            ("*.before", ".before"),
+            ("*:before", ":after"),
+        ] {
+            assert!(
+                structure(Kind::Stylesheet, &format!("{one}{{}}")).unwrap()
+                    != structure(Kind::Stylesheet, &format!("{other}{{}}")).unwrap(),
+                "{one} {other}"
+            );
+        }
+        // What the cleaner took out still shows.
+        assert_eq!(
+            compare(Kind::Declarations, b"--x:'a';color:red", "--x: \"a\"").0,
+            "different"
+        );
     }
 }
