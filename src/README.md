@@ -22,6 +22,31 @@ attributes](#style-attributes) are only compared. See
 [Before Rust answers real users](#before-rust-answers-real-users) for the
 remaining production work.
 
+### Following a cleaning request
+
+Start in [DW::CSSCleaner](../cgi-bin/DW/CSSCleaner.pm) for decisions about
+sampling, batching, comparing results and recording discrepancies.
+[DW::CSSCleaner::Client](../cgi-bin/DW/CSSCleaner/Client.pm) sends the request
+and validates the reply. It has no say in which result reaches the page.
+
+In Rust, [main.rs](css-cleaner/src/main.rs) registers the routes.
+[service.rs](css-cleaner/src/service.rs) selects profiles, dispatches cleaning
+and optional comparison, and maps failures to HTTP status codes.
+[batch.rs](css-cleaner/src/batch.rs) handles item IDs and per-item failures.
+[fetch.rs](css-cleaner/src/fetch.rs) fetches a stylesheet and arranges for
+relative URLs to be resolved before cleaning.
+
+For the cleaning policy, start with the two entry points in
+[lib.rs](css-cleaner/src/lib.rs). They parse and print CSS.
+[filter.rs](css-cleaner/src/filter.rs) walks rules and declarations against
+the selected profile. [urls.rs](css-cleaner/src/urls.rs) checks functions
+and URL tokens in the serialized values. [compare.rs](css-cleaner/src/compare.rs)
+checks the finished result against an independent reprint for shadow comparisons.
+It never changes the cleaned CSS. Its [structure check](css-cleaner/src/compare/structure.rs)
+tracks rules and declarations, while the [token walk](css-cleaner/src/compare/tokens.rs)
+applies [spelling rules](css-cleaner/src/compare/spellings.rs) in the contexts
+where they are valid.
+
 ### Running it
 
 From `src/`:
