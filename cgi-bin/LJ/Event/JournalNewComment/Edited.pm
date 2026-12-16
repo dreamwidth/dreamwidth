@@ -23,8 +23,6 @@ sub content {
     my $comment = $self->comment;
     return undef unless $self->_can_view_content( $comment, $target );
 
-    LJ::need_res('js/commentmanage.js');
-
     my $buttons = $comment->manage_buttons;
     my $dtalkid = $comment->dtalkid;
     my $htmlid  = LJ::Talk::comment_htmlid($dtalkid);
