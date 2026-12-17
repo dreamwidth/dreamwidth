@@ -1178,7 +1178,8 @@ sub talkscreen_handler {
                 return $r->OK;
             }
             else {
-                return "alert('" . LJ::ejs( LJ::Lang::ml( $_[0] ) ) . "'); 0;";
+                $r->print( "alert('" . LJ::ejs( LJ::Lang::ml( $_[0] ) ) . "'); 0;" );
+                return $r->OK;
             }
         }
         return error_ml( $_[0] );
@@ -1374,7 +1375,8 @@ sub delcomment_handler {
                 return $r->OK;
             }
             else {
-                return "alert('" . LJ::ejs( LJ::Lang::ml( $_[0] ) ) . "'); 0;";
+                $r->print( "alert('" . LJ::ejs( LJ::Lang::ml( $_[0] ) ) . "'); 0;" );
+                return $r->OK;
             }
         }
         return error_ml( $_[0] );
@@ -1525,7 +1527,8 @@ sub delcomment_handler {
                 return $r->OK;
             }
             else {
-                return "1;";
+                $r->print("1;");
+                return $r->OK;
             }
         }
         else {
