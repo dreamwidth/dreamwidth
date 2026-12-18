@@ -4798,7 +4798,7 @@ widget.createaccount.error.birthdate.invalid2=You must enter a valid birthdate, 
 
 widget.createaccount.error.birthdate.underage=You must be over 13 to create an account.
 
-widget.createaccount.error.tn_underage=We're very sorry, but you can't currently make an account. South Carolina, Tennessee, and Louisiana laws require us to verify parental permission for any new user under 18. We don't have the resources to do that, so we can't let people from SC or TN under 18 join Dreamwidth. Please check back later as we fight this law in court.
+widget.createaccount.error.tn_underage=We're very sorry, but you can't currently make an account. South Carolina, Tennessee, and Louisiana laws require us to verify parental permission for any new user under 18. We don't have the resources to do that, so we can't let people from SC, TN, or LA under 18 join Dreamwidth. Please check back later as we fight this law in court.
 
 widget.createaccount.error.cannotcreate=There was an error creating your account.
 
