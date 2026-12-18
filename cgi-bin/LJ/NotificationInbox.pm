@@ -559,8 +559,9 @@ sub load_bookmarks {
     my $uid = $self->u->id;
     my $row = LJ::MemCache::get( $self->_bookmark_memkey );
 
+    # an empty list is cached as an empty string
     $self->{bookmarks} = ();
-    if ($row) {
+    if ( defined $row ) {
         my @qids = unpack( "N*", $row );
         foreach my $qid (@qids) {
             $self->{bookmarks}{$qid} = 1;
@@ -594,12 +595,12 @@ sub add_bookmark {
     my $sql = "INSERT IGNORE INTO notifybookmarks (userid, qid) VALUES (?, ?)";
     $u->do( $sql, undef, $uid, $qid );
     die "Failed to add bookmark: " . $u->errstr . "\n" if $u->err;
+    LJ::MemCache::delete( $self->_bookmark_memkey );
 
     # Make sure notice is in inbox
     $self->ensure_queued($qid);
 
     $self->{bookmarks}{$qid} = 1 if defined $self->{bookmarks};
-    LJ::MemCache::delete( $self->_bookmark_memkey );
 
     return 1;
 }
