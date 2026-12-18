@@ -24,11 +24,23 @@ docker exec -w /workspaces/dreamwidth $CID bin/dev/screenshot /login
 
 # logged-in page (most pages): pass a user + password
 docker exec -w /workspaces/dreamwidth $CID \
-  bin/dev/screenshot --user someuser --password somepass /manage/tags
+  bin/dev/screenshot --user test_user --password dreamwidth /manage/tags
 ```
 
 Options: `--user`/`--password` (log in first), `--out FILE`, `--size WxH`
-(default `1280x1400`), `--restart`. See `bin/dev/screenshot --help`.
+(default `1280x1400`), `--restart`, `--allow-error`. See
+`bin/dev/screenshot --help`.
+
+Check the exit status before you trust the PNG. It is still written for `2`
+and `3`:
+
+- `0` — captured; HTTP status below 400 or `--allow-error` was given (and
+  logged in, with `--user`).
+- `2` — the page returned HTTP 400 or above. Pass `--allow-error` when you
+  mean to capture an error page.
+- `3` — `--user` was given but the capture is not logged in (for example, a
+  wrong password).
+- `1` — a usage or setup error.
 
 The PNG is written **inside the container** (default `/tmp/dw-screenshot.png`).
 Copy it out, then look at it and/or send it to the user:
@@ -44,16 +56,8 @@ Open `/tmp/shot.png` in an image viewer to inspect the result or share it for re
 - **A running Starman does not pick up a new controller/route** (it globs the FS
   at startup). After adding or changing a route, pass `--restart`, or you'll get
   a 404 for the new page.
-- **Auth:** logged-in pages need `--user`/`--password`. If you don't already have
-  a usable account in the container's DB, make a throwaway one:
-  ```bash
-  docker exec -w /workspaces/dreamwidth $CID perl -e '
-    require "$ENV{LJHOME}/cgi-bin/ljlib.pl";
-    my $u = LJ::load_user("shotuser") || LJ::User->create_personal(
-      user=>"shotuser", email=>"shot\@example.com", password=>"Testpass123", name=>"Shot User");
-    $u->update_self({status=>"A", statusvis=>"V"});
-    LJ::update_user($u, { password=>"Testpass123" });'
-  # then: bin/dev/screenshot --user shotuser --password Testpass123 <path>
-  ```
+- **Auth:** logged-in pages need `--user`/`--password`. The devcontainer seeds
+  the accounts `test_user`, `test_friend` and `test_paid`, all with the password
+  `dreamwidth` (see `bin/dev/seed-testdata`).
 - It captures the **full page** (`fullPage: true`); pass `--size` to change the
   viewport width.
