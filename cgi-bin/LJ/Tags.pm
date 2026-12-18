@@ -89,6 +89,7 @@ sub _get_usertagsmulti {
     my %need_kws;    # ( cid => { jid => 0/1 } ); whether we need keywords for this user
     my %kws;         # ( jid => { kwid => keyword, ... } ); keywords for a user
     my %dbcrs;       # ( cid => dbcr ); stores database handles
+    my %no_kws;      # ( jid => 1 ); keywords could not be loaded for this user
 
     # prepopulate our structures
     foreach my $u (@uobjs) {
@@ -119,14 +120,20 @@ sub _get_usertagsmulti {
         next unless %{ $need_kws{$cid} };
 
         # get db for this cluster
-        my $dbcr = ( $dbcrs{$cid} ||= LJ::get_cluster_def_reader($cid) )
-            or next;
+        my $dbcr = $dbcrs{$cid} ||= LJ::get_cluster_def_reader($cid);
+        unless ($dbcr) {
+            $no_kws{$_} = 1 foreach keys %{ $need_kws{$cid} };
+            next;
+        }
 
         # get the keywords from the database
         my $in     = join( ',', map { $_ + 0 } keys %{ $need_kws{$cid} } );
         my $kwrows = $dbcr->selectall_arrayref(
             "SELECT userid, kwid, keyword FROM userkeywords WHERE userid IN ($in)");
-        next if $dbcr->err || !$kwrows;
+        if ( $dbcr->err || !$kwrows ) {
+            $no_kws{$_} = 1 foreach keys %{ $need_kws{$cid} };
+            next;
+        }
 
         # break down into data structures
         my %keywords;    # ( jid => { kwid => keyword } )
@@ -181,8 +188,9 @@ sub _get_usertagsmulti {
             }
         }
 
-        # get security counts
-        my @resjids = keys %$res;
+        # get security counts, only for the journals loaded here: $res may also
+        # hold journals that came from a cache, whose counts are already in
+        my @resjids = grep { $res->{$_} } @all_jids;
         my $ids     = join( ',', map { $_ + 0 } @resjids );
 
         my $counts = [];
@@ -236,8 +244,9 @@ sub _get_usertagsmulti {
             }
         }
 
-        # default securities to private and store to memcache
-        foreach my $jid (@all_jids) {
+        # default securities to private and store to memcache; users whose
+        # keywords failed to load are left out, rather than cached as empty
+        foreach my $jid ( grep { !$no_kws{$_} } @all_jids ) {
             $res->{$jid} ||= {};
             $res->{$jid}->{$_}->{security_level} ||= 'private' foreach keys %{ $res->{$jid} };
 

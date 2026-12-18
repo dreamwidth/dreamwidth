@@ -106,6 +106,10 @@ sub MonthPage {
     # we only want the subjects, not the body
     my $entry_opts = { %{ $opts || {} }, no_entry_body => 1 };
 
+    # load the tags of all listed entries in batches, not one entry at a time
+    LJ::Entry->preload_tags(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{jitemid} * 256 + $_->{anum} ) } @items ] );
+
 ENTRY:
     foreach my $item (@items) {
         my ( $posterid, $itemid, $anum ) =
