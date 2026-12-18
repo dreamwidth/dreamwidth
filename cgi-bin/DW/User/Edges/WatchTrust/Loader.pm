@@ -29,10 +29,13 @@ sub _trustmask {
     my ( $from_userid, $to_userid ) = @_;
 
     # Memoize per request; the trustmask cache is cleared in LJ::start_request
-    # (via DW::Cache) and invalidated on edge changes.
+    # (via DW::Cache) and invalidated on edge changes. LJ::DB::no_cache asks
+    # for the database value, so skip the memo then.
     my $reqkey = "$from_userid:$to_userid";
-    my $cached = DW::Cache->request->get( 'trustmask', $reqkey );
-    return $cached if defined $cached;
+    unless ($LJ::MemCache::GET_DISABLED) {
+        my $cached = DW::Cache->request->get( 'trustmask', $reqkey );
+        return $cached if defined $cached;
+    }
 
     my $memkey = [ $from_userid, "trustmask:$from_userid:$to_userid" ];
     my $mask   = LJ::MemCache::get($memkey);
@@ -50,6 +53,26 @@ sub _trustmask {
     }
 
     return DW::Cache->request->set( 'trustmask', $reqkey, $mask );
+}
+
+# Fetches the trustmasks from each of @from_userids to $to_userid with one
+# memcache get_multi, and keeps those found in the request cache, where
+# _trustmask looks first. Pairs missing from memcache are left for _trustmask
+# to load from the database as before.
+sub _preload_trustmasks {
+    my ( $to_userid, @from_userids ) = @_;
+    my $cache = DW::Cache->request;
+
+    my %need = map { $_ => 1 }
+        grep { !defined $cache->get( 'trustmask', "$_:$to_userid" ) } @from_userids;
+    return unless %need;
+
+    my $mem = LJ::MemCache::get_multi( map { [ $_, "trustmask:$_:$to_userid" ] } keys %need )
+        || {};
+    foreach my $from_userid ( keys %need ) {
+        my $mask = $mem->{"trustmask:$from_userid:$to_userid"};
+        $cache->set( 'trustmask', "$from_userid:$to_userid", $mask ) if defined $mask;
+    }
 }
 
 # actually get friend/friendof uids, should not be called directly

@@ -103,6 +103,23 @@ sub watch_items {
     my @friends_buffer = ();
     my $fr_loaded      = 0;    # flag:  have we loaded friends?
 
+    # On the reader's own page, locked entries are checked against each
+    # journal's trustmask towards the reader (communities use membership
+    # instead). Fetch those trustmasks for the journals in the buffer with one
+    # memcache lookup, rather than one per journal as their entries come up.
+    # Only journals updated within the page's window can have entries on it.
+    my $preload_trustmasks = sub {
+        return unless $remote && $remote->is_individual;
+        my @journalids = map { $_->[0] }
+            grep {
+                   $_->[0] != $remote->id
+                && $_->[1] <= $lastmax
+                && $_->[4]
+                && !$_->[4]->is_community
+            } @friends_buffer;
+        $remote->preload_trustmasks_from(@journalids);
+    };
+
     # normal friends mode
     my $get_next_friend = sub {
 
@@ -156,6 +173,8 @@ sub watch_items {
                 : 1
                 )
             } @friends_buffer;
+
+        $preload_trustmasks->();
 
         # note that we've already loaded the friends
         $fr_loaded = 1;
@@ -231,6 +250,7 @@ sub watch_items {
         }
 
         @friends_buffer = sort { $a->[1] <=> $b->[1] } @friends_buffer;
+        $preload_trustmasks->();
 
         # note that we've already loaded the friends
         $fr_loaded = 1;
