@@ -26,6 +26,7 @@ use DW::Request::Base;
 use base 'DW::Request::Base';
 
 use HTTP::Date ();
+use Plack::Middleware::DW::ByteBody;
 use Plack::Request;
 use Plack::Response;
 use URI;
@@ -171,10 +172,10 @@ sub status_line {
     return $self->{res}->status;
 }
 
-# append to the body
+# append to the body, as bytes so that res_length is the Content-Length
 sub print {
     my DW::Request::Plack $self = shift;
-    my $data = join( '', @_ );
+    my $data = Plack::Middleware::DW::ByteBody::to_bytes( join( '', @_ ) );
     push @{ $self->{res_body} ||= [] }, $data;
     $self->{res_length} += length($data);
 }
