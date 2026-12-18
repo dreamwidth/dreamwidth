@@ -17,6 +17,7 @@ use strict;
 use DW::SiteScheme;
 
 my $all_modules;
+my %loaded;
 
 # loads a page stat tracker
 sub new {
@@ -47,10 +48,7 @@ sub render {
 
     my $output = '';
     foreach my $plugin ( $self->get_active_plugins ) {
-        my $class = $plugin;
-        eval "use $class; 1;";
-        die "Error loading PageStats '$plugin': $@" if $@;
-        my $plugin_obj = $class->new;
+        my $plugin_obj = $plugin->new;
         next unless $plugin_obj->should_render;
         $output .= $plugin_obj->_render( conf => $self->{conf}->{$plugin} );
     }
@@ -69,10 +67,7 @@ sub render_head {
 
     my $output = '';
     foreach my $plugin ( $self->get_active_plugins ) {
-        my $class = $plugin;
-        eval "use $class; 1;";
-        die "Error loading PageStats '$plugin': $@" if $@;
-        my $plugin_obj = $class->new;
+        my $plugin_obj = $plugin->new;
         next unless $plugin_obj->should_render;
         $output .= $plugin_obj->_render_head( conf => $self->{conf}->{$plugin} );
     }
@@ -152,7 +147,17 @@ sub get_active_plugins {
 
     return () unless $conf;
 
-    return @{ $conf->{_active} || [] };
+    # load each tracker the first time a page asks for it, then keep it;
+    # trackers read their configuration when they render, not when they load
+    my @plugins = @{ $conf->{_active} || [] };
+    foreach my $plugin (@plugins) {
+        next if $loaded{$plugin};
+        eval "use $plugin; 1;";
+        die "Error loading PageStats '$plugin': $@" if $@;
+        $loaded{$plugin} = 1;
+    }
+
+    return @plugins;
 }
 
 sub get_conf {
@@ -219,10 +224,7 @@ sub campaign_tracking {
 
     my $output = '';
     foreach my $plugin ( $self->get_active_plugins ) {
-        my $class = $plugin;
-        eval "use $class; 1;";
-        die "Error loading PageStats '$plugin': $@" if $@;
-        my $plugin_obj = $class->new;
+        my $plugin_obj = $plugin->new;
         next unless $plugin_obj->should_render;
         next unless ( $plugin_obj->can('campaign_track_html') );
         $output .= $plugin_obj->campaign_track_html($opts);
