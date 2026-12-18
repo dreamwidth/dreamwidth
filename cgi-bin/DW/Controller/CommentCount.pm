@@ -46,7 +46,26 @@ sub commentcount_handler {
 
     $count = $entry->reply_count if $entry;
 
-    # create an image
+    # The image depends only on the count, so plain counts are rendered once
+    # and shared through memcache. samplecount is user input; anything else
+    # is rendered as before but not stored.
+    my $memkey = $count =~ /^\d{1,10}\z/ ? "commentcount_png:$count" : undef;
+    my $png = $memkey ? LJ::MemCache::get($memkey) : undef;
+
+    # an empty value is a failed render: never store it or serve it from cache
+    unless ($png) {
+        $png = render_png($count);
+        LJ::MemCache::set( $memkey, $png, 86400 ) if $memkey && $png;
+    }
+
+    $r->print($png);
+
+    return $r->OK;
+}
+
+sub render_png {
+    my ($count) = @_;
+
     my $image = Image::Magick->new;
     $image->Set( pen       => 'black' );
     $image->Set( font      => 'Generic.ttf' );
@@ -54,10 +73,7 @@ sub commentcount_handler {
     $image->Set( size      => '30x12' );
     $image->Read("label:$count");
 
-    # return the image
-    $r->print( $image->ImageToBlob( magick => "png" ) );
-
-    return $r->OK;
+    return $image->ImageToBlob( magick => "png" );
 }
 
 1;
