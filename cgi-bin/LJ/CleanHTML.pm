@@ -239,6 +239,8 @@ sub _clean_html {
     $start .= ",offset" if $verbose_err;
     my $p = LJ::CleanHTML::NumberedTokens->new( $data, start => $start );
 
+    $p->utf8_mode(1) unless utf8::is_utf8($$data);
+
     # Set up state variables:
     my @canonical_urls;    # extracted links
 
@@ -1589,6 +1591,7 @@ sub _unclosed_tag_context {
 sub resolve_relative_urls {
     my ( $data, $base ) = @_;
     my $p = HTML::TokeParser->new($data);
+    $p->utf8_mode(1) unless utf8::is_utf8($$data);
 
     # where we look for relative URLs
     my $rel_source = {
