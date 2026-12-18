@@ -289,6 +289,10 @@ builder {
         application/atomcat+xml application/atomsvc+xml
     )];
 
+    # Deflater needs byte strings: a character string in the body gives a gzip
+    # stream whose CRC and length don't match its data.
+    enable 'DW::ByteBody';
+
     # Concatenated static resources (CSS/JS combo handler)
     enable 'DW::ConcatRes';
 
