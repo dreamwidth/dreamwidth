@@ -14,7 +14,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 116;
+use Test::More tests => 118;
 use Test::MockTime qw(set_fixed_time restore_time);
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
@@ -334,6 +334,32 @@ LJ::Test::with_fake_memcache {
         my $res = $mw->call( \%env2 );    # second request is blocked
         is( $env2{'dw.stats.ratelimit'}, 'blocked', 'over limit tagged blocked' );
         is( $res->[0],                   429,       'blocked request returns 429' );
+    }
+
+    for my $remote ( undef, bless { userid => 43 }, 'LJ::User' ) {
+        my $who = $remote ? 'authenticated' : 'anonymous';
+        subtest "$who userpic loads leave the page allowance intact" => sub {
+            local *LJ::get_remote    = sub { $remote };
+            local *LJ::get_remote_ip = sub { '203.0.113.10' };
+            local $LJ::RATE_LIMITS{"${who}_requests"} = { rate => '1/60s' };
+            my $mw  = $build_mw->();
+            my $get = sub {
+                my ( $path, %env ) = @_;
+                return $mw->call( { REQUEST_METHOD => 'GET', PATH_INFO => $path, %env } )->[0];
+            };
+
+            my @blocked = grep { $get->("/userpic/$_/43") != 200 } 1 .. 150;
+            is( scalar @blocked,           0,   'all images load' );
+            is( $get->('/icons'),          200, 'page allowance still available' );
+            is( $get->('/icons'),          429, 'page limit still enforced' );
+            is( $get->('/userpic/1/43'),   200, 'images still load at the page limit' );
+            is( $get->('/userpic/bad/43'), 429, 'malformed paths still limited' );
+            is( $get->( '/userpic/1/43', 'dw.journal_user' => 'alice' ),
+                429, 'journal paths still limited' );
+            local $LJ::EMBED_MODULE_DOMAIN = 'embed.dw.test';
+            is( $get->( '/userpic/1/43', HTTP_HOST => 'embed.dw.test' ),
+                429, 'embed requests still limited' );
+        };
     }
 
     # Authenticated request -> auth tagged user.

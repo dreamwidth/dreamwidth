@@ -46,6 +46,18 @@ sub call {
         return $self->app->($env);
     }
 
+    # One icon list can load hundreds of images. SubdomainFunction has already
+    # rewritten userpic hosts to this path. Journal and embed hosts dispatch
+    # the same path to different handlers in app.psgi.
+    if (   ( $env->{PATH_INFO} // '' ) =~ m!^/userpic/\d+/\d+\z!
+        && ( $env->{REQUEST_METHOD} // '' ) =~ /^(?:GET|HEAD)\z/
+        && !$env->{'dw.journal_user'}
+        && !( $LJ::EMBED_MODULE_DOMAIN && $env->{HTTP_HOST} =~ /$LJ::EMBED_MODULE_DOMAIN$/ ) )
+    {
+        $env->{'dw.stats.ratelimit'} = 'excluded';
+        return $self->app->($env);
+    }
+
     # Protocol clients authenticate in the request body, so without a session
     # cookie they look anonymous here. Defer them to the protocol, which charges
     # them per user once authenticated (see DW::RateLimit). A coarser per-IP
