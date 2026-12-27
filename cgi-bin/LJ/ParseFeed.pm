@@ -135,7 +135,7 @@ sub parse_feed {
                 my $creator = $_->{dc}->{creator};
                 $author = ref $creator eq 'ARRAY' ? join( ', ', @$creator ) : $creator;
             }
-            $time = w3cdtf_to_time( $_->{dc}->{date} ) if $_->{dc}->{date};
+            $time = w3cdtf_to_time( $_->{dc}->{date} ) // $time if $_->{dc}->{date};
         }
 
         $item->{time}   = $time   if $time;
@@ -523,24 +523,14 @@ TAGS: {
                 delete $item->{'contents'};
             }
 
-            # generate time
-            my $w3time =
-                   $item->{'_atom_created'}
-                || $item->{'_atom_published'}
-                || $item->{'_atom_modified'}
-                || $item->{'_atom_updated'};
-
-            my $time;
-            if ($w3time) {
-
-                # see http://www.w3.org/TR/NOTE-datetime for format
-                # we insist on having granularity up to a minute,
-                # and ignore finer data as well as the timezone, for now
+            # Use the first date with at least minute precision, ignoring the timezone.
+            foreach my $field (qw/ created published modified updated /) {
+                my $w3time = $item->{"_atom_$field"} or next;
                 if ( $w3time =~ m!^(\d\d\d\d)-(\d\d)-(\d\d)T(\d\d):(\d\d)! ) {
-                    $time = "$1-$2-$3 $4:$5";
+                    $item->{time} = "$1-$2-$3 $4:$5";
+                    last;
                 }
             }
-            $item->{time} = $time if $time;
 
             # if we found ljposter, use that as preferred author
             $item->{author} = $item->{ljposter} if defined $item->{ljposter};
