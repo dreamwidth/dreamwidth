@@ -24,6 +24,7 @@ use v5.10;
 use parent qw/ Plack::Middleware /;
 
 use DW::RateLimit;
+use DW::Request;
 
 # Paths routed to the XML-RPC and flat protocol handlers (any extension
 # routes there too).
@@ -42,6 +43,18 @@ sub call {
     # trusted X-Forwarded-For, so its resolved IP is private. Skip rate limiting for
     # those entirely, regardless of auth state.
     if ( $ip && DW::RateLimit->ip_is_excluded($ip) ) {
+        $env->{'dw.stats.ratelimit'} = 'excluded';
+        return $self->app->($env);
+    }
+
+    # One icon list can load hundreds of images. SubdomainFunction has already
+    # rewritten userpic hosts to this path. Journal and embed hosts dispatch
+    # the same path to different handlers in app.psgi.
+    if (   ( $env->{PATH_INFO} // '' ) =~ m!^/userpic/\d+/\d+\z!
+        && ( $env->{REQUEST_METHOD} // '' ) =~ /^(?:GET|HEAD)\z/
+        && !$env->{'dw.journal_user'}
+        && !( $LJ::EMBED_MODULE_DOMAIN && DW::Request->get->host =~ /$LJ::EMBED_MODULE_DOMAIN$/ ) )
+    {
         $env->{'dw.stats.ratelimit'} = 'excluded';
         return $self->app->($env);
     }
