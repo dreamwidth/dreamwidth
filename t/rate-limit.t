@@ -24,6 +24,7 @@ use DW::API::RateLimit;
 use DW::RateLimit;
 use DW::Request;
 use DW::Request::Plack;
+use Plack::Middleware::DW::XForwardedFor;
 use Time::HiRes qw(time);
 
 # Test basic rate limit creation
@@ -342,10 +343,19 @@ LJ::Test::with_fake_memcache {
             local *LJ::get_remote    = sub { $remote };
             local *LJ::get_remote_ip = sub { '203.0.113.10' };
             local $LJ::RATE_LIMITS{"${who}_requests"} = { rate => '1/60s' };
-            my $mw  = $build_mw->();
-            my $get = sub {
+            my $mw = $build_mw->();
+            local $LJ::TRUST_X_HEADERS = 1;
+            my $proxy = Plack::Middleware::DW::XForwardedFor->wrap( sub { $mw->call(@_) } );
+            my $get   = sub {
                 my ( $path, %env ) = @_;
-                return $mw->call( { REQUEST_METHOD => 'GET', PATH_INFO => $path, %env } )->[0];
+                my $env = {
+                    REQUEST_METHOD => 'GET',
+                    PATH_INFO      => $path,
+                    HTTP_HOST      => 'www.dw.test',
+                    %env,
+                };
+                DW::Request->get( plack_env => $env );
+                return $proxy->($env)->[0];
             };
 
             my @blocked = grep { $get->("/userpic/$_/43") != 200 } 1 .. 150;
@@ -359,6 +369,8 @@ LJ::Test::with_fake_memcache {
             local $LJ::EMBED_MODULE_DOMAIN = 'embed.dw.test';
             is( $get->( '/userpic/1/43', HTTP_HOST => 'embed.dw.test' ),
                 429, 'embed requests still limited' );
+            is( $get->( '/userpic/1/43', HTTP_X_FORWARDED_HOST => 'embed.dw.test' ),
+                429, 'forwarded embed requests still limited' );
         };
     }
 
