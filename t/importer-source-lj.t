@@ -241,6 +241,12 @@ local $DW::Importer::Source::LiveJournal::FETCH_BODY = 2;
         'no list of entries is temporary'
     );
 
+    my $out = outcome_of( sub { source($site)->entries( 1, 2 ) } );
+    is( $out && $out->status, 'temp_fail', 'a missing list in an entry batch needs a retry' );
+
+    $site = Test::Site->new( xmlrpc => { getevents => { events => [] } } );
+    is_deeply( [ source($site)->entries( 1, 2 ) ], [], 'a batch can legitimately be empty' );
+
     $site = Test::Site->new(
         xmlrpc => {
             getevents => {
