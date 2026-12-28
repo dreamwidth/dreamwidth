@@ -305,9 +305,9 @@ sub _clean_body_and_subject {
         );
     }
 
-    # check subject for rfc-1521 junk
+    # RFC 2047 encoded words can follow plain text such as "Re: ".
     chomp $subject;
-    if ( $subject =~ /^=\?/ ) {
+    if ( $subject =~ /(?:^|[ \t])=\?/ ) {
 
         # long subjects are split into several encoded words, each with its
         # own charset, and unencoded text between them has no charset
