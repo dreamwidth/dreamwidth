@@ -365,7 +365,7 @@ sub userpics {
 
     my $content = $resp->content;
 
-    my ( @upics, $upic, $default_upic, $text_tag );
+    my ( @upics, $upic, $default_upic, $text_tag, $text );
 
     my $cleanup_string = sub {
 
@@ -380,6 +380,7 @@ sub userpics {
         shift;
         my %temp = (@_);
 
+        return unless $upic || $tag eq 'entry';
         if ( $tag eq 'entry' ) {
             $upic = { keywords => [] };
         }
@@ -392,34 +393,35 @@ sub userpics {
 # DW::XML::Parser handles unescaping it once, $cleanup_string second, and then we have to unescape it a third time.
             push @{ $upic->{keywords} }, LJ::dhtml( $cleanup_string->( $temp{term} ) );
         }
-        else {
+        elsif ( $tag eq 'title' || $tag eq 'summary' || $tag eq 'id' ) {
             $text_tag = $tag;
+            $text     = '';
         }
     };
 
+    # Character references can split a single value across several Char calls.
     my $upic_content = sub {
-        my $text = $_[1];
-
-        if ( $text_tag eq 'title' && $text eq 'default userpic' ) {
-            $default_upic = $upic;
-            $upic->{default} = 1;
-        }
-        elsif ( $text_tag eq 'summary' ) {
-            $text =~ s/\n//g;
-            $text =~ s/^ +$//g;
-            $upic->{comment} .= $text;
-        }
-        elsif ( $text_tag eq 'id' ) {
-            my @parts = split( /:/, $text );
-            $upic->{id} = $parts[-1];
-            $text_tag = undef;
-        }
+        $text .= $_[1] if $text_tag;
     };
 
     my $upic_closer = sub {
         my $tag = $_[1];
+        return unless $tag eq 'entry' || $tag eq $text_tag;
 
-        if ( $tag eq 'entry' ) {
+        if ( $tag eq 'title' && $text eq 'default userpic' ) {
+            $default_upic = $upic;
+            $upic->{default} = 1;
+        }
+        elsif ( $tag eq 'summary' ) {
+            $text =~ s/\n//g;
+            $text =~ s/^ +$//g;
+            $upic->{comment} .= $text;
+        }
+        elsif ( $tag eq 'id' ) {
+            my @parts = split( /:/, $text );
+            $upic->{id} = $parts[-1];
+        }
+        elsif ( $tag eq 'entry' ) {
             my @keywords = @{ $upic->{keywords} };
             $upic->{keywords} = \@keywords;
             $upic->{comment}  = $cleanup_string->( $upic->{comment} );
@@ -427,7 +429,9 @@ sub userpics {
             $log->( '    keywords: %s', join( ', ', @keywords ) );
 
             push @upics, $upic;
+            $upic = undef;
         }
+        $text_tag = undef;
     };
 
     my $parser = DW::XML::Parser->new(

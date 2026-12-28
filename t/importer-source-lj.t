@@ -215,6 +215,23 @@ local $DW::Importer::Source::LiveJournal::FETCH_BODY = 2;
         'and says why' );
 }
 
+{
+    my $atom = q{<feed xmlns="http://www.w3.org/2005/Atom">
+<entry>
+  <id>urn:lj:remote.example:atom1:someone:1&#48;2</id>
+  <title>default&#32;userpic</title>
+  <summary>&#65; &#66;</summary>
+  <content src="http://p.example/3.png"/>
+</entry>
+</feed>};
+    my $site = Test::Site->new(
+        pages => { 'http://remote.example/users/someone/data/userpics' => $atom } );
+    my ( $default, $pic ) = source($site)->userpics;
+    is( $pic->{id},      102,   'the whole icon id survives a character reference' );
+    is( $default,        $pic,  'the complete title identifies the default icon' );
+    is( $pic->{comment}, 'A B', 'a space between character references is part of the comment' );
+}
+
 # entries --------------------------------------------------------------------------------------
 {
     my @events = (
