@@ -751,6 +751,13 @@ sub process_content {
         unless ( $pres && !$err ) {
             $log->error("$user: $err");
             $errorflag = 1;
+
+            # Lock failure precedes any write. Other errors can leave a partial post.
+            if ( $command eq 'postevent' && defined $err && $err eq '503' ) {
+                $dbh->do( "DELETE FROM synitem WHERE userid=? AND item=? AND dateadd=? LIMIT 1",
+                    undef, $userid, $dig, $now_dateadd )
+                    or die $dbh->errstr;
+            }
         }
     }
 

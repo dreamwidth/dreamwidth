@@ -17,7 +17,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 26;
+use Test::More tests => 30;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
@@ -68,9 +68,7 @@ sub rss {
         . q{</channel></rss>};
 }
 
-# Processes one fetched copy of the feed. Returns the number of times it read
-# the journal's existing syn_id/syn_link entries.
-sub check {
+sub process_feed {
     my ( $feed, $body ) = @_;
 
     # each check runs in its own request, as it does in the worker
@@ -85,7 +83,12 @@ sub check {
 
     @sql   = ();
     @posts = ();
-    ok( LJ::SynSuck::process_content( $urow, [ $res, $body ] ), "feed processed" );
+    return LJ::SynSuck::process_content( $urow, [ $res, $body ] );
+}
+
+# Return the number of times the check read existing syn_id/syn_link entries.
+sub check {
+    ok( process_feed(@_), "feed processed" );
     return scalar grep { /\bFROM logprop2 WHERE journalid=\? AND propid=\?/ } @sql;
 }
 
@@ -197,4 +200,35 @@ note("feed without guids matches entries by link");
     is( check( $linkfeed, rss( $item->( 2, 'two' ), $item->( 1, 'one, revised' ) ) ),
         1, "existing entries read for a changed item" );
     is_deeply( \@posts, ['editevent http://example.com/l1'], "changed item edited by link" );
+}
+
+note("retrying the same feed after a temporary posting failure");
+{
+    my $journal = temp_feed();
+    my $body    = rss(
+        rss_item( 'saved',    'one',   300 ),
+        rss_item( 'retry',    'two',   200 ),
+        rss_item( 'rejected', 'three', 100 ),
+        rss_item( 'unclear',  'four',  50 ),
+    );
+    {
+        no warnings 'redefine';
+        my $do_request = \&LJ::Protocol::do_request;
+        local *LJ::Protocol::do_request = sub {
+            my ( $cmd, $req, $err ) = @_;
+            my $id = $req->{props}->{syn_id};
+            return LJ::Protocol::fail( $err, 503 ) if $id eq 'retry';       # lock unavailable
+            return LJ::Protocol::fail( $err, 409 ) if $id eq 'rejected';    # post too large
+            return LJ::Protocol::fail( $err, 501, 'logtext' ) if $id eq 'unclear';
+            return $do_request->(@_);
+        };
+        ok( !process_feed( $journal, $body ), "first check reports a posting error" );
+    }
+    check( $journal, $body );
+    is_deeply( \@posts, ['postevent retry'], "only the lock failure is retried" );
+    is_deeply(
+        entries($journal),
+        { saved => ['one'], retry => ['two'] },
+        "the retry recovers the missing entry without duplicating its neighbor"
+    );
 }
