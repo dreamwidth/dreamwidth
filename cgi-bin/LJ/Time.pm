@@ -93,10 +93,12 @@ sub mysqldate_to_time {
     my $ret = eval { $calc->(); };
     return $ret unless $@;
 
-    # then fix the day up, if so.
+    # Only a day past the end of the month can be repaired. The time may still be invalid.
     my $max_day = LJ::days_in_month( $mon, $y );
-    $d = $max_day if $d > $max_day;
-    return $calc->();
+    return undef unless $max_day && $d > $max_day;
+
+    $d = $max_day;
+    return scalar eval { $calc->() };
 }
 
 # <LJFUNC>
