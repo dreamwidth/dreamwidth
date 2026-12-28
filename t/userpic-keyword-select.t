@@ -16,10 +16,10 @@
 use strict;
 use warnings;
 
-use Test::More tests => 9;
+use Test::More tests => 15;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
-use LJ::Test qw( temp_user temp_comm );
+use LJ::Test qw( temp_user temp_comm with_fake_memcache );
 use DW::Request::Standard;
 use DW::Template;
 use HTTP::Request;
@@ -66,6 +66,8 @@ note("called for user with...");
         defined $icons->[0]->{data}->{url},
         "Default icon slot still has a URL for a placeholder image, even though there's no default"
     );
+    is( $icons->[1]->{data}->{description},
+        "rad pic", "The preview falls back to the keyword when the description is empty" );
     my $src = preview_src($u);
     ok( defined $src, "Icon preview has an image to update, even though there's no default" );
     is( $src, $icons->[0]->{data}->{url}, "Icon preview starts on the placeholder image" );
@@ -84,3 +86,32 @@ note("called for user with...");
         $icon1->url, "First icon slot's URL matches the real default icon's URL" );
     is( preview_src($u), $icon1->url, "Icon preview starts on the real default icon" );
 }
+
+with_fake_memcache {
+    my $u = temp_user();
+    LJ::set_remote($u);
+    my $icon = LJ::Userpic->create( $u, data => \$ICON1 );
+    $icon->set_keywords("snow ☃, 0");
+    $icon->set_comment("0");
+    $icon->set_description("0");
+
+    my $opts = { load_comments => 1, load_descriptions => 1 };
+    $u->get_userpic_info($opts);
+    my $mapid = $u->get_mapid_from_keyword("0");
+
+    # Read the saved icon in a fresh request, with memcache still populated.
+    LJ::start_request();
+    DW::Request::Standard->new( HTTP::Request->new( GET => 'http://www.dw.test/' ) );
+    my $info = $u->get_userpic_info($opts);
+    is( $u->get_keyword_from_mapid($mapid),  "0", "The selected keyword survives a cache hit" );
+    is( $info->{comment}->{ $icon->id },     "0", "The icon comment survives a cache hit" );
+    is( $info->{description}->{ $icon->id }, "0", "The icon description survives a cache hit" );
+
+    my $menu = $u->icon_keyword_menu;
+    is_deeply(
+        [ map { $_->{value} } @$menu ],
+        [ "", "0", "snow ☃" ],
+        "The default comes first, followed by both keywords in order"
+    );
+    is( $menu->[2]->{data}->{description}, "0", "The preview uses the saved description" );
+};
