@@ -77,6 +77,41 @@ sub embedcontent_handler {
         display_as_content => 1,
     )->{content};
 
+    # Mastodon replies to its immediate parent, which is this intermediate frame.
+    # Only request a measurement when the entry page opts into automatic sizing.
+    if ( $content =~ m!//blorbo\.social/!i ) {
+        $content .= <<'HTML';
+<script>
+(function () {
+    const post = document.querySelector('iframe');
+    if (!post) return;
+    const origin = new URL(post.src).origin;
+    if (origin !== location.protocol + '//blorbo.social') return;
+
+    let entryOrigin;
+    window.addEventListener('message', function (event) {
+        if (event.source === parent && event.data === 'dw-measure-post') {
+            entryOrigin = event.origin;
+            post.contentWindow.postMessage({ type: 'setHeight', id: 1 }, origin);
+            return;
+        }
+        if (!entryOrigin || event.source !== post.contentWindow || event.origin !== origin) return;
+        const data = event.data;
+        if (!data || data.type !== 'setHeight' || data.id !== 1 ||
+            !Number.isFinite(data.height) || data.height <= 0) return;
+
+        // Let readers scroll the rest when the entry caps the frame height.
+        post.style.display = 'block';
+        post.style.height = data.height + 'px';
+        document.documentElement.style.overflowY = 'auto';
+        document.body.style.overflow = 'visible';
+        parent.postMessage({ type: 'dw-post-height', height: data.height }, entryOrigin);
+    });
+})();
+</script>
+HTML
+    }
+
     $r->print(
 qq{<html><head><style type="text/css">html, body { background-color:transparent; padding:0; margin:0; border:0; overflow:hidden; } iframe, object, embed { width: 100%; height: 100%;}</style></head><body>$content</body></html>}
     );
