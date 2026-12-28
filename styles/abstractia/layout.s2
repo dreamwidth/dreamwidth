@@ -732,6 +732,15 @@ function Page::print_default_stylesheet() {
          }
     print_custom_control_strip_css();
 
+    if ($*userpics_position == "left") {
+        """
+/* Leave room for outside markers only as far down as the icon floats. */
+.comment-wrapper.has-userpic .userpic:has(~ .comment-content > :is(ol, ul)) {
+    margin-right: 2.5em;
+}
+""";
+    }
+
      """
 /************************************************
 * Resets *
