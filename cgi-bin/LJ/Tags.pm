@@ -1446,7 +1446,7 @@ sub merge_usertags {
     my %merge_from = map { $_ => 1 } @merge_from;
     return $err->(
         LJ::Lang::ml( 'taglib.error.mergetoexisting', { tagname => LJ::ehtml($merge_to) } ) )
-        if $exists && !$merge_from{ lc($merge_to) };
+        if $exists && !$merge_from{$newname};
 
     # if necessary, create new tag id
     my $merge_to_id;
