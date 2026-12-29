@@ -159,7 +159,7 @@ ENTRY:
 
     my $days   = $u->get_daycounts($remote) || [];
     my $lastmo = '';
-    foreach my $day (@$days) {
+    foreach my $day ( sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @$days ) {
         my ( $oy, $om ) = ( $day->[0], $day->[1] );
         my $mo = "$oy-$om";
         next if $mo eq $lastmo;
