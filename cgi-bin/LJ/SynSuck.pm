@@ -752,7 +752,7 @@ sub process_content {
             $log->error("$user: $err");
             $errorflag = 1;
 
-            # Lock failure precedes any write. Other errors can leave a partial post.
+            # Error 503 precedes the journal entry write, but embeds may already exist.
             if ( $command eq 'postevent' && defined $err && $err eq '503' ) {
                 $dbh->do( "DELETE FROM synitem WHERE userid=? AND item=? AND dateadd=? LIMIT 1",
                     undef, $userid, $dig, $now_dateadd )
