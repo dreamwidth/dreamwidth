@@ -66,6 +66,9 @@ subtest 'MySQL date recovery' => sub {
         map { LJ::mysqldate_to_time($_) } @dates;
     };
     is_deeply( \@times, [ undef, undef ], 'invalid local hours keep their places in the list' );
+
+    is( LJ::alldatepart_s2('1996-02-00'), undef, 'a missing day has no S2 date parts' );
+    is( LJ::alldatepart_s2('1970-01-01'), '1970 01 01 00 00 00 4', 'preserve the epoch' );
 };
 
 subtest 'UTC and local MySQL times' => sub {

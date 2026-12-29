@@ -184,9 +184,10 @@ sub mysql_date {
 # returns:
 # </LJFUNC>
 sub alldatepart_s2 {
-    my $time = shift;
-    my ( $sec, $min, $hour, $mday, $mon, $year, $wday ) =
-        gmtime( LJ::mysqldate_to_time( $time, 1 ) );
+    my $time = LJ::mysqldate_to_time( $_[0], 1 );
+    return undef unless defined $time;
+
+    my ( $sec, $min, $hour, $mday, $mon, $year, $wday ) = gmtime($time);
     return sprintf(
         "%04d %02d %02d %02d %02d %02d %01d",
         $year + 1900,
