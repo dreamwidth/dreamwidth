@@ -1460,8 +1460,9 @@ sub TO_JSON {
 
     $entry->{datetime} = $self->{eventtime};
     my @entry_tags = $self->tags();
-    $entry->{tags}         = ( \@entry_tags );
-    $entry->{icon_keyword} = $self->userpic_kw || '(default)';
+    $entry->{tags} = ( \@entry_tags );
+    my $keyword = $self->userpic_kw;
+    $entry->{icon_keyword} = length $keyword ? $keyword : '(default)';
     $entry->{icon}         = $self->userpic;
     $entry->{entry_id}     = $self->{ditemid};
 

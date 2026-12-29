@@ -16,7 +16,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 15;
+use Test::More tests => 17;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Test qw( temp_user temp_comm with_fake_memcache );
@@ -99,10 +99,15 @@ with_fake_memcache {
     $u->get_userpic_info($opts);
     my $mapid = $u->get_mapid_from_keyword("0");
 
+    my $entry = $u->t_post_fake_entry;
+    is( $entry->TO_JSON($u)->{icon_keyword}, '(default)', 'No selected icon uses the default' );
+    $entry->set_prop( 'picture_mapid', $mapid );
+
     # Read the saved icon in a fresh request, with memcache still populated.
     LJ::start_request();
     DW::Request::Standard->new( HTTP::Request->new( GET => 'http://www.dw.test/' ) );
     my $info = $u->get_userpic_info($opts);
+    is( $entry->TO_JSON($u)->{icon_keyword}, '0', 'Entry JSON keeps the selected keyword' );
     is( $u->get_keyword_from_mapid($mapid),  "0", "The selected keyword survives a cache hit" );
     is( $info->{comment}->{ $icon->id },     "0", "The icon comment survives a cache hit" );
     is( $info->{description}->{ $icon->id }, "0", "The icon description survives a cache hit" );
