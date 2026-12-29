@@ -177,7 +177,7 @@ sub email_helpmessage {
                 { sitenameshort => $LJ::SITENAMESHORT }
             ),
             body => LJ::Lang::ml(
-                'setting.emailposting.helpmessage.body',
+                'setting.emailposting.helpmessage.body2',
                 {
                     email => $format_to->("$user+PIN"),
                     comm  => $format_to->("$user.communityname"),

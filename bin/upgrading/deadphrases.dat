@@ -4938,3 +4938,7 @@ general entryform.spellcheck.noerrors
 general entryform.spellcheck.unavailable
 general entryform.spellchecked
 general /entry/form.tt.insertimage.example
+general setting.emailposting.helpmessage.body
+general /manage/emailpost_help.tt.headers.security.group.desc
+general /manage/emailpost_help.tt.headers.security.group.example
+general /manage/emailpost_help.tt.headers.security.text
