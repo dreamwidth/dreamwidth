@@ -116,12 +116,20 @@ subtest 'profile membership action follows the community invitation' => sub {
     LJ::set_rel( $comm,  $admin, 'A' );
     LJ::set_rel( $other, $admin, 'A' );
     LJ::start_request();
-    $comm->set_comm_settings( $admin, { membership => 'moderated', postlevel => 'members' } );
+    $comm->set_comm_settings( $admin,  { membership => 'moderated', postlevel => 'members' } );
+    $other->set_comm_settings( $admin, { membership => 'open',      postlevel => 'members' } );
 
     my $bar  = $comm->user_link_bar( $viewer, class_prefix => 'profile' );
     my $join = "$LJ::SITEROOT/circle/$comm->{user}/edit";
     ok( $viewer->send_comm_invite( $other, $admin, ['member'] ), 'invite to another community' );
     is( $bar->manage_membership->{url}, $join, 'unrelated invitation does not replace Join' );
+
+    my $open_bar = $other->user_link_bar( $viewer, class_prefix => 'profile' );
+    is(
+        $open_bar->manage_membership->{url},
+        "$LJ::SITEROOT/circle/$other->{user}/edit",
+        'invited users can still join an open community and choose whether to subscribe'
+    );
 
     ok( $viewer->send_comm_invite( $comm, $admin, ['post'] ), 'invite to post' );
     is( $bar->manage_membership->{url}, $join, 'posting alone does not replace Join' );

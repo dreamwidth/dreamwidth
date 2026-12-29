@@ -177,16 +177,19 @@ sub manage_membership {
                 $link->{image}    = 'community_join.png';
                 $link->{class}    = "join";
 
-                # The circle form requests membership instead of accepting an invitation.
-                for my $invite ( @{ $remote->get_pending_invites || [] } ) {
-                    next unless $invite->[0] == $u->id;
-                    my $args = {};
-                    LJ::decode_url_string( $invite->[3], $args );
-                    next unless $args->{member};
+                # Open communities let users join and choose a subscription separately.
+                if ( $comm_settings[0] && $comm_settings[0] eq 'moderated' ) {
+                    for my $invite ( @{ $remote->get_pending_invites || [] } ) {
+                        next unless $invite->[0] == $u->id;
+                        my $args = {};
+                        LJ::decode_url_string( $invite->[3], $args );
+                        next unless $args->{member};
 
-                    $link->{url}      = "$LJ::SITEROOT/manage/invites";
-                    $link->{title_ml} = $link->{text_ml} = 'web.controlstrip.links.acceptinvite';
-                    last;
+                        $link->{url}      = "$LJ::SITEROOT/manage/invites";
+                        $link->{title_ml} = $link->{text_ml} =
+                            'web.controlstrip.links.acceptinvite';
+                        last;
+                    }
                 }
             }
 
