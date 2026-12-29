@@ -52,7 +52,7 @@
 
 .headers.security.public.desc=The entry is posted publicly.
 
-.headers.security.text2=Security options are set via the post-header "[[header]]". If you omit this header, your email posting security setting applies, or your journal default if you haven't set one.
+.headers.security.text2=Security options are set via the post-header "[[header]]". If you omit this header, your email posting security setting applies, or your journal default if you haven't set one. The destination journal's minimum security level applies whether or not you include this header.
 
 .help.allowedsenderemail|notes=A made-up email address for users that haven't specified an allowed email address for email posts to be sent from.
 .help.allowedsenderemail=allowed_sender@example.com
