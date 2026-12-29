@@ -101,7 +101,7 @@ includefile:<name> == text of an include file (includetext table)
 
 <uid> embedcont:<uid>:<moduleid> == embed module content
 
-<uid> bdays:<uid>:<timespan> == related birthdays for timespan, either 'full' or number of months in the future
+<uid> bdays:<uid>:<timespan>:<YYYY-MM-DD> == related birthdays for 'full' or a number of months ahead, keyed by the list owner's local date
 
 <uid> rcntalk:<uid>:<maxshow> == recent talkitems cached on user, cache on number of talkitems to get
 
