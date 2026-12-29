@@ -45,6 +45,7 @@ DW::Logic::UserLinkBar - This module provides logic for rendering the user link 
 use strict;
 use warnings;
 use DW::Search;
+use LJ::TextUtil;
 
 =head1 API
 
@@ -175,6 +176,18 @@ sub manage_membership {
                 $link->{title_ml} = 'userlinkbar.joincomm.title.open';
                 $link->{image}    = 'community_join.png';
                 $link->{class}    = "join";
+
+                # The circle form requests membership instead of accepting an invitation.
+                for my $invite ( @{ $remote->get_pending_invites || [] } ) {
+                    next unless $invite->[0] == $u->id;
+                    my $args = {};
+                    LJ::decode_url_string( $invite->[3], $args );
+                    next unless $args->{member};
+
+                    $link->{url}      = "$LJ::SITEROOT/manage/invites";
+                    $link->{title_ml} = $link->{text_ml} = 'web.controlstrip.links.acceptinvite';
+                    last;
+                }
             }
 
             return $self->fix_link($link);
