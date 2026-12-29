@@ -20,6 +20,13 @@ use base 'LJ::Event';
 use Carp qw/ croak /;
 use Storable qw/ nfreeze thaw /;
 
+# Storable preserves decoded XML-RPC faults, which would upgrade the whole inbox to characters.
+sub _errmsg_bytes {
+    my ($errmsg) = @_;
+    utf8::encode($errmsg) if utf8::is_utf8($errmsg);
+    return $errmsg;
+}
+
 sub new {
     my ( $class, $u, $acctid, $ditemid, $errmsg ) = @_;
     $u = LJ::want_user($u)
@@ -33,7 +40,7 @@ sub new {
         my $optref = {
             ditemid => $ditemid + 0,
             acctid  => $acctid + 0,
-            errmsg  => $errmsg,
+            errmsg  => _errmsg_bytes($errmsg),
         };
 
         # now attempt to store it
@@ -196,7 +203,9 @@ sub ditemid {
 }
 
 sub errmsg {
-    return $_[0]->_optsref->{errmsg};
+
+    # Older rows may still contain character strings.
+    return _errmsg_bytes( $_[0]->_optsref->{errmsg} );
 }
 
 # the account crossposted to
