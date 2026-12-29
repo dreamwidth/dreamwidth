@@ -53,8 +53,8 @@ sub entry_forms {
 }
 
 test_psgi $app, sub {
-    my $send = shift;
-    $owner->t_post_fake_entry(
+    my $send  = shift;
+    my $entry = $owner->t_post_fake_entry(
         subject  => 'Picker private subject',
         body     => 'Picker private body',
         security => 'private',
@@ -63,6 +63,41 @@ test_psgi $app, sub {
     is( scalar entry_forms( $res->content, 'http://localhost/editjournal' ),
         0, 'logged-out visitor sees no entry forms' );
     unlike( $res->content, qr/Picker private/, 'logged-out visitor sees no entry summaries' );
+
+    subtest 'the owner can correct an invalid day in the picker' => sub {
+        my ( $year, $month, $day ) = split /-/, substr( $entry->eventtime_mysql, 0, 10 );
+        for my $bad_month ( '', '02' ) {
+            my $req = POST '/editjournal',
+                [
+                mode       => 'edit',
+                selecttype => 'day',
+                year       => 2023,
+                month      => $bad_month,
+                day        => 29
+                ];
+            $req->header( Cookie => $cookie );
+            my $invalid = $send->($req);
+            like( $invalid->content, qr/valid date/i, 'the invalid date is flagged' );
+            my ($picker) = grep { $_->find_input('selecttype') }
+                HTML::Form->parse( $invalid->content, 'http://localhost/editjournal' );
+            ok( $picker, 'search form is still available' ) or next;
+            is_deeply(
+                [ map { $picker->value($_) } qw(selecttype year month day) ],
+                [ 'day', '2023', $bad_month, '29' ],
+                'the selected search and date are preserved'
+            );
+
+            $picker->value( year  => $year );
+            $picker->value( month => $month );
+            $picker->value( day   => $day );
+            my $retry = $picker->click;
+            $retry->header( Cookie => $cookie );
+            my $found = $send->($retry);
+            is( $found->code, 302, 'the corrected search redirects' );
+            my $id = $entry->ditemid;
+            like( $found->header('Location'), qr/[?&]itemid=$id(?:&|$)/, 'found the dated entry' );
+        }
+    };
 };
 
 test_psgi $app, sub {
