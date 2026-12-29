@@ -367,8 +367,10 @@ sub get_birthdays {
     my $months_ahead = $opts{months_ahead} || 3;
     my $full         = $opts{full};
 
-    # try to get the cached birthday
-    my $memkey = [ $u->userid, 'bdays:' . $u->userid . ':' . ( $full ? 'full' : $months_ahead ) ];
+    my $now   = $u->time_now;
+    my $today = $now->ymd;
+    my $memkey =
+        [ $u->userid, join( ':', 'bdays', $u->userid, $full ? 'full' : $months_ahead, $today ) ];
     my $cached_bdays = LJ::MemCache::get($memkey);
     return @$cached_bdays if $cached_bdays;
 
@@ -386,14 +388,16 @@ sub get_birthdays {
     # sort the list... will end up nicely sorted by time
     @bdays = sort { DateTime->compare( $a->[1], $b->[1] ) } @bdays;
 
-    # remove anything that is actually in the past
-    my $now = $u->time_now;
-    shift @bdays while @bdays && $bdays[0]->[1]->epoch < $now->epoch;
+    # Notification times have random drift. Show birthdays for the whole calendar day.
+    shift @bdays while @bdays && $bdays[0]->[1]->ymd lt $today;
 
-    # remove anything that is too far in the future
-    my $months  = $full ? 12 : $months_ahead;
-    my $compare = $now->add( months => $months )->epoch;
-    pop @bdays while @bdays && $bdays[-1]->[1]->epoch > $compare;
+    # Exclude the anniversary of today from a full year. For shorter windows,
+    # stop at the end of the target month if it has fewer days.
+    my $last =
+          $full
+        ? $now->add( years  => 1,             end_of_month => 'wrap' )->subtract( days => 1 )->ymd
+        : $now->add( months => $months_ahead, end_of_month => 'limit' )->ymd;
+    pop @bdays while @bdays && $bdays[-1]->[1]->ymd gt $last;
 
     # now load the userids
     my $uids = LJ::load_userids( map { $_->[0] } @bdays );
