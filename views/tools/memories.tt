@@ -27,7 +27,7 @@
 [%- IF authas_html %]
 <form method='get' action='[% site.root %]/tools/memories'>
 [% authas_html %]
-[% IF keyword %]<input type="hidden" name="keyword" value="[% keyword | html %]" />[% END %]
+[% IF state == 'keyword' %]<input type="hidden" name="keyword" value="[% keyword | html %]" />[% END %]
 </form>
 [% END -%]
 
@@ -42,7 +42,7 @@
   [%- END -%]
 
 <form method='get' action='[% site.root %]/tools/memories'>
-[% IF keyword %]<input type="hidden" name="keyword" value="[% keyword | html %]" />[% END %]
+<input type="hidden" name="keyword" value="[% keyword | html %]" />
 [% IF get_user %]<input type="hidden" name="user" value="[% get_user | html %]" />[% END %]
 [% IF get_authas %]<input type="hidden" name="authas" value="[% get_authas | html %]" />[% END %]
 <div class='row collapse'>

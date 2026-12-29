@@ -158,7 +158,7 @@ sub memories_handler {
     $rv->{get_user}   = $get->{user};
     $rv->{get_authas} = $get->{authas};
 
-    if ( my $keyword = $get->{keyword} ) {
+    if ( length( my $keyword = $get->{keyword} ) ) {
         my $key_id;
         foreach ( keys %$kwmap ) {
             $key_id = $_ if $kwmap->{$_} eq $keyword;
@@ -382,7 +382,7 @@ sub memadd_handler {
             foreach my $kwid (@$kwids) {
                 my $kw = $exist_kw->{$kwid};
                 next if $kw eq '*';
-                $keywords .= ', ' if $keywords;
+                $keywords .= ', ' if length $keywords;
                 $keywords .= $kw;
                 $selected_keyword{$kw} = 1;
             }
@@ -443,7 +443,7 @@ sub memadd_handler {
     }
     return error_ml("$ml_scope.error.fivekeywords") if scalar(@keywords) > 5;
 
-    @keywords = grep { $_ } map { s/\s\s+/ /g; LJ::trim($_); } @keywords;
+    @keywords = grep { length } map { s/\s\s+/ /g; LJ::trim($_); } @keywords;
     push @keywords, '*' unless @keywords;
 
     my @kwid;
