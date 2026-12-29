@@ -20,9 +20,14 @@ use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
+use DW::Request::Standard;
 use DW::Search;
+use DW::Template;
+use HTTP::Request;
+use LJ::Lang;
 use LJ::Talk;
 use LJ::Test qw( temp_user );
+use LJ::UniqCookie;
 
 $LJ::TASK_QUEUE_LOCAL_PATH = tempdir( CLEANUP => 1 );
 
@@ -100,5 +105,46 @@ like(
     qr/screened comment about kangaroos/,
     'the journal owner still sees a screened comment'
 );
+
+sub search_page {
+    my ( $total, @hits ) = @_;
+    my $result = DW::Search::_enrich_journal(
+        {
+            query    => 'kangaroos',
+            remoteid => $reader->id,
+            offset   => 20,
+            _dbh     => SearchSnippetDB->new,
+        },
+        { total => $total, matches => [ map { +{%$_} } @hits ] },
+    );
+
+    DW::Request->reset;
+    DW::Request::Standard->new( HTTP::Request->new( POST => 'http://dw.test/search?offset=20' ) );
+    LJ::Lang::set_request_context( lang => 'en', getter => \&LJ::Lang::get_text );
+    LJ::UniqCookie->set_current_uniq('searchpagetest1');
+    return DW::Template->template_string(
+        'search.tt',
+        {
+            did_post => 1,
+            formdata => { query => 'kangaroos' },
+            remote   => $reader,
+            q        => 'kangaroos',
+            offset   => 20,
+            result   => $result,
+            matchct  => scalar @{ $result->{matches} },
+            load_uid => sub { LJ::load_userid( $_[0] ) },
+        }
+    );
+}
+
+my @deleted_hits = grep { $_->{jtalkid} == $deleted->jtalkid } @stale_hits;
+like( search_page( 22, @deleted_hits ),
+    qr{/search\?offset=21\b}, 'a fully filtered page still advances' );
+like( search_page( 27, @stale_hits ),
+    qr{/search\?offset=26\b}, 'a mixed page advances past all six hits' );
+unlike( search_page( 26, @stale_hits ),
+    qr{/search\?offset=}, 'a partial final page has no more results' );
+
+unlike( search_page(22), qr{/search\?offset=}, 'an empty batch cannot link back to itself' );
 
 done_testing();
