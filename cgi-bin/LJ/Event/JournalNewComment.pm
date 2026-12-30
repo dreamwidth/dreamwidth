@@ -141,9 +141,10 @@ sub as_email_subject {
             . $self->comment->entry->ditemid . ' ]';
     }
 
-    my $key = 'esn.mail_comments.subject.';
-    if ( $self->comment->subject_orig ) {
-        return LJ::strip_html( $self->comment->subject_orig . $entry_details );
+    my $key     = 'esn.mail_comments.subject.';
+    my $subject = $self->comment->subject_orig;
+    if ( length $subject ) {
+        return LJ::strip_html( $subject . $entry_details );
     }
     elsif ( $u && $u->equals( $self->comment->poster ) ) {
         $key .= $edited ? 'comment_you_edited' : 'comment_you_posted';
@@ -331,7 +332,8 @@ sub as_html {
 
     my $in_text = '<a href="' . $entry->url . "\">$entry_subject</a>";
     LJ::warn_for_perl_utf8($in_text);
-    my $subject = $comment->subject_text ? ' "' . $comment->subject_text . '"' : '';
+    my $title   = $comment->subject_text;
+    my $subject = length $title ? ' "' . $title . '"' : '';
     LJ::warn_for_perl_utf8($subject);
 
     my $poster = $comment->poster ? "by $pu" : '';
@@ -478,7 +480,7 @@ sub subscription_as_html {
 
     my $threadurl   = $comment->url;
     my $thread_desc = $comment->subject_text;
-    if ($thread_desc) {
+    if ( length $thread_desc ) {
         $thread_desc = "\"$thread_desc\"";
         $key .= '.titled_thread';
     }

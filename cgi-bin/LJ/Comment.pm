@@ -1692,7 +1692,7 @@ sub _format_mail_both {
         my $subjecticon = LJ::Talk::print_subjecticon_by_id( $self->prop('subjecticon') );
 
         my $heading;
-        if ( $self->subject_raw ) {
+        if ( length $self->subject_raw ) {
             $heading = "<b>"
                 . LJ::Lang::get_text( $lang, $ml_prefix . 'subject', undef ) . "</b> "
                 . $self->subject_html;
@@ -1715,7 +1715,8 @@ sub _format_mail_both {
         $body .= "<br />";
     }
     else {
-        if ( my $subj = $self->subject_raw ) {
+        my $subj = $self->subject_raw;
+        if ( length $subj ) {
             $body .= Text::Wrap::wrap(
                 " " . LJ::Lang::get_text( $lang, $ml_prefix . 'subject', undef ) . " ",
                 "", $subj )
