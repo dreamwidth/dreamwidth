@@ -10,6 +10,8 @@
 
 .edit.this.entry=Edit this Entry
 
+.error.date=Please enter a valid date, including the year, month, and day.
+
 .error.getting=There was an error while loading this entry.
 
 .error.nocomm=The selected journal is not a community.

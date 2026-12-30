@@ -23,6 +23,7 @@ use DW::Request;
 use DW::Routing;
 use DW::Template;
 use LJ::Entry;
+use LJ::Time;
 
 # The picker itself is unchanged; an itemid identifies a specific entry to
 # edit and is fully graduated: every GET canonicalizes to the native edit
@@ -150,6 +151,21 @@ sub _select_entries {
     my $r    = $rv->{r};
     my $post = $r->post_args;
 
+    my %vars = (
+        %$rv,
+        self_uri   => $self_uri,
+        edit_args  => $edit_args,
+        usejournal => $usejournal,
+        formdata   => {
+            selecttype => $post->{selecttype},
+            howmany    => $post->{howmany},
+            year       => $post->{year},
+            month      => $post->{month},
+            day        => $post->{day},
+            usejournal => $usejournal || '',
+        },
+    );
+
     my %selector;
     if ( ( $post->{selecttype} || '' ) eq 'last' ) {
         %selector = ( selecttype => 'one', itemid => -1 );
@@ -158,8 +174,21 @@ sub _select_entries {
         %selector = ( selecttype => 'lastn', howmany => $post->{howmany} );
     }
     elsif ( ( $post->{selecttype} || '' ) eq 'day' ) {
-        %selector = map { $_ => $post->{$_} } qw(year month day);
-        $selector{selecttype} = 'day';
+        my ( $year, $month, $day ) = map { $post->{$_} // '' } qw(year month day);
+        unless ( $year =~ /\A[0-9]{4}\z/
+            && $month =~ /\A[0-9]{1,2}\z/
+            && $month >= 1
+            && $month <= 12
+            && $day =~ /\A[0-9]{1,2}\z/
+            && $day >= 1
+            && $day <= LJ::days_in_month( $month, $year ) )
+        {
+            $vars{date_error} = 1;
+            $vars{entries}    = [];
+            return DW::Template->render_template( 'editjournal.tt', \%vars,
+                { ml_scope => '/editjournal.tt' } );
+        }
+        %selector = ( selecttype => 'day', year => $year, month => $month, day => $day );
     }
     else {
         return error_ml('/editjournal.tt.error.getting');
@@ -177,49 +206,14 @@ sub _select_entries {
         return $r->OK;
     }
 
+    $vars{entries} = $entries;
     unless ( $res->{events_count} ) {
-        my $message = $selector{selecttype} eq 'lastn' ? '.no.entries.exist' : '.no.entries.match';
-        return DW::Template->render_template(
-            'editjournal.tt',
-            {
-                %$rv,
-                self_uri   => $self_uri,
-                edit_args  => $edit_args,
-                usejournal => $usejournal,
-                entries    => [],
-                message    => $message,
-                formdata   => {
-                    selecttype => $post->{selecttype},
-                    howmany    => $post->{howmany},
-                    year       => $post->{year},
-                    month      => $post->{month},
-                    day        => $post->{day},
-                    usejournal => $usejournal || '',
-                },
-            },
-            { ml_scope => '/editjournal.tt' }
-        );
+        $vars{message} =
+            $selector{selecttype} eq 'lastn' ? '.no.entries.exist' : '.no.entries.match';
     }
 
-    return DW::Template->render_template(
-        'editjournal.tt',
-        {
-            %$rv,
-            self_uri   => $self_uri,
-            edit_args  => $edit_args,
-            usejournal => $usejournal,
-            entries    => $entries,
-            formdata   => {
-                selecttype => $post->{selecttype},
-                howmany    => $post->{howmany},
-                year       => $post->{year},
-                month      => $post->{month},
-                day        => $post->{day},
-                usejournal => $usejournal || '',
-            },
-        },
-        { ml_scope => '/editjournal.tt' }
-    );
+    return DW::Template->render_template( 'editjournal.tt', \%vars,
+        { ml_scope => '/editjournal.tt' } );
 }
 
 sub _get_entries {

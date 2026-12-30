@@ -22,6 +22,9 @@ Copyright (c) 2026 by Dreamwidth Studios, LLC.
 <p>[% '.desc' | ml %]
 [% IF remote.can_use_mass_privacy %] [% '.massprivacy' | ml(aopts = "href='" _ site.root _ "/editprivacy'") %][% END %]</p>
 
+[% IF date_error %]
+    <p class="error" role="alert">[% '.error.date' | ml %]</p>
+[% END %]
 <form action="[% self_uri | html %]" method="post" class="entry-picker">
     [% form.hidden(name = 'mode', value = 'edit') %]
     <table summary='' class="highlight-box">
