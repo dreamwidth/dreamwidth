@@ -175,14 +175,15 @@ ok( $text =~ qr!http://krow\.livejournal\.com/434338\.html!,
         get_mime(
             "encoded-subject",
             {
-                %$user_email_info, SUBJECT => "=?KOI8-R?B?7s/Xz9PUySA=?=\n =?KOI8-R?B?xM7R?="
+                %$user_email_info, SUBJECT => "Re: =?KOI8-R?B?7s/Xz9PUySA=?=\n =?KOI8-R?B?xM7R?="
             }
         )
     );
     my ( $ok, $msg ) = $email_post->process;
     ok( $ok, "posted entry with multi-word KOI8-R subject" );
     my $entry = LJ::Entry->new( $u, jitemid => 6 );
-    is( $entry->subject_raw, "Новости дня", "every encoded word converted to UTF-8" );
+    is( $entry->subject_raw, "Re: Новости дня",
+        "kept the prefix and decoded both words" );
 }
 
 foreach my $charset ( 'x-no-such-charset', 'UTF-8-foo' ) {
