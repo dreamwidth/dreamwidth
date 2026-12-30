@@ -394,7 +394,7 @@ sub create_view_rss {
         # use the $ditemid form so it doesn't change
         $ret .= "  <guid isPermaLink='true'>$journalinfo->{link}$ditemid.html</guid>\n";
         $ret .= "  <pubDate>" . LJ::time_to_http( $it->{createtime} ) . "</pubDate>\n";
-        $ret .= "  <title>" . LJ::exml( $it->{subject} ) . "</title>\n" if $it->{subject};
+        $ret .= "  <title>" . LJ::exml( $it->{subject} ) . "</title>\n" if length $it->{subject};
         $ret .= "  <author>" . LJ::exml( $journalinfo->{email} ) . "</author>"
             if $journalinfo->{email};
         $ret .= "  <link>$it->{url}</link>\n";
@@ -540,7 +540,8 @@ sub create_view_atom {
             sprintf( "%04d-%02d-%02dT%02d:%02d:%02d", $year, $mon, $mday, $hour, $min, $sec );
 
         # title can't be blank and can't be absent, so we have to fake some subject
-        $entry->title( $it->{'subject'} || "$journalu->{user} \@ $event_date" );
+        $entry->title(
+            length $it->{subject} ? $it->{subject} : "$journalu->{user} \@ $event_date" );
 
         $entry->published( LJ::time_to_w3c( $it->{createtime}, "Z" ) );
         $entry->updated( LJ::time_to_w3c( $it->{modtime}, "Z" ) );

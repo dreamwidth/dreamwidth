@@ -15,7 +15,9 @@
 use strict;
 use warnings;
 
-use Test::More tests => 10;
+use Test::More tests => 13;
+use XML::LibXML;
+use XML::LibXML::XPathContext;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Test qw( temp_user );
@@ -193,3 +195,25 @@ note("No bot crawling");
     );
 }
 
+note("Zero is a nonempty entry subject");
+{
+    # The helper defaults a false subject. Posting trims the surrounding spaces.
+    my $entry = $u->t_post_fake_entry( subject => ' 0 ' );
+    is( $entry->subject_raw, '0', 'Stored a literal zero subject' );
+
+    my $render = sub {
+        my ($format) = @_;
+        my $url      = $u->journal_base . "/data/$format?itemid=" . $entry->ditemid;
+        my $req      = DW::Request::Standard->new( HTTP::Request->new( GET => $url ) );
+        my $xml      = LJ::Feed::make_feed( $req, $u, $remote,
+            { pathextra => "/$format", saycharset => 'utf-8' } );
+        return XML::LibXML->load_xml( string => $xml );
+    };
+
+    my $rss = $render->('rss');
+    is( $rss->findvalue('/rss/channel/item/title'), '0', 'RSS retains the zero subject' );
+
+    my $atom = XML::LibXML::XPathContext->new( $render->('atom') );
+    $atom->registerNs( a => 'http://www.w3.org/2005/Atom' );
+    is( $atom->findvalue('/a:feed/a:entry/a:title'), '0', 'Atom retains the zero subject' );
+}
