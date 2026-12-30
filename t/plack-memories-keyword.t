@@ -16,12 +16,14 @@ use strict;
 use warnings;
 
 use Test::More;
+use HTML::Form;
 use HTTP::Request::Common;
 use Plack::Test;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Test qw(temp_user with_fake_memcache);
 use LJ::Memories;
+use LJ::Session;
 
 my $app = do "$ENV{LJHOME}/app.psgi";
 die $@ unless ref $app eq 'CODE';
@@ -32,6 +34,7 @@ my $database_error = qr/Database temporarily unavailable/i;
 with_fake_memcache {
     for my $spec (
         [ 'Known public',  'public',  'Public memory example' ],
+        [ '0',             'public',  'Zero category example' ],
         [ 'Known private', 'private', 'Private memory secret' ]
         )
     {
@@ -69,6 +72,15 @@ with_fake_memcache {
         is( $public->code, 200, 'Known public category still renders' );
         like( $public->content, qr/Public memory example/, 'The public memory remains visible' );
         unlike( $public->content, $database_error, 'Known category is not an outage' );
+
+        my $zero = $cb->( GET $base . '&keyword=0' );
+        like( $zero->content, qr/Zero category example/, 'Category 0 opens its memories' );
+        my ($sort) = grep { $_->find_input('sortby') } HTML::Form->parse( $zero->content, $base );
+        if ( ok( $sort, 'Category 0 offers sorting' ) ) {
+            $sort->value( sortby => 'des' );
+            my $sorted = $cb->( $sort->make_request );
+            like( $sorted->content, qr/Zero category example/, 'Sorting stays in category 0' );
+        }
 
         my $private = $cb->( GET $base . '&keyword=' . LJ::eurl('Known private') );
         is( $private->code, 200, 'An existing category with no visible memories still renders' );
@@ -194,5 +206,43 @@ sub AUTOLOAD {
 sub DESTROY { }
 
 package main;
+
+subtest 'saving and editing category zero' => sub {
+    my $owner = temp_user();
+    $owner->update_self( { status => 'A' } );
+    my $entry = $owner->t_post_fake_entry( body => 'A memory' );
+    my $url =
+        'http://localhost/tools/memadd?journal=' . $owner->user . '&itemid=' . $entry->ditemid;
+    my $session = LJ::Session->create( $owner, nolog => 1 );
+    my $cookie =
+          'ljmastersession='
+        . $session->master_cookie_string
+        . '; ljloggedin='
+        . $session->loggedin_cookie_string;
+
+    test_psgi $app, sub {
+        my $send = shift;
+        my $edit = sub {
+            my $res = $send->( GET $url, Cookie => $cookie );
+            my ($form) =
+                grep { $_->find_input('keywords') } HTML::Form->parse( $res->content, $url );
+            return $form;
+        };
+        my $form = $edit->();
+        for my $keywords ( '0', '0, other' ) {
+            ok( $form, 'memory form opens' ) or return;
+            $form->value( keywords => $keywords );
+            $form->value( des      => 'Numbered category' );
+            my $request = $form->make_request;
+            $request->header( Cookie => $cookie );
+            my $saved = $send->($request);
+            is( $saved->code, 200, "saved $keywords" );
+            $form = $edit->();
+            ok( $form, 'memory can be reopened' ) or return;
+            my @actual = sort split /, /, $form->value('keywords');
+            is_deeply( \@actual, [ split /, /, $keywords ], 'reopened categories stay separate' );
+        }
+    };
+};
 
 done_testing;
