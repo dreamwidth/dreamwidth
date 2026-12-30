@@ -23,7 +23,7 @@ use LJ::Stats;
 $LJ::Stats::VERBOSE = $LJ::LJMAINT_VERBOSE >= 2 ? 1 : 0;
 
 $maint{'genstats'} = sub {
-    my @which = @_ || qw(users countries
+    my @which = @_ ? @_ : qw(users countries
         states gender clients
         pop_interests popfaq);
 
