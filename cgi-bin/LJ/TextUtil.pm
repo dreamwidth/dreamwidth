@@ -788,7 +788,7 @@ TOKEN:
 sub commafy {
     my $number = $_[0];
     return '' unless defined $number;
-    return $number unless $number =~ /^\d+$/;
+    return $number unless $number =~ /^-?\d+$/;
 
     my $punc = LJ::Lang::ml('number.punctuation') || ",";
     $number =~ s/(?<=\d)(?=(\d\d\d)+(?!\d))/$punc/g;

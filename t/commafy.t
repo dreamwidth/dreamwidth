@@ -19,7 +19,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 8;
+use Test::More tests => 9;
 
 BEGIN { require "$ENV{LJHOME}/t/lib/ljtestlib.pl"; }
 use LJ::TextUtil;
@@ -39,5 +39,6 @@ is( LJ::commafy("1234567"), "1,234,567" );
 LJ::Mock::make_fake_lang_ml( { 'number.punctuation' => '.' } );
 
 is( LJ::commafy("1234567"), "1.234.567" );
+is( LJ::commafy(-1234567), "-1.234.567", "use localized separators for negative integers" );
 
 1;
