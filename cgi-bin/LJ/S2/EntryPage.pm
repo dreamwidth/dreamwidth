@@ -501,10 +501,11 @@ sub EntryPage {
                 my $has_threads = scalar @{ $i->{'replies'} };
                 my $poster      = $i->{'poster'} ? $i->{'poster'}{'username'} : "";
                 my @child_ids   = map { $_->{'talkid'} } @{ $i->{'replies'} };
+                my $parentid    = $cmt->parenttalkid;
                 $cmtinfo->{ $i->{talkid} } = {
                     rc       => \@child_ids,
                     u        => $poster,
-                    parent   => $cmt->parent ? $cmt->parent->dtalkid : undef,
+                    parent   => $parentid ? ( $parentid << 8 ) + $entry->anum : undef,
                     full     => ( $i->{full} ),
                     deleted  => $cmt->is_deleted,
                     screened => $cmt->is_screened,

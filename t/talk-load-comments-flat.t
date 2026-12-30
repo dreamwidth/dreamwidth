@@ -17,7 +17,11 @@ use warnings;
 use Test::More;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
+use DW::Request::Standard;
+use HTTP::Request;
 use LJ::Comment;
+use LJ::JSON;
+use LJ::S2;
 use LJ::Talk;
 use LJ::Test qw( temp_user );
 
@@ -42,5 +46,38 @@ is_deeply( [ map { $_->{talkid} } @page ], [ $reply->jtalkid ], 'only the reply 
 my $comment = LJ::Comment->new( $journal, jtalkid => $reply->jtalkid );
 is( $comment->parent_url,   $parent_url,    'parent link targets the reply on the previous page' );
 is( $comment->threadrootid, $root->jtalkid, 'the original comment remains the thread root' );
+
+# Render a reply and a top-level comment together with the off-page parent uncached.
+my $top = $entry->t_enter_comment;
+my ( $reply_id, $parent_id, $top_id ) = map { $_->dtalkid } ( $reply, $parent, $top );
+LJ::start_request();
+DW::Request->reset;
+my $r = DW::Request::Standard->new(
+    HTTP::Request->new( GET => 'http://localhost/' . $entry->ditemid . '.html' ) );
+my $ctx = [];
+local $LJ::S2::CURR_CTX = $ctx;
+LJ::Talk::invalidate_talk2row_memcache( $journal->id, $parent->jtalkid );
+my $reads = 0;
+local $LJ::_T_GET_TALK2_ROW_DB = sub { $reads++ };
+my $page = LJ::S2::EntryPage(
+    $journal, undef,
+    {
+        getargs      => { view => 'flat', page => 2 },
+        ctx          => $ctx,
+        r            => $r,
+        ljentry      => $entry,
+        need_cmtinfo => 1,
+    }
+);
+is( $reads, 0, 'rendering the flat page needs no separate comment row reads' );
+my ($json) = $page->{LJ_cmtinfo} =~ /var LJ_cmtinfo = (.+)/;
+my $info = from_json($json);
+is( $info->{$reply_id}{parent}, $parent_id, 'comment data points to the off-page parent' );
+ok( exists $info->{$top_id}{parent} && !defined $info->{$top_id}{parent},
+    'a top-level comment has a null parent' );
+
+my $offpage = LJ::Comment->new( $journal, jtalkid => $parent->jtalkid );
+is( $offpage->dtalkid, $parent_id, 'the parent itself can still be loaded' );
+ok( $reads, 'explicitly loading the uncached parent registers a row read' );
 
 done_testing();
