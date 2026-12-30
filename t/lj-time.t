@@ -53,6 +53,24 @@ subtest 'MySQL and S2 date conversion' => sub {
     );
 };
 
+subtest 'MySQL date recovery' => sub {
+    is( LJ::mysqldate_to_time( '1996-02-30', 1 ), 825552000, 'clamp to leap day in 1996' );
+    for my $date ( '1996-02-00', '1996-13-01' ) {
+        my $time = eval { LJ::mysqldate_to_time( $date, 1 ) };
+        is( $@,    '',    "invalid date $date does not throw" );
+        is( $time, undef, "reject $date" );
+    }
+
+    my @dates = ( '1996-02-30 25:00:00', '1996-02-29 25:00:00' );
+    my @times = eval {
+        map { LJ::mysqldate_to_time($_) } @dates;
+    };
+    is_deeply( \@times, [ undef, undef ], 'invalid local hours keep their places in the list' );
+
+    is( LJ::alldatepart_s2('1996-02-00'), undef, 'a missing day has no S2 date parts' );
+    is( LJ::alldatepart_s2('1970-01-01'), '1970 01 01 00 00 00 4', 'preserve the epoch' );
+};
+
 subtest 'UTC and local MySQL times' => sub {
     local $ENV{TZ} = 'EST5';
     tzset();

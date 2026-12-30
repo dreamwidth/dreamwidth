@@ -93,10 +93,12 @@ sub mysqldate_to_time {
     my $ret = eval { $calc->(); };
     return $ret unless $@;
 
-    # then fix the day up, if so.
+    # Only a day past the end of the month can be repaired. The time may still be invalid.
     my $max_day = LJ::days_in_month( $mon, $y );
-    $d = $max_day if $d > $max_day;
-    return $calc->();
+    return undef unless $max_day && $d > $max_day;
+
+    $d = $max_day;
+    return scalar eval { $calc->() };
 }
 
 # <LJFUNC>
@@ -182,9 +184,10 @@ sub mysql_date {
 # returns:
 # </LJFUNC>
 sub alldatepart_s2 {
-    my $time = shift;
-    my ( $sec, $min, $hour, $mday, $mon, $year, $wday ) =
-        gmtime( LJ::mysqldate_to_time( $time, 1 ) );
+    my $time = LJ::mysqldate_to_time( $_[0], 1 );
+    return undef unless defined $time;
+
+    my ( $sec, $min, $hour, $mday, $mon, $year, $wday ) = gmtime($time);
     return sprintf(
         "%04d %02d %02d %02d %02d %02d %01d",
         $year + 1900,

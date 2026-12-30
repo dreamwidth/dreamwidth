@@ -15,12 +15,13 @@
 use strict;
 use warnings;
 
-use Test::More tests => 10;
+use Test::More tests => 11;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Test qw( temp_user );
 
 use LJ::Feed;
+use XML::Atom::Entry;
 use LJ::ParseFeed;
 
 my $u      = temp_user();
@@ -32,6 +33,32 @@ sub event_with_commentimage {
     my $e = $_[0];
     return $e->event_raw . "<br /><br />" . $e->comment_imgtag . " comments";
 }
+
+subtest 'Atom title fallback for unavailable event dates' => sub {
+    my $title = sub {
+        my ( $subject, $date ) = @_;
+        my $item = {
+            itemid     => 1,
+            ditemid    => 256,
+            posterid   => $u->id,
+            subject    => $subject,
+            event      => 'Body',
+            eventtime  => LJ::alldatepart_s2($date),
+            createtime => 1000000000,
+            modtime    => 1000000000,
+        };
+        my $xml = LJ::Feed::create_view_atom(
+            { u => $u, link => $u->journal_base . '/' },
+            $u, { single_entry => 1 },
+            [$item], []
+        );
+        return XML::Atom::Entry->new( \$xml )->title;
+    };
+
+    is( $title->( '', '1996-02-00' ), $u->user, 'no invented timestamp for a rejected date' );
+    is( $title->( 'Subject', '1996-02-00' ), 'Subject', 'an explicit title wins' );
+    is( $title->( '', '1970-01-01' ), $u->user . ' @ 1970-01-01T00:00:00', 'keep a real epoch' );
+};
 
 note("Empty feed");
 {
