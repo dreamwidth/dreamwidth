@@ -512,10 +512,12 @@ sub entries {
             lineendings => 'unix',
         }
     );
+    die DW::Importer::Outcome->temp_fail('Failed to fetch a batch of entries.')
+        unless ref $hash->{events} eq 'ARRAY';
 
     my $user = $self->_journal;
     my @entries;
-    foreach my $evt ( @{ $hash->{events} || [] } ) {
+    foreach my $evt ( @{ $hash->{events} } ) {
 
         # Key for entry_map. We know the username and the site, so we set this to
         # something that is dependable.
