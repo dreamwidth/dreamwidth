@@ -4,7 +4,7 @@
 <title>[% "$u.user's $site.name reading list" | xml %]</title>
 <ownerName>[% u.name | xml %]</ownerName>
 [%- IF email_visible -%]
-<ownerEmail>[% email_visible | xml %]
+<ownerEmail>[% email_visible | xml %]</ownerEmail>
 [%- END -%]
 </head>
 <body>
