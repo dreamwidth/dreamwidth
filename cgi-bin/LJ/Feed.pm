@@ -535,12 +535,16 @@ sub create_view_atom {
             )
         ) if $opts->{'apilinks'};
 
-        my ( $year, $mon, $mday, $hour, $min, $sec ) = split( / /, $it->{eventtime} );
-        my $event_date =
-            sprintf( "%04d-%02d-%02dT%02d:%02d:%02d", $year, $mon, $mday, $hour, $min, $sec );
-
-        # title can't be blank and can't be absent, so we have to fake some subject
-        $entry->title( $it->{'subject'} || "$journalu->{user} \@ $event_date" );
+        # Atom requires a title, but a rejected event date has no date parts.
+        my $title = $it->{subject};
+        unless ( length $title ) {
+            $title = $journalu->{user};
+            if ( length $it->{eventtime} ) {
+                my @parts = split / /, $it->{eventtime};
+                $title .= sprintf( ' @ %04d-%02d-%02dT%02d:%02d:%02d', @parts[ 0 .. 5 ] );
+            }
+        }
+        $entry->title($title);
 
         $entry->published( LJ::time_to_w3c( $it->{createtime}, "Z" ) );
         $entry->updated( LJ::time_to_w3c( $it->{modtime}, "Z" ) );
