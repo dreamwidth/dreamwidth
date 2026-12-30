@@ -107,7 +107,7 @@ $domaintosite{"itch.io"} =
 $domaintosite{"furaffinity.com"} =
     DW::External::Site->new( "33", "www.furaffinity.com", "furaffinity.com", "FurAffinity", "fa" );
 $domaintosite{"artstation.com"} =
-    DW::External::Site->new( "33", "www.artstation.com", "artstation.com", "ArtStation",
+    DW::External::Site->new( "42", "www.artstation.com", "artstation.com", "ArtStation",
     "artstation" );
 $domaintosite{"ko-fi.com"} =
     DW::External::Site->new( "34", "www.ko-fi.com", "ko-fi.com", "Kofi", "kofi" );

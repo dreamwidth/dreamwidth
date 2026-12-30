@@ -18,6 +18,7 @@ use warnings;
 use lib "$ENV{LJHOME}/cgi-bin";
 use Test::More;
 
+use DW::External::Site;
 use DW::External::User;
 use DW::External::Site::ArtStation;
 use DW::External::Site::Blogspot;
@@ -121,8 +122,10 @@ for my $case (@sites) {
 
         my $site = $user->site;
         isa_ok( $site, $class ) or return;
-        is( $site->journal_url($user), $journal_url, 'journal URL' );
-        is( $site->profile_url($user), $profile_url, 'profile URL' );
+        my $by_id = DW::External::Site->get_site_by_id( $site->{siteid} );
+        is( $by_id && $by_id->{domain}, $domain,      'site ID resolves to the same domain' );
+        is( $site->journal_url($user),  $journal_url, 'journal URL' );
+        is( $site->profile_url($user),  $profile_url, 'profile URL' );
 
         my $parsed_site = $class->accepts( [ 'profiles', @labels ] );
         isa_ok( $parsed_site, $class ) or return;
