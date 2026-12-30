@@ -1366,24 +1366,25 @@ sub delcomment_handler {
     my $jsmode = !!$GET->{jsmode};
 
     my $error = sub {
+        my ( $key, $prefix ) = @_;
         if ($jsmode) {
+            my $message = ( $prefix // '' ) . LJ::Lang::ml($key);
 
             # FIXME: remove once we've switched over completely to jquery
             if ( !!$GET->{json} ) {
                 sleep 1 if $LJ::IS_DEV_SERVER;
-                $r->print( to_json( { error => LJ::Lang::ml( $_[0] ) } ) );
+                $r->print( to_json( { error => $message } ) );
                 return $r->OK;
             }
             else {
-                $r->print( "alert('" . LJ::ejs( LJ::Lang::ml( $_[0] ) ) . "'); 0;" );
+                $r->print( "alert('" . LJ::ejs($message) . "'); 0;" );
                 return $r->OK;
             }
         }
-        return error_ml( $_[0] );
+        return error_ml($key);
     };
     my $bad_input = sub {
-        return $error->( "Bad input: " . LJ::Lang::ml( $_[0] ) ) if $jsmode;
-        return error_ml( $_[0] );
+        return $error->( $_[0], "Bad input: " );
     };
 
     return $error->( LJ::error_noremote() ) unless $remote;
@@ -1488,7 +1489,7 @@ sub delcomment_handler {
 
     ### perform actions
     if ( $r->did_post && $POST->{'confirm'} ) {
-        return $error->( LJ::Lang::ml('/talkpost_do.tt.error.invalidform') )
+        return $error->('/talkpost_do.tt.error.invalidform')
             unless LJ::check_form_auth( $POST->{lj_form_auth} );
 
         # mark this as spam?
