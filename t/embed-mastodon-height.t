@@ -20,18 +20,43 @@ BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
 use LJ::CleanHTML;
 use LJ::EmbedModule;
+use LJ::Talk;
 use LJ::Test qw( temp_user );
+use LJ::Web;
 
 my $u   = temp_user();
 my $src = 'https://blorbo.social/@azurelunatic/109485527427943661/embed';
 
 sub display {
-    my ($post) = @_;
+    my ( $post, $opts ) = @_;
     LJ::EmbedModule->parse_module_embed( $u, \$post );
-    LJ::CleanHTML::clean_event( \$post );
+    LJ::CleanHTML::clean_event( \$post, $opts );
     LJ::EmbedModule->expand_entry( $u, \$post );
     return $post;
 }
+
+my $cut = qq{<lj-cut><iframe src="$src" width="400"></iframe></lj-cut>};
+for my $siteskin ( 0, 1 ) {
+    local @LJ::NEEDED_RES;
+    local %LJ::NEEDED_RES;
+    local $LJ::ACTIVE_RES_GROUP;
+    my $skin = $siteskin ? 'site' : 'journal';
+
+    LJ::Talk::init_s2journal_js( lastn => 1, siteskin => $siteskin );
+    my $preview = display( $cut, { cuturl => '/123.html', journal => $u->{user}, ditemid => 123 } );
+    like( $preview, qr/class="cuttag"/, "$skin skin offers inline expansion" );
+    unlike( $preview, qr/<iframe/, "$skin skin has no visible embed to load the script" );
+
+    for my $group (qw( foundation jquery )) {
+        LJ::set_active_resource_group($group);
+        my $scripts = LJ::res_includes_body();
+        like( $scripts, qr/jquery\.cuttag-ajax\.js/, "$skin $group loads the cut expander" );
+        like( $scripts, qr/embedded-post\.js/, "$skin $group can resize the first post in a cut" );
+    }
+}
+
+my $expanded = display( $cut, { cut_retrieve => 1 } );
+like( $expanded, qr/<iframe [^>]*data-auto-height="800"/, 'the cut reveals a resizable post' );
 
 my $stock = display( qq{<iframe src="$src" width="400"></iframe>}
         . q{<script src="https://blorbo.social/embed.js"></script>} );
