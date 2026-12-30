@@ -240,7 +240,7 @@ sub _dump_entry {
     foreach my $f ( @{ $opts->{fields} } ) {
         my $v = $e->{$f} // '';
         if ( $format eq "csv" ) {
-            if ( $v =~ /[\"\n\,]/ ) {
+            if ( $v =~ /[\"\r\n\,]/ ) {
                 $v =~ s/\"/\"\"/g;
                 $v = qq{"$v"};
             }
