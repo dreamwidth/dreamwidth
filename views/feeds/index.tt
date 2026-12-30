@@ -55,7 +55,7 @@
                     <input type='checkbox' value='1' name='[% "add_${pop.user}" %]' />
                     [%- pop.u.ljuser_display -%]
                 </td>
-                <td valign='top'>[% pop.name %]
+                <td valign='top'>[% pop.name | html %]
                 [%- IF urlprop == pop.u.prop( 'url' ) -%]
                     <br />
                     <a href='[% urlprop %]'>
