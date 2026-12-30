@@ -280,16 +280,15 @@ sub _form_to_backend {
     $props->{opt_noemail} =
         $post->{comment_settings} && $post->{comment_settings} eq "noemail" ? 1 : 0;
 
+    # The API exposes one mood. An explicit change must also clear the old
+    # representation, since editevent leaves omitted properties alone.
+    $props->{current_moodid} = 0 if $is_api && defined $props->{current_mood};
+
     # see if an "other" mood they typed in has an equivalent moodid
     if ( $props->{current_mood} ) {
         if ( my $moodid = DW::Mood->mood_id( $props->{current_mood} ) ) {
             $props->{current_moodid} = $moodid;
-            if ($is_api) {
-                delete $props->{current_mood};
-            }
-            else {
-                $props->{current_mood} = '';
-            }
+            $props->{current_mood}   = '';
         }
     }
 
