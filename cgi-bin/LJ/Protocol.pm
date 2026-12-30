@@ -1313,10 +1313,11 @@ sub postevent {
         if ( $req->{tz} eq 'guess' ) {
             LJ::get_timezone( $u, \$offset, \$time_was_faked );
         }
-        elsif ( $req->{'tz'} =~ /^[+\-]\d\d\d\d$/ ) {
+        elsif ( $req->{'tz'} =~ /^([+-])(\d\d)(\d\d)$/ ) {
 
             # FIXME we ought to store this timezone and make use of it somehow.
-            $offset = $req->{'tz'} / 100.0;
+            $offset = $2 + $3 / 60;
+            $offset = -$offset if $1 eq '-';
         }
         else {
             return fail( $err, 203, "Invalid tz" );
