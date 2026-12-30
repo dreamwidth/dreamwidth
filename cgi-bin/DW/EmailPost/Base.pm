@@ -172,10 +172,10 @@ sub cleanup_body_final {
     # respect flowed text
     if ( lc $content_type->{format} eq 'flowed' ) {
         if ( $content_type->{delsp} && lc $content_type->{delsp} eq 'yes' ) {
-            $self->{body} =~ s/ \n//g;
+            $self->{body} =~ s/ \r?\n//g;
         }
         else {
-            $self->{body} =~ s/ \n/ /g;
+            $self->{body} =~ s/ \r?\n/ /g;
         }
     }
 
