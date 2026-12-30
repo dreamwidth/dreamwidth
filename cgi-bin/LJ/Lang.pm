@@ -833,9 +833,11 @@ sub get_lang_names {
 sub resolve_plural {
     my ( $lang, $vars, $varname, $wordlist ) = @_;
     my $count       = $vars->{$varname};
-    my @wlist       = split( /\|/, $wordlist );
+    my @wlist       = split( /\|/, $wordlist, -1 );
     my $plural_form = plural_form( $lang, $count );
-    return $wlist[$plural_form];
+
+    # A parent language may supply fewer forms. As in S2, reuse its last form.
+    return $wlist[$plural_form] // $wlist[-1];
 }
 
 # TODO: make this faster, using AUTOLOAD and symbol tables pointing to dynamically
