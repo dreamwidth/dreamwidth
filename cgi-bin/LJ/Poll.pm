@@ -1133,7 +1133,7 @@ sub render {
                 } . LJ::Lang::ml('poll.viewanswers') . "</a><br />" if $self->can_view;
 
             ### if this is a text question and the viewing user answered it, show that answer
-            if ( $q->type eq "text" && $preval{$qid} ) {
+            if ( $q->type eq "text" && length $preval{$qid} ) {
                 LJ::Poll->clean_poll( \$preval{$qid} );
                 $results_table .=
                     "<br />" . LJ::Lang::ml( 'poll.useranswer', { "answer" => $preval{$qid} } );
@@ -1335,8 +1335,10 @@ sub render {
                 my $fraction_of_max = $count / $maxitvotes;
 
                 # did the user viewing this poll choose this option? If so, mark it
-                my $qvalue   = $preval{$qid} || '';
-                my $answered = ( $qvalue =~ /\b$itid\b/ ) ? "*" : "";
+                # A scale answer is a single signed value. A word boundary loses the minus sign.
+                my $qvalue   = $preval{$qid} // '';
+                my $chosen   = $q->type eq 'scale' ? $qvalue eq $itid : $qvalue =~ /\b$itid\b/;
+                my $answered = $chosen ? "*" : "";
                 my $barlabel = "<b>$count</b> ($percent%) $answered";
                 my $bar      = $histogram_bar->($fraction_of_max);
 
