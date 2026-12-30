@@ -163,7 +163,6 @@ sub YearMonth {
     while ( my ( $iy, $h ) = each %$count ) {
         next if $iy > $year;
         while ( my $im = each %$h ) {
-            next if $im >= $month;
             my $val = $iy * 12 + $im;
             if ( $val < $nowval && ( !$maxbefore || $val > $maxbefore ) ) {
                 $maxbefore = $val;
@@ -179,7 +178,6 @@ sub YearMonth {
     while ( my ( $iy, $h ) = each %$count ) {
         next if $iy < $year;
         while ( my $im = each %$h ) {
-            next if $im <= $month;
             my $val = $iy * 12 + $im;
             if ( $val > $nowval && ( !$minafter || $val < $minafter ) ) {
                 $minafter = $val;
