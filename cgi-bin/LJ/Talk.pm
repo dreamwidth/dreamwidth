@@ -1356,7 +1356,10 @@ sub load_comments {
         # add important info to row
         $row->{nodetype} = $nodetype;
         $row->{nodeid}   = $nodeid;
-        $comment->absorb_row(%$row);
+
+        # Flat pages treat replies as top-level only for display.
+        my $parentid = $row->{parenttalkid_actual} // $row->{parenttalkid};
+        $comment->absorb_row( %$row, parenttalkid => $parentid );
 
         $comment->{childids}         = $row->{children};
         $comment->{_loaded_childids} = 1;
