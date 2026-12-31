@@ -42,8 +42,8 @@ the same terms as Perl itself. For a copy of the license, please reference
 </form>
 
 [% FOREACH month = bdaymonths %]
-    <h2> [% month %] </h2>
-    [% FOREACH bdayuser = bdays.$month %]
+    <h2> [% month.name %] </h2>
+    [% FOREACH bdayuser = month.birthdays %]
         <ul><li>[% bdayuser.day %]:
             [% bdayuser.ljname %] - [% bdayuser.name %]</li></ul>
     [% END %]

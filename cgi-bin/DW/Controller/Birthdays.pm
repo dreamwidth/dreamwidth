@@ -65,30 +65,29 @@ sub birthdays_handler {
     }
 
     my @bdays = $u->get_birthdays( full => 1 );
-    my $vars;
+    my @months;
     my $current_month = 0;
 
     foreach my $bday (@bdays) {
         my ( $mymon, $myday, $user ) = @$bday;
         my $current_user = LJ::load_user($user);
-        my $month        = LJ::Lang::month_long_ml($mymon);
         my $day          = sprintf( '%02d', $myday );
         my $ljname       = $current_user->ljuser_display;
         my $name         = $current_user->name_html;
+
+        # The same month can appear at both ends of the coming year.
         if ( $mymon != $current_month ) {
-            push @{ $vars->{bdaymonths} }, $month;
+            push @months, { name => LJ::Lang::month_long_ml($mymon), birthdays => [] };
             $current_month = $mymon;
         }
-        push @{ $vars->{bdays}->{$month} },
+        push @{ $months[-1]->{birthdays} },
             {
             ljname => $ljname,
             name   => $name,
             day    => $day
             };
     }
-    $vars->{otheruser} = $otheruser;
-    $vars->{u}         = $u;
-
+    my $vars = { bdaymonths => \@months, otheruser => $otheruser, u => $u };
     $vars->{nobirthdays} = 1 unless @bdays;
     return DW::Template->render_template( 'birthdays.tt', $vars );
 
