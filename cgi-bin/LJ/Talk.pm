@@ -1960,10 +1960,12 @@ sub init_s2journal_js {
     ) unless $opts{siteskin};
 
     # load for ajax cuttag and ajax quickreply - only needed on lastn-type pages
+    # A cut can reveal the first embedded post after the page has loaded.
     LJ::need_res(
         { group => "all" }, qw(
             js/jquery/jquery.ui.widget.js
             js/jquery.cuttag-ajax.js
+            js/embedded-post.js
             js/jquery.default-editor.js
             )
     ) if $opts{lastn};

@@ -601,6 +601,7 @@ sub module_iframe_tag {
     # then we can skip the placeholders (in some cases)
     my $no_whitelist = 0;
     my $found_embed  = 0;
+    my $mastodon     = 0;
 
     # we don't need to estimate the dimensions if they are provided in tag attributes
     unless ( $opts{width} && $opts{height} ) {
@@ -658,8 +659,13 @@ sub module_iframe_tag {
                 }
 
                 if ( $embeddable_tags{$tag} ) {
+                    $found_embed++;
                     my $src;
                     next unless $src = $attr->{src};
+
+                    # Only a single post can report the height of the whole frame.
+                    $mastodon = 1
+                        if $tag eq 'iframe' && $src =~ m!^(?:https?:)?//blorbo\.social/!i;
 
                     # RIP lj-template (#1869)
                     $no_whitelist = 1;
@@ -675,6 +681,12 @@ sub module_iframe_tag {
     # use explicit values if we have them
     $width  = $opts{width}  if $opts{width};
     $height = $opts{height} if $opts{height};
+
+    my $auto_height = '';
+    if ( $mastodon && $found_embed == 1 && !$height ) {
+        LJ::need_res( { group => 'all' }, 'js/embedded-post.js' );
+        $auto_height = ' data-auto-height="' . MAX_HEIGHT . '"';
+    }
 
     $width  ||= 480;
     $height ||= 400;
@@ -736,7 +748,7 @@ qq{//$LJ::EMBED_MODULE_DOMAIN/?journalid=$journalid&moduleid=$moduleid&preview=$
     my $iframe_tag =
 qq {<div class="lj_embedcontent-wrapper" style="$wrapper_style"><div class="lj_embedcontent-ratio" style="$ratio_style"><iframe src="$iframe_link"}
         . qq{ width="$width$width_unit" height="$height$height_unit" allowtransparency="true" frameborder="0" allowfullscreen="true"}
-        . qq{ class="lj_embedcontent" id="$id" name="$name"></iframe></div></div>}
+        . qq{ class="lj_embedcontent" id="$id" name="$name"$auto_height></iframe></div></div>}
         . qq{$direct_link};
 
     my $remote = LJ::get_remote();
