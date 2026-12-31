@@ -2,6 +2,7 @@
     function expanded($trigger) {
         $trigger.attr("aria-expanded", "true");
         $trigger.attr("alt", "Hide tag navigation");
+        $trigger.attr("title", "Hide tag navigation");
         $trigger.attr("src", Site.imgprefix + "/silk/site/delete.png");
     }
 
@@ -28,11 +29,12 @@
 
                 if ( ! $dlg ) {
                     $dlg = $("<span>" +
-                                "<input type='image' src='" + Site.imgprefix + "/silk/entry/previous.png' alt='Previous selected tag' title='Previous selected tag' data-dir='prev' />" +
-                                "<input type='image' src='" + Site.imgprefix + "/silk/entry/next.png' alt='Next selected tag' title='Next selected tag' data-dir='next' />" +
+                                "<input type='image' disabled src='" + Site.imgprefix + "/silk/entry/previous.png' alt='Previous entry with selected tag' title='Previous entry with selected tag' data-dir='prev' />" +
+                                "<input type='image' disabled src='" + Site.imgprefix + "/silk/entry/next.png' alt='Next entry with selected tag' title='Next entry with selected tag' data-dir='next' />" +
                             "</span>");
                     $dlg.dialog({
                         autoOpen: false,
+                        title: "Tag navigation",
                         classes: { "ui-dialog": "ui-corner-all tag-nav-actions tag-nav-none-selected" },
                         position: {
                             my: "center top",
@@ -45,6 +47,7 @@
                             $tagNavTrigger.next("ul").addClass("tag-nav-active");
                         },
                         close: function(e, ui) {
+                            collapsed($tagNavTrigger);
                             $tagNavTrigger.next("ul").removeClass("tag-nav-active");
                         }
                     });
@@ -65,10 +68,20 @@
 
                 if ( $dlg.dialog( "isOpen" ) ) {
                     $dlg.dialog( "close" );
-                    collapsed($tagNavTrigger);
                 } else {
                     $dlg.dialog( "open" );
                     expanded($tagNavTrigger);
+                    // The dialog traps Tab, but the tag choices are outside it.
+                    if ( e.originalEvent ) {
+                        $tagNavTrigger.next("ul").find("a").first().trigger("focus");
+                    }
+                }
+            });
+
+            $container.on("keydown", ".tag-nav-active a", function(e) {
+                if ( e.key === "Escape" ) {
+                    e.preventDefault();
+                    $dlg.dialog("close");
                 }
             });
 
@@ -76,18 +89,17 @@
                 e.stopPropagation();
                 e.preventDefault();
 
-
-                if( $(this).is(".tag-nav-selected") ) {
-                    $(this).removeClass("tag-nav-selected");
-
-                    $dlg.parent().addClass("tag-nav-none-selected");
-                } else {
-                    $container.find(".tag-nav-selected").removeClass("tag-nav-selected");
-                    $(this).addClass("tag-nav-selected");
-
-                    $dlg.parent().removeClass("tag-nav-none-selected");
+                var selecting = !$(this).hasClass("tag-nav-selected");
+                $container.find(".tag-nav-selected").removeClass("tag-nav-selected");
+                $(this).toggleClass("tag-nav-selected", selecting);
+                $dlg.parent().toggleClass("tag-nav-none-selected", !selecting);
+                var $arrows = $dlg.find("input[data-dir]").prop("disabled", !selecting);
+                // Firefox can report detail 1 for Enter on a link, with no pointer type.
+                var keyboard = e.detail === 0 || (e.originalEvent && e.originalEvent.pointerType === "");
+                if ( selecting && keyboard ) {
+                    $arrows.first().trigger("focus");
                 }
-            })
+            });
         });
 
         return this;

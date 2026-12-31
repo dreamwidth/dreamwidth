@@ -187,6 +187,11 @@ div.lj_ippu_titlebar {
     outline: 2px solid currentColor;
 }
 
+.tag-nav-active a:focus {
+    outline-width: 3px;
+    outline-offset: 2px;
+}
+
 big big big big {  font-size: 100%; }
 
 .session-msg-box {
