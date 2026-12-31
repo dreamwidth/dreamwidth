@@ -639,7 +639,8 @@ sub get_userpic_info {
                         my $id = unpack( "N", substr( $kwmapstr, $nulpos + 1, 4 ) );
                         $pos = $nulpos + 5;                 # skip NUL + 4 bytes.
                         $info->{kwmap}->{$kw} = $id;
-                        $info->{mapkw}->{$id} = $kw || "pic#" . $info->{mapid}->{$id}->{picid};
+                        $info->{mapkw}->{$id} =
+                            length $kw ? $kw : "pic#" . $info->{mapid}->{$id}->{picid};
                     }
                 }
                 else {    # This user is on dversion 9, but the data isn't in memcache
@@ -743,11 +744,11 @@ sub get_userpic_info {
             push @pics, $pic;
             $info->{pic}->{ $pic->{picid} } = $pic;
             $minfocom{ int( $pic->{picid} ) } = $pic->{comment}
-                if $opts->{load_comments} && $pic->{comment};
+                if $opts->{load_comments} && length $pic->{comment};
             $minfourl{ int( $pic->{picid} ) } = $pic->{url}
                 if $opts->{load_urls} && $pic->{url};
             $minfodesc{ int( $pic->{picid} ) } = $pic->{description}
-                if $opts->{load_descriptions} && $pic->{description};
+                if $opts->{load_descriptions} && length $pic->{description};
         }
 
         $picstr = join( '',
@@ -1055,7 +1056,9 @@ sub icon_keyword_menu {
                 text  => $_->{keyword},
                 data  => {
                     url         => $_->{userpic}->url,
-                    description => $_->{userpic}->description || $_->{keyword},
+                    description => length $_->{userpic}->description
+                    ? $_->{userpic}->description
+                    : $_->{keyword},
                 },
             }
         } @icons
