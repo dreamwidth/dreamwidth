@@ -23,6 +23,8 @@
 
 .headers.options.example.music=The Pixies: Where Is My Mind?
 
+.headers.options.example.screenlevel=anonymous
+
 .headers.options.example.slug=Paris Trip (becomes "paris-trip" in the entry URL; if unusable or already taken, the entry keeps its numeric URL)
 
 .headers.options.example.tags=greyhounds, potato, wool
@@ -31,13 +33,15 @@
 
 .headers.options.text=Most journal-specific features can be set via "post-headers" in the body of your message. The post-headers should be at the top of your message, separated by a blank line. All post-headers are completely optional and simply override your journal defaults.
 
+.headers.options.screening=Use "post-screenlevel" to screen all comments ("all"), only anonymous comments ("anonymous" or "anon"), or no comments ("disabled" or "none"). To screen comments from people outside your Access List or from non-members in a community, use "untrusted". If you omit this header, your usual screening settings apply. If you use an unrecognized value, all comments are screened.
+
 .headers.security.access.desc=The entry can only be viewed by those on your Access List.
 
 .headers.security.access.word=access (or friends)
 
-.headers.security.group.desc=This is the name of a filter.  Only accounts on that filter can view the entry.
+.headers.security.group.desc2=For a personal journal, enter one or more access filter names, separated by commas. Communities do not support custom filters. Anyone on at least one of those filters can view the entry. Unknown names are ignored. If none of the names match, the entry is private.
 
-.headers.security.group.example=Example: [[header]] <strong>Access List</strong>
+.headers.security.group.example2=Example: [[header]] <strong>Family, Close Friends</strong>
 
 .headers.security.group.word|notes=A single word that tells the person to put a friend group name in its place.
 .headers.security.group.word=filter
@@ -48,7 +52,7 @@
 
 .headers.security.public.desc=The entry is posted publicly.
 
-.headers.security.text=Security options are set via the post-header "[[header]]". If the security type specified is unknown, the journal entry defaults to private. If no security type is specified, the entry is posted according to your default journal security.
+.headers.security.text2=Security options are set via the post-header "[[header]]". If you omit this header, your email posting security setting applies, or your journal default if you haven't set one. The destination journal's minimum security level applies whether or not you include this header.
 
 .help.allowedsenderemail|notes=A made-up email address for users that haven't specified an allowed email address for email posts to be sent from.
 .help.allowedsenderemail=allowed_sender@example.com

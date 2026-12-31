@@ -2827,7 +2827,7 @@ setting.emailformat.option.html=HTML
 
 setting.emailformat.option.plaintext=Plain Text
 
-setting.emailposting.helpmessage.body<<
+setting.emailposting.helpmessage.body2<<
 PIN is required, embedded in one of: to address, subject or body.
   To: [[email]]
   Subject: +PIN <subject text>
@@ -2839,12 +2839,18 @@ If posting to a community, include the community name in the to address.
 Journal options are configured by using headers at the top of the message body, separated by a blank line from the rest of the message body.  Available headers:
   post-icon (or post-userpic): icon keyword, or "random" (unless it matches your keyword)
   post-slug: a custom URL slug, e.g. Paris Trip becomes paris-trip
+  post-format: markdown (default) or html
   post-tags: tag1, tag2, tag3
   post-mood: mood name
   post-music: song name
   post-location: name of location
   post-comments: "off" or "noemail"
-  post-security: public, private, access (or friends), or name of access group
+  post-screenlevel: all, untrusted, anonymous (or anon), disabled (or none)
+  post-security: public, private, access (or friends), or a comma-separated list of access filter names
+
+Use "post-screenlevel" to choose which comments to screen. An unrecognized value screens all comments.
+
+Custom filters are available only for personal journal entries. To share an entry with people on either of two filters, use a line like "post-security: Family, Close Friends". Unknown filter names are ignored. If none match, the entry is private.
 
 To edit your emailpost settings, visit [[url]]
 .
