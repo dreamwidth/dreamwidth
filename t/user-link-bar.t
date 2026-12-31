@@ -20,6 +20,7 @@ use Test::More;
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 
 use DW::Logic::UserLinkBar;
+use LJ::Test qw( temp_user temp_comm );
 
 {
 
@@ -102,6 +103,46 @@ subtest 'signed-in destinations and permission failures are unchanged' => sub {
     ok( !$bar->watch->{url}, 'unavailable journal remains unsubscribable' );
     $remote->{watches} = 1;
     ok( $bar->watch->{url}, 'existing subscription can still be managed' );
+};
+
+subtest 'profile membership action follows the community invitation' => sub {
+    local $LJ::DISABLED{esn} = 1;
+    local $LJ::SHOPROOT = 'https://shop.example.test';
+
+    my $admin  = temp_user();
+    my $viewer = temp_user();
+    my $comm   = temp_comm();
+    my $other  = temp_comm();
+    LJ::set_rel( $comm,  $admin, 'A' );
+    LJ::set_rel( $other, $admin, 'A' );
+    LJ::start_request();
+    $comm->set_comm_settings( $admin,  { membership => 'moderated', postlevel => 'members' } );
+    $other->set_comm_settings( $admin, { membership => 'open',      postlevel => 'members' } );
+
+    my $bar  = $comm->user_link_bar( $viewer, class_prefix => 'profile' );
+    my $join = "$LJ::SITEROOT/circle/$comm->{user}/edit";
+    ok( $viewer->send_comm_invite( $other, $admin, ['member'] ), 'invite to another community' );
+    is( $bar->manage_membership->{url}, $join, 'unrelated invitation does not replace Join' );
+
+    my $open_bar = $other->user_link_bar( $viewer, class_prefix => 'profile' );
+    is(
+        $open_bar->manage_membership->{url},
+        "$LJ::SITEROOT/circle/$other->{user}/edit",
+        'invited users can still join an open community and choose whether to subscribe'
+    );
+
+    ok( $viewer->send_comm_invite( $comm, $admin, ['post'] ), 'invite to post' );
+    is( $bar->manage_membership->{url}, $join, 'posting alone does not replace Join' );
+
+    ok( $viewer->send_comm_invite( $comm, $admin, [ 'post', 'member' ] ), 'include membership' );
+    is(
+        $bar->manage_membership->{url},
+        "$LJ::SITEROOT/manage/invites",
+        'invited nonmember can review the invitation without requesting membership'
+    );
+
+    ok( $comm->revoke_invites( $viewer->id ), 'revoke invitation' );
+    is( $bar->manage_membership->{url}, $join, 'Join returns after revocation' );
 };
 
 subtest 'disabled Tell Someone remains absent for every viewer' => sub {
