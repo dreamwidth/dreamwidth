@@ -783,9 +783,14 @@ sub _get_rel_memcache {
 # returns: 1 on success, undef on failure
 # </LJFUNC>
 sub _set_rel_memcache {
-    return 1 unless @LJ::MEMCACHE_SERVERS;
-
     my ( $userid, $targetid, $type, $val ) = @_;
+
+    # the edge was just written (or read from the database): check_rel uses
+    # this value for the rest of the request rather than an earlier answer
+    # or a lagging replica
+    DW::Cache->request->set( 'rel', "$userid-$targetid-$type", $val ? 1 : 0 );
+
+    return 1 unless @LJ::MEMCACHE_SERVERS;
     return undef unless $userid && $targetid && defined $type;
     $val = $val ? 1 : 0;
 
@@ -833,7 +838,7 @@ sub check_rel {
 
     # did we get something from memcache?
     my $memval = LJ::_get_rel_memcache( $userid, $targetid, $eff_type );
-    return $memval if defined $memval;
+    return DW::Cache->request->set( 'rel', $key, $memval ) if defined $memval;
 
     # are we working on reluser or reluser2?
     my ( $db, $table );
@@ -1117,6 +1122,11 @@ sub clear_rel {
     # so that subsequent gets on rel:userid:targetid:type will know to ignore
     # what they got from memcache
     my $eff_type = $typeid || $type;
+
+    # a wildcard clear changes edges we can't name, so forget every
+    # check_rel answer cached in this request
+    DW::Cache->request->clear_ns('rel') if $userid eq '*' || $targetid eq '*';
+
     if ( $userid eq '*' ) {
         LJ::MemCache::set( [ $targetid, "relmodt:$targetid:$eff_type" ], time() );
     }
