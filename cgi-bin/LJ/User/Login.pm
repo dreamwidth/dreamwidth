@@ -21,6 +21,7 @@ my $log = Log::Log4perl->get_logger(__PACKAGE__);
 
 use DW::Auth::Password;
 use DW::Auth::TOTP;
+use DW::Cache;
 use LJ::Session;
 
 ########################################################################
@@ -68,9 +69,17 @@ sub get_renamed_user {
 
 # name: LJ::User->get_timeactive
 # des:  retrieve last active time for user from [dbtable[clustertrack2]] or
-#       memcache
+#       memcache, kept for the rest of the request; mark_user_active updates it
 sub get_timeactive {
     my ($u) = @_;
+    my $cache = DW::Cache->request;
+
+    # LJ::DB::no_cache disables memcache reads to force a database read
+    unless ($LJ::MemCache::GET_DISABLED) {
+        my $kept = $cache->get( 'timeactive', $u->userid );
+        return $kept if defined $kept;
+    }
+
     my $memkey = [ $u->userid, "timeactive:" . $u->userid ];
     my $active;
     unless ( defined( $active = LJ::MemCache::get($memkey) ) ) {
@@ -82,6 +91,12 @@ sub get_timeactive {
             $dbcr->selectrow_array( "SELECT timeactive FROM clustertrack2 " . "WHERE userid=?",
             undef, $u->userid );
         LJ::MemCache::set( $memkey, $active, 86400 );
+    }
+    if ( defined $active ) {
+        $cache->set( 'timeactive', $u->userid, $active );
+    }
+    else {
+        $cache->remove( 'timeactive', $u->userid );
     }
     return $active;
 }
