@@ -18,7 +18,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 12;
+use Test::More tests => 13;
 
 BEGIN { $LJ::_T_CONFIG = 1; require "$ENV{LJHOME}/cgi-bin/ljlib.pl"; }
 use LJ::Test;
@@ -109,6 +109,58 @@ $gres = do_req_deep(
 $it = $gres->{events}[0];
 is( $it->{props}{revnum}, 2, "is 2nd revision now" );
 
+subtest 'Markdown source keeps its indentation through posting and editing' => sub {
+    my $post = do_req_deep(
+        'postevent',
+        tz    => 'guess',
+        event => "    first line\r\n    second line",
+        props => { editor => ' markdown0 ' },
+    );
+    ok( $post, 'posted an indented code block' ) or return;
+
+    my $too_long = do_req_deep(
+        'postevent',
+        tz    => 'guess',
+        event => '    ' . ( 'x' x LJ::CMAX_EVENT ),
+        props => { editor => 'markdown0' },
+    );
+    ok( !$too_long, 'Markdown indentation counts toward the character limit' );
+
+    my $itemid = $post->{itemid};
+    my $source = sub {
+        my $result = do_req_deep(
+            'getevents',
+            selecttype  => 'one',
+            itemid      => $itemid,
+            lineendings => 'unix',
+        );
+        return $result->{events}[0]{event};
+    };
+    is( $source->(), "    first line\n    second line", 'kept the first line indented' );
+
+    my $edit = do_req_deep( 'editevent', itemid => $itemid, event => "\tedited  " );
+    ok( $edit, 'edited without specifying a format' ) or return;
+    is( $source->(), "\tedited  ", 'stored Markdown format preserves surrounding whitespace' );
+
+    $edit = do_req_deep(
+        'editevent',
+        itemid => $itemid,
+        event  => "    plain text  ",
+        props  => { editor => 'html_casual1' },
+    );
+    ok( $edit, 'switched to casual HTML' ) or return;
+    is( $source->(), 'plain text', 'HTML still trims surrounding whitespace' );
+
+    $edit = do_req_deep(
+        'editevent',
+        itemid => $itemid,
+        event  => "    switched back",
+        props  => { editor => ' markdown0 ' },
+    );
+    ok( $edit, 'accepted a padded editor name' ) or return;
+    is( $source->(), '    switched back', 'the normalized format controls indentation' );
+};
+
 subtest 'markup warnings follow the entry format' => sub {
     my $example       = '`<color="red">`';
     my $markdown_post = do_req_deep(
@@ -144,8 +196,8 @@ subtest 'markup warnings follow the entry format' => sub {
     $edit = do_req_deep(
         'editevent',
         itemid => $markdown_itemid,
-        event  => "Markdown example: $example",
-        props  => { editor => 'markdown0' },
+        event  => "    Markdown example: $example",
+        props  => { editor => ' markdown0 ' },
     );
     ok( $edit, 'switched the entry back to Markdown' ) or return;
     is( $edit->{message}, undef, 'editing with the requested Markdown format has no warning' );

@@ -15,6 +15,7 @@
 
 use strict;
 
+use DW::Formats;
 use DW::Request;
 no warnings 'uninitialized';
 
@@ -1007,18 +1008,27 @@ sub getdaycounts {
     return $res;
 }
 
+# Format selection precedes the usual trimming of entry properties.
+sub _event_editor {
+    my ( $req, $stored ) = @_;
+    return $stored unless exists $req->{props}->{editor};
+    return LJ::text_trim( $req->{props}->{editor}, LJ::BMAX_PROP, LJ::CMAX_PROP );
+}
+
 sub common_event_validation {
-    my ( $req, $err, $flags ) = @_;
+    my ( $req, $err, $flags, $editor ) = @_;
 
     # the API sends tags as an arrayref; join it before anything (including the
     # tag validation below) looks at the taglist
     $req->{props}->{taglist} = join( ", ", @{ $req->{props}->{taglist} } )
         if $req->{props} && ref $req->{props}->{taglist} eq 'ARRAY';
 
-    # clean up event whitespace
-    # remove surrounding whitespace
-    $req->{event} =~ s/^\s+//;
-    $req->{event} =~ s/\s+$//;
+    # In Markdown, indentation on the first line can start a code block.
+    my $markdown = DW::Formats::validate($editor) eq 'markdown0';
+    unless ($markdown) {
+        $req->{event} =~ s/^\s+//;
+        $req->{event} =~ s/\s+$//;
+    }
 
     # convert line endings to unix format
     if ( $req->{'lineendings'} eq "mac" ) {
@@ -1103,16 +1113,18 @@ sub common_event_validation {
         }
     }
 
-    # trim to column width
+    # Both callers check the byte limit first. text_trim would remove Markdown indentation.
+    if ($markdown) {
+        my ( undef, $chars ) = LJ::text_length( $req->{event} );
+        return fail( $err, 409 ) if $chars > LJ::CMAX_EVENT;
+    }
+    else {
+        my $trimmed = 0;
+        $req->{event} = LJ::text_trim( $req->{event}, LJ::BMAX_EVENT, LJ::CMAX_EVENT, \$trimmed );
+        return fail( $err, 409 ) if $trimmed;
+    }
 
-    # we did a quick check for number of bytes earlier
-    # this one also handles the case of too many characters,
-    # even if we'd be within the byte limit
     my $did_trim = 0;
-    $req->{'event'} = LJ::text_trim( $req->{'event'}, LJ::BMAX_EVENT, LJ::CMAX_EVENT, \$did_trim );
-    return fail( $err, 409 ) if $did_trim;
-
-    $did_trim = 0;
     $req->{'subject'} =
         LJ::text_trim( $req->{'subject'}, LJ::BMAX_SUBJECT, LJ::CMAX_SUBJECT, \$did_trim );
     return fail( $err, 411 ) if $did_trim && !$flags->{allow_truncated_subject};
@@ -1334,8 +1346,9 @@ sub postevent {
         $time_was_faked = 1;
     }
 
+    my $editor = _event_editor($req);
     return undef
-        unless common_event_validation( $req, $err, $flags );
+        unless common_event_validation( $req, $err, $flags, $editor );
 
     # now we can move over to picture_mapid instead of picture_keyword if appropriate
     if ( $req->{props} && defined $req->{props}->{picture_keyword} && $u->userpic_have_mapid ) {
@@ -1670,8 +1683,7 @@ sub postevent {
     my $clean_event = $event;
     my $errref;
 
-    LJ::CleanHTML::clean_event( \$clean_event,
-        { errref => \$errref, editor => $req->{props}->{editor} } );
+    LJ::CleanHTML::clean_event( \$clean_event, { errref => \$errref, editor => $editor } );
     $res->{message} = translate(
         $u, $errref,
         {
@@ -2017,8 +2029,9 @@ sub editevent {
     }
 
     # updating an entry:
+    my $editor = _event_editor( $req, $curprops{$itemid}->{editor} );
     return undef
-        unless common_event_validation( $req, $err, $flags );
+        unless common_event_validation( $req, $err, $flags, $editor );
 
     # now we can move over to picture_mapid instead of picture_keyword if appropriate
     if ( $req->{props} && defined $req->{props}->{picture_keyword} && $u->userpic_have_mapid ) {
@@ -2177,10 +2190,6 @@ sub editevent {
     my $clean_event = $event;
     my $errref;
 
-    my $editor =
-        exists $req->{props}->{editor}
-        ? $req->{props}->{editor}
-        : $curprops{$itemid}->{editor};
     LJ::CleanHTML::clean_event( \$clean_event, { errref => \$errref, editor => $editor } );
     $add_message->(
         translate(

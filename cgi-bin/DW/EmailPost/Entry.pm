@@ -90,6 +90,9 @@ sub _process {
     # do a final cleanup of the body text
     $self->cleanup_body_final;
 
+    # The mail transport adds a final line ending. Markdown preserves it on input.
+    $self->{body} =~ s/[\r\n]+\z//;
+
     # build the entry
     my $time = $self->{time};
     my $req  = {
