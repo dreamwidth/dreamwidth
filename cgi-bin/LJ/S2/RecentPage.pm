@@ -235,6 +235,10 @@ sub RecentPage {
 
     my $sticky_entries = { map { $_ => 1 } $u->sticky_entry_active_ids };
 
+    # load the tags of all listed entries at once, not one entry at a time
+    LJ::Entry->preload_tags(
+        [ map { LJ::Entry->new( $u, ditemid => $_->{itemid} * 256 + $_->{anum} ) } @items ] );
+
 ENTRY:
     foreach my $item (@items) {
         my ( $posterid, $itemid, $anum ) =
