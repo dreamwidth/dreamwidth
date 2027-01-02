@@ -182,6 +182,8 @@ set text_tags = "Entry tags:";
 set text_multiform_check = "Select";
 set entry_time_format = "short_24";
 set comment_time_format = "short_24";
+set comment_indent_style = "responsive";
+set comment_indent_limit_mobile = 5;
 
 
 function EntryPage::print_default_stylesheet() {
@@ -369,6 +371,7 @@ function EntryPage::print_comment (Comment c) {
     $c->print_subject({ "format" => "text" });
     $c->print_metatypes();
     $c->print_poster();
+    $c->print_depth_indicator();
     var string timefmt = $this.timeformat24 ? "short_24" : "short";
     $c->print_time( $*entry_date_format, $timefmt );
     $c->print_metadata();

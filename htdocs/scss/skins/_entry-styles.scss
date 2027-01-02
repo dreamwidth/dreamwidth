@@ -308,10 +308,19 @@ ul.entry-management-links {
   }
 }
 
-// Phones can't fit 25px for every level of a deep thread, so stop indenting after
-// depth 5. !important is needed to beat the inline margin set by the siteviews
-// layout.
+#comments .thread-depth {
+  display: none;
+}
+
+// Keep the cap in sync with comment_indent_limit_mobile in siteviews. Beyond
+// it, show the depth instead of indenting further. !important overrides the
+// inline margin set by the siteviews layout.
 @media #{$small-only} {
+  #comments .thread-depth:not(.indent-mobile) {
+    display: inline-block;
+    margin-right: .5em;
+  }
+
   #comments .comment-thread > .dwexpcomment {
     margin-left: 100px !important;
   }
