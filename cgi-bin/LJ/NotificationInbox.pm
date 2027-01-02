@@ -74,14 +74,9 @@ sub items {
 
     $self->{items} = \@items;
 
-    # optimization:
-    #   now items are defined ... if any are comment
-    #   objects we'll instantiate those ahead of time
-    #   so that if one has its data loaded they will
-    #   all benefit from a coalesced load
-    $self->instantiate_comment_singletons;
-
-    $self->instantiate_message_singletons;
+    # Comment and message singletons are not instantiated here: an inbox can
+    # hold thousands of items but a page shows only a few. Callers that render
+    # items call instantiate_singletons on just the items they will show.
 
     return @items;
 }
@@ -212,6 +207,10 @@ sub subset_items {
 sub singleentry_items {
     my ( $self, $itemid ) = @_;
     my %related_events = map { $_ => 1 } LJ::Event::JournalNewComment->related_events;
+
+    # the filter below touches the comment of every item, so load them together
+    $self->instantiate_comment_singletons( $self->items );
+
     return grep {
                $related_events{ $_->event->etypeid }
             && $_->event->comment
@@ -335,34 +334,54 @@ sub _load {
     return @item_ids;
 }
 
-sub instantiate_comment_singletons {
-    my $self = shift;
+# Instantiates the comment and message singletons for the given
+# LJ::NotificationItems, so that later reads load the rows for these items
+# in batches instead of one at a time. Call it with the items about to be
+# rendered.
+sub instantiate_singletons {
+    my ( $self, @items ) = @_;
 
-    # instantiate all the comment singletons so that they will all be
-    # loaded efficiently later as soon as preload_rows is called on
-    # the first comment object
-    my @comment_items = grep {
-        $_->event
-            && ( $_->event->class eq 'LJ::Event::JournalNewComment'
-            || $_->event->class eq 'LJ::Event::JournalNewComment::TopLevel'
-            || $_->event->class eq 'LJ::Event::JournalNewComment::Edited' )
-    } $self->items;
-    my @comment_events = map { $_->event } @comment_items;
+    my @comments = $self->instantiate_comment_singletons(@items);
+    $self->instantiate_message_singletons(@items);
 
-    # instantiate singletons
-    LJ::Comment->new( $_->event_journal, jtalkid => $_->jtalkid ) foreach @comment_events;
+    # Rendering a reply also reads its parent comment, so register the parents
+    # together as well. Reading parenttalkid loads the rows of the comments
+    # above in one batch; the parents load in a second batch when first read.
+    # Collect every parent id first: parenttalkid runs preload_rows, which
+    # would otherwise load each parent as soon as it is registered.
+    my @parents = map { [ $_->journal, $_->parenttalkid ] } @comments;
+    LJ::Comment->new( $_->[0], jtalkid => $_->[1] ) foreach grep { $_->[1] } @parents;
 
     return 1;
 }
 
-sub instantiate_message_singletons {
-    my $self = shift;
+sub instantiate_comment_singletons {
+    my ( $self, @items ) = @_;
 
-    # instantiate all the message singletons so that they will all be
-    # loaded efficiently later as soon as preload_rows is called on
-    # the first message object
+    # instantiate the comment singletons so that they will be loaded
+    # together as soon as preload_rows is called on the first comment
+    # object; returns the comment objects
+    my @comment_items = grep {
+               $_
+            && $_->event
+            && ( $_->event->class eq 'LJ::Event::JournalNewComment'
+            || $_->event->class eq 'LJ::Event::JournalNewComment::TopLevel'
+            || $_->event->class eq 'LJ::Event::JournalNewComment::Edited' )
+    } @items;
+    my @comment_events = map { $_->event } @comment_items;
+
+    # instantiate singletons
+    return map { LJ::Comment->new( $_->event_journal, jtalkid => $_->jtalkid ) } @comment_events;
+}
+
+sub instantiate_message_singletons {
+    my ( $self, @items ) = @_;
+
+    # instantiate the message singletons so that they will be loaded
+    # together as soon as preload_rows is called on the first message
+    # object
     my @message_items =
-        grep { $_->event && $_->event->class eq 'LJ::Event::UserMessageRecvd' } $self->items;
+        grep { $_ && $_->event && $_->event->class eq 'LJ::Event::UserMessageRecvd' } @items;
     my @message_events = map { $_->event } @message_items;
 
     # instantiate singletons
