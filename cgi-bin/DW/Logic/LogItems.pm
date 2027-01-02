@@ -246,8 +246,7 @@ sub watch_items {
     confess 'friends of friends mode requires memcache'
         if $args{friendsoffriends} && !@LJ::MEMCACHE_SERVERS;
 
-    my $loop      = 1;
-    my $itemsleft = $getitems;    # even though we got a bunch, potentially, they could be old
+    my $loop = 1;
     my $fr;
 
     while ( $loop && ( $fr = $get_next_friend->() ) ) {
@@ -259,12 +258,14 @@ sub watch_items {
         $args{friends}->{$friendid}   = $fr->[3];    # friends row
         $args{friends_u}->{$friendid} = $fr->[4];    # friend u object
 
+        # A journal's last update can be newer than its newest visible post.
+        # Until the time cutoff rules it out, any journal can fill the whole page.
         my @newitems = LJ::get_log2_recent_user(
             {
                 clusterid   => $fr->[2],
                 userid      => $friendid,
                 remote      => $remote,
-                itemshow    => $itemsleft,
+                itemshow    => $getitems,
                 filter      => $filter,
                 notafter    => $lastmax,
                 dateformat  => $args{dateformat},
@@ -282,8 +283,6 @@ sub watch_items {
         if (@newitems) {
             push @items, @newitems;
 
-            $itemsleft--;
-
             my $evtime = sub { LJ::mysqldate_to_time( $_[0]->{eventtime} ) };
 
             # sort all the total items by rlogtime (recent at beginning).
@@ -291,11 +290,13 @@ sub watch_items {
             # the later eventtime (if known/different from rlogtime), then by
             # the higher jitemid, which means nothing if the posts aren't in
             # the same journal, but means everything if they are (which happens
-            # almost never for a human, but all the time for RSS feeds)
+            # almost never for a human, but all the time for RSS feeds).
+            # Entry IDs are journal-local, so break remaining ties by journal.
             @items = sort {
                        $a->{rlogtime} <=> $b->{rlogtime}
                     || $evtime->($b) <=> $evtime->($a)
                     || $b->{jitemid} <=> $a->{jitemid}
+                    || $a->{ownerid} <=> $b->{ownerid}
             } @items;
 
             # cut the list down to what we need.
