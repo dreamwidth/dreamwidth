@@ -148,9 +148,8 @@
                    [% '.results.time' | ml( time = result.time ) %]
                </span></p>
 
-            [%- offsetm = offset + matchct;
-                IF result.total > offsetm -%]
-                    <form method="POST" action='[% site.root %]/search?offset=[% offsetm %]'>
+            [%- IF result.next_offset -%]
+                    <form method="POST" action='[% site.root %]/search?offset=[% result.next_offset %]'>
                     [% dw.form_auth %]
                     [% form.hidden( name = 'query', value = q );
                        form.hidden( name = 'mode', value = su ? su.user : '' );

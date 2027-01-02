@@ -9,9 +9,10 @@
 # error). Results use this shape:
 #
 #   {
-#     total   => N,
-#     time    => 'sec.mmm',
-#     matches => [
+#     total       => N,
+#     time        => 'sec.mmm',
+#     next_offset => N,  # journal only, when more hits remain
+#     matches     => [
 #       # journal: { journalid, jitemid, jtalkid, poster_id, security,
 #       #           subject, excerpt, url, tags, eventtime }
 #       # support: { spid, type, category, subject, excerpt, url }
@@ -380,9 +381,11 @@ sub _enrich_journal {
         }
     }
 
-    # Drop the filtered-out matches from the result set; @out now holds only
-    # the entries/comments we were able to load and are allowed to show.
-    $res->{matches} = \@out;
+    # Offsets count index hits, including those dropped from the displayed page.
+    my $count = scalar @{ $res->{matches} };
+    my $next  = ( $args->{offset} // 0 ) + $count;
+    $res->{next_offset} = $next if $count && $next < $res->{total};
+    $res->{matches}     = \@out;
 
     my $body_exc = _snippets( $dbh, [ map { $_->{entry} } @out ],   $tbl, $query );
     my $subj_exc = _snippets( $dbh, [ map { $_->{subject} } @out ], $tbl, $query );
