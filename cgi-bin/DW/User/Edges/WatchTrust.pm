@@ -356,6 +356,16 @@ sub trustmask {
 }
 *LJ::User::trustmask = \&trustmask;
 
+# Fetches, in one memcache round trip, the trustmasks of the given users
+# towards $to_u that $from_u->trustmask( $to_u ) would otherwise look up one
+# at a time.
+sub preload_trustmasks_from {
+    my ( $to_u, @from_userids ) = @_;
+    $to_u = LJ::want_user($to_u) or return;
+    DW::User::Edges::WatchTrust::Loader::_preload_trustmasks( $to_u->id, @from_userids );
+}
+*LJ::User::preload_trustmasks_from = \&preload_trustmasks_from;
+
 # name: LJ::User::get_birthdays
 # des: get the upcoming birthdays for friends of a user. shows birthdays 3 months away by default
 #      pass in full => 1 to get all friends' birthdays.
