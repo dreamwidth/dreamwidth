@@ -203,9 +203,11 @@ sub entry_handler {
     my $entry_cat_title   = 'Track Entry';
     my $journal_cat_title = 'Track Journal';
 
-    my @e_notifs = (
-        $build->( "JournalNewComment",           arg1 => $ditemid, default_selected => 1 ),
-        $build->( "JournalNewComment::TopLevel", arg1 => $ditemid, default_selected => 0 ),
+    my $top_level          = $build->( "JournalNewComment::TopLevel", arg1 => $ditemid );
+    my $tracking_top_level = $remote->has_subscription( $top_level->sub_info, require_active => 1 );
+    my @e_notifs           = (
+        $build->( "JournalNewComment", arg1 => $ditemid, default_selected => !$tracking_top_level ),
+        $top_level,
     );
 
     my @j_notifs;
