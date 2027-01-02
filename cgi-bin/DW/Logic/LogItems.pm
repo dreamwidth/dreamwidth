@@ -22,6 +22,10 @@ use strict;
 
 use Carp qw/ confess /;
 
+# the largest number of log2lt blobs watch_items fetches with one get_multi;
+# without it, a deep page (large skip) would fetch most of a big watch list
+our $LOG2LT_BATCH_MAX = 50;
+
 # name: $u->watch_items
 # des: Return watch list items for a given user, filter, and period.
 # args: hash of items, key/values:
@@ -250,6 +254,15 @@ sub watch_items {
     my $itemsleft = $getitems;    # even though we got a bunch, potentially, they could be old
     my $fr;
 
+    # the friends' log2lt blobs, read from memcache a batch at a time rather
+    # than one get per friend. a batch is the next $getitems friends in the
+    # buffer (at most $LOG2LT_BATCH_MAX), which is as many as the loop reads
+    # when each one has an item to show. the daily reading page doesn't use
+    # these blobs, so skip it there.
+    my %log2lt_rows;    # current batch: friendid => blob, or undef on a miss
+    my $batch_size = $getitems > 0 ? $getitems : 1;
+    $batch_size = $LOG2LT_BATCH_MAX if $batch_size > $LOG2LT_BATCH_MAX;
+
     while ( $loop && ( $fr = $get_next_friend->() ) ) {
         shift @friends_buffer;
 
@@ -258,6 +271,19 @@ sub watch_items {
 
         $args{friends}->{$friendid}   = $fr->[3];    # friends row
         $args{friends_u}->{$friendid} = $fr->[4];    # friend u object
+
+        if ( !$events_date && !exists $log2lt_rows{$friendid} ) {
+            my @batch_jids = ($friendid);
+            for my $bfr (@friends_buffer) {
+                last if @batch_jids >= $batch_size;
+                last if @items == $getitems && $bfr->[1] > $lastmax;
+                push @batch_jids, $bfr->[0];
+            }
+            my $blobs = LJ::get_log2_recent_log_blobs(@batch_jids);
+            %log2lt_rows = %$blobs;
+        }
+        my $had_prefetched = defined $log2lt_rows{$friendid};
+        my $log2lt_rows    = exists $log2lt_rows{$friendid} ? \$log2lt_rows{$friendid} : undef;
 
         my @newitems = LJ::get_log2_recent_user(
             {
@@ -271,8 +297,20 @@ sub watch_items {
                 update      => $LJ::EndOfTime - $fr->[1],    # reverse back to normal
                 events_date => $events_date,
                 security    => $args{security},
+                log2lt_rows => $log2lt_rows,
             }
         );
+
+        # If this journal fell back to cache/DB I/O (miss or stale blob), any
+        # remaining prefetched hits in %log2lt_rows predate that I/O and could
+        # miss concurrent log2_do invalidations. Discard them so the next
+        # journal fetches fresh blobs (leave pure-miss batches intact to avoid
+        # repeating get_multi on a cold cache).
+        my $used_prefetched = $had_prefetched && defined $log2lt_rows{$friendid};
+        delete $log2lt_rows{$friendid};
+        if ( !$events_date && !$used_prefetched ) {
+            %log2lt_rows = () if grep { defined $_ } values %log2lt_rows;
+        }
 
         # stamp each with clusterid if from cluster, so ljviews and other
         # callers will know which items are old (no/0 clusterid) and which
